@@ -1,0 +1,50 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { authRoutes } from './auth.js';
+import { adminRoutes, settingsPublic } from './admin.js';
+import { mediaRoutes } from './media.js';
+import { metroRoutes } from './metro.js';
+import { footballRoutes } from './football.js';
+import { questionRoutes } from './questions.js';
+import { testingRoutes, finalizeExpired } from './testing.js';
+import { reportRoutes } from './reports.js';
+import { aiRoutes } from './ai.js';
+
+const app = new Hono();
+
+app.use('/api/*', async (c, next) => {
+  const allowed = String(c.env.ALLOWED_ORIGINS || '*').split(',').map((s) => s.trim());
+  return cors({
+    origin: (o) => (allowed.includes('*') || allowed.includes(o) ? o : null),
+    allowHeaders: ['Authorization', 'Content-Type', 'Range'],
+    allowMethods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    exposeHeaders: ['Content-Range', 'Content-Length', 'Accept-Ranges', 'Content-Disposition'],
+    maxAge: 86400,
+  })(c, next);
+});
+
+app.get('/', (c) => c.text('Учебный центр API'));
+app.get('/api/health', (c) => c.json({ ok: true, service: 'aged-fog-8d3d' }));
+app.route('/api/auth', authRoutes);
+app.route('/api/settings', settingsPublic);
+app.route('/api/admin', adminRoutes);
+app.route('/api/media', mediaRoutes);
+app.route('/api/metro', metroRoutes);
+app.route('/api/football', footballRoutes);
+app.route('/api/questions', questionRoutes);
+app.route('/api/tests', testingRoutes);
+app.route('/api/reports', reportRoutes);
+app.route('/api/ai', aiRoutes);
+
+app.onError((err, c) => {
+  console.error(err);
+  return c.json({ error: 'Внутренняя ошибка сервера', detail: c.env.DEBUG ? String(err?.stack || err) : undefined }, 500);
+});
+
+export default {
+  fetch: app.fetch,
+  // Cron: закрывает попытки футбольных тестов, у которых истекло окно
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(finalizeExpired(env));
+  },
+};

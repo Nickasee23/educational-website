@@ -1,0 +1,56 @@
+// Универсальный CRUD для простых справочных таблиц админки.
+import { requirePerm } from './auth.js';
+
+/**
+ * @param app Hono
+ * @param path базовый путь
+ * @param table таблица
+ * @param fields разрешённые поля
+ * @param opts {perm, jsonFields, where (sql фильтр для списка), order, defaults}
+ */
+export function crud(app, path, table, fields, opts = {}) {
+  const perm = opts.perm;
+  const jsonFields = new Set(opts.jsonFields || []);
+  const order = opts.order || 'id DESC';
+  const pack = (b) => {
+    const out = {};
+    for (const f of fields) if (b[f] !== undefined) out[f] = jsonFields.has(f) ? JSON.stringify(b[f] ?? []) : b[f] === '' ? null : typeof b[f] === 'boolean' ? (b[f] ? 1 : 0) : b[f];
+    return out;
+  };
+  const unpack = (r) => { if (r) for (const f of jsonFields) if (typeof r[f] === 'string') try { r[f] = JSON.parse(r[f]); } catch {} return r; };
+
+  app.get(path, requirePerm(...[].concat(perm)), async (c) => {
+    const where = opts.where ? `WHERE ${opts.where}` : '';
+    const { results } = await c.env.DB.prepare(`SELECT * FROM ${table} ${where} ORDER BY ${order} LIMIT 2000`).all();
+    const items = results.map(unpack);
+    if (opts.enrich) await opts.enrich(c.env, items);
+    return c.json({ items });
+  });
+  app.get(`${path}/:id`, requirePerm(...[].concat(perm)), async (c) => {
+    const r = await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(Number(c.req.param('id'))).first();
+    return r ? c.json({ item: unpack(r) }) : c.json({ error: 'Не найдено' }, 404);
+  });
+  app.post(path, requirePerm(...[].concat(perm)), async (c) => {
+    const b = { ...(opts.defaults || {}), ...(await c.req.json()) };
+    const d = pack(b);
+    const keys = Object.keys(d);
+    if (!keys.length) return c.json({ error: 'Пустые данные' }, 400);
+    const r = await c.env.DB.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')}) RETURNING *`).bind(...Object.values(d)).first();
+    if (opts.after) await opts.after(c, r, b);
+    return c.json({ item: unpack(r) });
+  });
+  app.put(`${path}/:id`, requirePerm(...[].concat(perm)), async (c) => {
+    const id = Number(c.req.param('id'));
+    const b = await c.req.json();
+    const d = pack(b);
+    const keys = Object.keys(d);
+    if (keys.length) await c.env.DB.prepare(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`).bind(...Object.values(d), id).run();
+    const r = await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
+    if (opts.after) await opts.after(c, r, b);
+    return c.json({ item: unpack(r) });
+  });
+  app.delete(`${path}/:id`, requirePerm(...[].concat(perm)), async (c) => {
+    await c.env.DB.prepare(`DELETE FROM ${table} WHERE id=?`).bind(Number(c.req.param('id'))).run();
+    return c.json({ ok: true });
+  });
+}
