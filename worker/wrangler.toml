@@ -1,0 +1,41 @@
+# Cloudflare Worker «Учебный центр» — вся серверная логика.
+# ID ресурсов — ЗАГЛУШКИ: замените после создания ресурсов в аккаунте заказчика (см. README).
+name = "aged-fog-8d3d"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Адрес фронтенда на GitHub Pages (для ссылок в письмах восстановления пароля)
+FRONTEND_URL = "https://nickasee23.github.io/educational-website"
+# Через запятую; '*' — разрешить всем (только для разработки)
+ALLOWED_ORIGINS = "https://nickasee23.github.io,http://localhost:5173"
+# console | resend | brevo   (ключ — секрет EMAIL_API_KEY)
+EMAIL_PROVIDER = "console"
+EMAIL_FROM = "Учебный центр <no-reply@example.com>"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "uchebny-centr"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "uchebny-centr-media"
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+
+# Секреты (wrangler secret put ...): MEDIA_SIGNING_KEY, EMAIL_API_KEY (если провайдер не console)

@@ -1,0 +1,133 @@
+import { useState } from 'preact/hooks';
+import { api, downloadBlob } from '../api.js';
+import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, StatusBadge, toast, navigate, fmtDate, toEkbInput, fromEkbInput, ROLE_FB, DIFF } from '../ui.jsx';
+import { CrudTable, FormFields } from './AdminCore.jsx';
+import { QuestionBuilder } from './AdminMetro.jsx';
+import { PositionSummary } from './Football.jsx';
+
+const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
+const STATUS = { key: 'status', label: 'Статус', type: 'status' };
+
+export function AdminFootball({ tab = 'matches' }) {
+  const matches = useAsync(() => api('/api/football/admin/matches'), []);
+  const positions = useAsync(() => api('/api/football/admin/positions'), []);
+  const mOpts = (matches.data?.items || []).map((m) => [m.id, `${m.title} (${fmtDate(m.starts_at, { dateStyle: 'short' })})`]);
+  const pOpts = (positions.data?.items || []).map((p) => [p.id, p.title]);
+  const T = [['matches', 'Календарь'], ['positions', 'Позиции'], ['assignments', 'Назначения'], ['announcements', 'Информация'], ['lessons', 'Уроки'], ['videos', 'Видео'], ['faq', 'Вопросы и ответы'], ['questions', 'Банк вопросов'], ['tests', 'Тесты и отчёты']];
+  return (
+    <div class="container wide">
+      <Header title="Футбол" back="/admin" />
+      <div class="tabs scroll">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => navigate(`/admin/football/${k}`)}>{t}</button>)}</div>
+      {tab === 'matches' && <><CrudTable title="Матчи (время — по Екатеринбургу)" path="/api/football/admin/matches" onSaved={matches.reload}
+        fields={[{ key: 'title', label: 'Название' }, { key: 'teams', label: 'Команды' }, { key: 'starts_at', label: 'Дата и время', type: 'datetime' }, { key: 'venue', label: 'Место' }, { key: 'hero_media_id', label: 'Фото Арены для главной матча', type: 'image', section: 'football' }, SAMPLE]} />
+        <ImportMatches onDone={matches.reload} /></>}
+      {tab === 'positions' && <CrudTable title="Справочник позиций" path="/api/football/admin/positions" onSaved={positions.reload} fields={[{ key: 'title', label: 'Позиция' }, { key: 'sort', label: 'Порядок', type: 'number' }]} />}
+      {tab === 'assignments' && <Assignments mOpts={mOpts} pOpts={pOpts} />}
+      {tab === 'announcements' && <CrudTable title="Публикации «Информация» (без матча или аудитории — остаётся черновиком)" path="/api/football/admin/announcements" newDefaults={{ status: 'draft', media_ids: [], links: [], position_ids: [] }}
+        fields={[{ key: 'title', label: 'Заголовок' }, { key: 'match_id', label: 'Матч', type: 'select', options: mOpts }, { key: 'all_positions', label: 'Все позиции этого матча', type: 'checkbox' },
+          { key: 'position_ids', label: 'Позиции (если не «все»)', type: 'multiselect', options: pOpts, list: false }, { key: 'body', label: 'Текст', type: 'markdown' },
+          { key: 'media_ids_one', label: 'Файл (схема, ДРО…)', type: 'media', section: 'football' }, { key: 'links_text', label: 'Ссылки (по одной на строку)', type: 'textarea', rows: 2 }, STATUS, SAMPLE]}
+        transform={(x) => ({ ...x, media_ids: x.media_ids_one ? [...new Set([...(x.media_ids || []), x.media_ids_one])] : x.media_ids || [], links: x.links_text !== undefined ? x.links_text.split('\n').map((s) => s.trim()).filter(Boolean) : x.links })} />}
+      {tab === 'lessons' && <CrudTable title="Уроки" path="/api/football/admin/lessons" newDefaults={{ status: 'published' }} fields={[{ key: 'title', label: 'Название' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'goal', label: 'Цель' }, { key: 'body', label: 'Текст', type: 'markdown' }, STATUS, SAMPLE]} />}
+      {tab === 'videos' && <CrudTable title="Видеотека футбола" path="/api/football/admin/videos" newDefaults={{ status: 'published' }} fields={[{ key: 'title', label: 'Название' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'media_id', label: 'Файл видео', type: 'media', section: 'football', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс)' }, STATUS, SAMPLE]} />}
+      {tab === 'faq' && <CrudTable title="Вопросы и ответы" path="/api/football/admin/faq" fields={[{ key: 'question', label: 'Вопрос' }, { key: 'answer', label: 'Ответ', type: 'textarea' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'sort', label: 'Порядок', type: 'number' }, SAMPLE]} />}
+      {tab === 'questions' && <QuestionBuilder section="football" />}
+      {tab === 'tests' && <Tests mOpts={mOpts} pOpts={pOpts} />}
+    </div>
+  );
+}
+
+function ImportMatches({ onDone }) {
+  const [text, setText] = useState(''), [prev, setPrev] = useState(null);
+  const run = async (dry) => { try { const r = await api('/api/football/admin/matches/import', { method: 'POST', body: { text, dry_run: dry } }); setPrev(r); if (!dry) { toast(`Импортировано: ${r.imported}`); onDone(); } } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <Card>
+      <h3>Импорт календаря списком</h3>
+      <p class="muted small">Одна строка — один матч: <code>Название; Команды; ДД.ММ.ГГГГ; ЧЧ:ММ; Место</code> (время по Екатеринбургу). Можно вставить из Excel (табуляция).</p>
+      <textarea rows="4" value={text} onInput={(e) => setText(e.target.value)} />
+      <div class="row"><Btn kind="secondary" onClick={() => run(true)}>Предпросмотр</Btn><Btn disabled={!prev} onClick={() => run(false)}>Импортировать</Btn></div>
+      {prev && <table class="table small"><tbody>{prev.rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.error ? <span class="error-text">{r.error}: {r.raw}</span> : `${r.title} · ${fmtDate(r.starts_at)} · ${r.venue || ''}`}</td><td>{r.duplicate && <Badge tone="orange">дубль — пропущен</Badge>}</td></tr>)}</tbody></table>}
+    </Card>
+  );
+}
+
+function Assignments({ mOpts, pOpts }) {
+  const [match, setMatch] = useState('');
+  const r = useAsync(() => api(`/api/football/admin/assignments${match ? `?match_id=${match}` : ''}`), [match]);
+  const users = useAsync(() => api('/api/admin/users'), []);
+  const [edit, setEdit] = useState(null), [newUser, setNewUser] = useState(null), [shown, setShown] = useState(null);
+  const save = async () => {
+    try {
+      let user_id = edit.user_id;
+      if (newUser) { const x = await api('/api/admin/users', { method: 'POST', body: newUser }); user_id = x.id; setShown({ login: newUser.login || newUser.phone, password: x.initial_password }); users.reload(); }
+      const x = await api('/api/football/admin/assignments', { method: 'POST', body: { ...edit, user_id } });
+      if (x.note) toast(x.note);
+      setEdit(null); setNewUser(null); r.reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  return (
+    <div>
+      <div class="row"><select value={match} onChange={(e) => setMatch(e.target.value)}><option value="">Все матчи</option>{mOpts.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select><div class="grow" />
+        <Btn onClick={() => setEdit({ role: 'volunteer', match_id: Number(match) || null })}>Назначить</Btn></div>
+      {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
+      <div class="table-wrap"><table class="table"><thead><tr><th>ФИО</th><th>Матч</th><th>Позиция</th><th>Роль</th><th>Период (Екб)</th><th /></tr></thead>
+        <tbody>{r.data?.items.map((a) => <tr key={a.id}><td>{a.full_name}</td><td>{a.match_title}</td><td>{a.position_title}</td><td>{ROLE_FB[a.role]}</td><td class="small">{fmtDate(a.starts_at)} – {fmtDate(a.ends_at)}</td>
+          <td><Btn kind="ghost" onClick={() => setEdit({ ...a })}>Изменить</Btn><Btn kind="ghost" onClick={async () => { if (confirm('Снять назначение? Результаты сохранятся.')) { await api(`/api/football/admin/assignments/${a.id}`, { method: 'DELETE' }); r.reload(); } }}>✕</Btn></td></tr>)}</tbody></table></div>
+      {edit && <Modal title="Назначение на матч" onClose={() => { setEdit(null); setNewUser(null); }} wide>
+        {!newUser ? <Field label="Пользователь"><div class="row"><select class="grow" value={edit.user_id || ''} onChange={(e) => setEdit({ ...edit, user_id: Number(e.target.value) })}><option value="">—</option>{users.data?.users.map((u) => <option key={u.id} value={u.id}>{u.full_name} ({u.login})</option>)}</select><Btn kind="ghost" onClick={() => setNewUser({ full_name: '', phone: '', login: '', roles: [] })}>+ новый</Btn></div></Field>
+          : <Card><b>Новый пользователь</b><FormFields value={newUser} onChange={setNewUser} fields={[{ key: 'full_name', label: 'ФИО' }, { key: 'phone', label: 'Телефон' }, { key: 'login', label: 'Логин (если пусто — телефон)' }]} /></Card>}
+        <FormFields value={edit} onChange={setEdit} fields={[{ key: 'match_id', label: 'Матч', type: 'select', options: mOpts }, { key: 'position_id', label: 'Позиция', type: 'select', options: pOpts },
+          { key: 'role', label: 'Роль', type: 'select', options: Object.entries(ROLE_FB) }, { key: 'starts_at', label: 'Начало доступа', type: 'datetime' },
+          { key: 'ends_at', label: 'Окончание доступа', type: 'datetime', hint: 'Если указать только дату — доступ закроется в 23:59 по Екатеринбургу' }]} />
+        <div class="row"><Btn onClick={save}>Сохранить</Btn></div>
+      </Modal>}
+      {shown && <Modal title="Данные для входа" onClose={() => setShown(null)}><p>Логин: <b>{shown.login}</b></p><p>Пароль: <b class="mono">{shown.password}</b></p><p class="muted small">Показывается один раз.</p></Modal>}
+    </div>
+  );
+}
+
+function Tests({ mOpts, pOpts }) {
+  const r = useAsync(() => api('/api/football/admin/tests'), []);
+  const [edit, setEdit] = useState(null), [sum, setSum] = useState(null);
+  const save = async () => {
+    try {
+      const body = { title: edit.title, status: edit.status, is_sample: edit.is_sample, config: edit.config };
+      if (edit.id) await api(`/api/football/admin/tests/${edit.id}`, { method: 'PUT', body }); else await api('/api/football/admin/tests', { method: 'POST', body });
+      toast('Сохранено'); setEdit(null); r.reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const manual = async (t, action) => { try { const closes = action === 'open' ? fromEkbInput(prompt('Время закрытия (Екатеринбург), ГГГГ-ММ-ДДTЧЧ:ММ', toEkbInput(new Date(Date.now() + 3600e3).toISOString()))) : null; await api(`/api/football/admin/tests/${t.id}/manual`, { method: 'POST', body: { action, closes_at: closes } }); r.reload(); } catch (e) { toast(e.message, 'err'); } };
+  const cfg = edit?.config || {};
+  const setC = (patch) => setEdit({ ...edit, config: { ...cfg, ...patch } });
+  return (
+    <div>
+      <div class="row"><h3 class="grow">Тесты (ровно 20 вопросов в попытке)</h3><Btn onClick={() => setEdit({ title: '', status: 'draft', config: { count: 20, pass_pct: 70, level: 'easy', difficulty: 'easy', position_ids: [] } })}>Создать тест</Btn></div>
+      {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
+      {r.data?.items.map((t) => (
+        <Card key={t.id}>
+          <div class="row wrap"><b class="grow">{t.title}</b> {t.is_sample ? <Badge tone="orange">Пример</Badge> : null} <StatusBadge status={t.status} />
+            <span class={t.pool_size < 20 ? 'error-text' : 'muted'}>банк: {t.pool_size}{t.pool_size < 20 ? ` (не хватает ${20 - t.pool_size})` : ''}</span></div>
+          <div class="muted small">{mOpts.find((m) => m[0] === t.config.match_id)?.[1]} · позиции: {(t.config.position_ids || []).map((p) => pOpts.find((x) => x[0] === p)?.[1]).join(', ')} · уровень: {DIFF[t.config.level]} · порог {t.config.pass_pct}% · {t.config.manual ? 'ручной старт' : `окно ${fmtDate(t.config.opens_at)} – ${fmtDate(t.config.closes_at)}`}</div>
+          <div class="row wrap">
+            <Btn kind="ghost" onClick={() => setEdit(structuredClone(t))}>Изменить</Btn>
+            <Btn kind="ghost" onClick={() => manual(t, 'open')}>Открыть вручную</Btn><Btn kind="ghost" onClick={() => manual(t, 'close')}>Закрыть</Btn>
+            <Btn kind="secondary" onClick={async () => setSum(await api(`/api/reports/tests/${t.id}/summary`))}>Сводка</Btn>
+            <Btn kind="secondary" onClick={() => downloadBlob(`/api/reports/tests/${t.id}/pdf`, `otchet-${t.id}.pdf`).catch((e) => toast(e.message, 'err'))}>PDF (все позиции)</Btn>
+            {(t.config.position_ids || []).map((p) => <Btn kind="ghost" key={p} onClick={() => downloadBlob(`/api/reports/tests/${t.id}/pdf?position_id=${p}`, `otchet-${t.id}-${p}.pdf`)}>PDF {pOpts.find((x) => x[0] === p)?.[1]}</Btn>)}
+          </div>
+        </Card>))}
+      {r.data && !r.data.items.length && <Empty>Тестов пока нет</Empty>}
+      {sum && <Modal title={`Сводка: ${sum.test.title}`} onClose={() => setSum(null)} wide>{sum.positions.map((p) => <PositionSummary key={p.position.id} p={p} passPct={sum.test.pass_pct} />)}</Modal>}
+      {edit && <Modal title={edit.id ? 'Тест' : 'Новый тест'} onClose={() => setEdit(null)} wide>
+        <FormFields value={edit} onChange={setEdit} fields={[{ key: 'title', label: 'Название' }, { key: 'status', label: 'Статус', type: 'select', options: [['draft', 'Черновик'], ['published', 'Опубликован'], ['closed', 'Закрыт']] }, SAMPLE]} />
+        <FormFields value={cfg} onChange={(c) => setEdit({ ...edit, config: c })} fields={[{ key: 'match_id', label: 'Матч', type: 'select', options: mOpts }, { key: 'position_ids', label: 'Позиции', type: 'multiselect', options: pOpts },
+          { key: 'pass_pct', label: 'Проходной порог, %', type: 'number' }]} />
+        <Field label="Уровень (берутся вопросы этой сложности)"><select value={cfg.level} onChange={(e) => setC({ level: e.target.value, difficulty: e.target.value })}>{Object.entries(DIFF).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Старт"><select value={cfg.manual ? 'manual' : 'auto'} onChange={(e) => setC({ manual: e.target.value === 'manual' })}><option value="auto">Автоматически по окну (Екатеринбург)</option><option value="manual">Вручную — кнопкой «Открыть»</option></select></Field>
+        {!cfg.manual && <FormFields value={cfg} onChange={(c) => setEdit({ ...edit, config: c })} fields={[{ key: 'opens_at', label: 'Открытие', type: 'datetime' }, { key: 'closes_at', label: 'Закрытие', type: 'datetime' }]} />}
+        <p class="muted small">Правило на границе закрытия: введённые ответы сохраняются, пустые отмечаются пропущенными. Повторная попытка: участник получает сначала вопросы, которых ещё не видел.</p>
+        <Btn onClick={save}>Сохранить</Btn>
+      </Modal>}
+    </div>
+  );
+}

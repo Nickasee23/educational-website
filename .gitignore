@@ -1,0 +1,8 @@
+node_modules/
+web/dist/
+worker/.wrangler/
+.wrangler/
+.dev.vars
+*.local
+seed-output*.txt
+.DS_Store
