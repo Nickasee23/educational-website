@@ -10,7 +10,7 @@ import { testingRoutes, finalizeExpired } from './testing.js';
 import { reportRoutes } from './reports.js';
 import { aiRoutes } from './ai.js';
 import { dbStatMiddleware } from './dbstat.js';
-import { bumpOnWrite } from './cache.js';
+import { bumpOnWrite, etagAll } from './cache.js';
 
 const app = new Hono();
 
@@ -26,6 +26,7 @@ app.use('/api/*', async (c, next) => {
   })(c, next);
 });
 
+app.use('/api/*', etagAll);   // ETag/304 для всех GET-ответов JSON, где его не поставил сам обработчик (личные данные — private, no-cache)
 app.use('/api/*', bumpOnWrite); // любое изменение из админки/импорт → новая версия контента → кэш обновляется мгновенно
 app.get('/', (c) => c.text('Учебный центр API'));
 app.get('/api/health', (c) => c.json({ ok: true, service: 'aged-fog-8d3d' }));

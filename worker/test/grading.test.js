@@ -123,3 +123,43 @@ describe('утилиты', () => {
     expect(parseRange('bytes=2000-', 1000)).toBe(null);
   });
 });
+
+// ===== доработка 28.11 =====
+import { textMatches, attemptDeadline, checkKey, AUTO_TYPES, lev } from '../src/grading.js';
+describe('t18: нормализация открытого ответа', () => {
+  it('регистр, пробелы, ё, тире, кавычки', () => {
+    expect(textMatches({ accepted: ['Проспект Космонавтов'] }, '  проспект   космонавтов ')).toBe(true);
+    expect(textMatches({ accepted: ['ёлка'] }, 'елка')).toBe(true);
+    expect(textMatches({ accepted: ['81-717'] }, '81 717')).toBe(true);
+    expect(textMatches({ accepted: ['«Ботаническая»'] }, 'Ботаническая')).toBe(true);
+  });
+  it('опечатка допускается только с fuzzy и от 5 букв', () => {
+    expect(textMatches({ accepted: ['машинист'] }, 'машинсит')).toBe(false);
+    expect(textMatches({ accepted: ['машинист'], fuzzy: true }, 'машинист')).toBe(true);
+    expect(textMatches({ accepted: ['машинист'], fuzzy: true }, 'машинист')).toBe(true);
+    expect(textMatches({ accepted: ['машинист'], fuzzy: true }, 'машинис')).toBe(true);
+    expect(textMatches({ accepted: ['дцх'], fuzzy: true }, 'дцп')).toBe(false);
+    expect(lev('abc', 'abd')).toBe(1);
+  });
+  it('ignore_spaces', () => {
+    expect(textMatches({ accepted: ['РП-1'], ignore_spaces: true }, 'рп 1')).toBe(true);
+    expect(textMatches({ accepted: ['А 44'], ignore_spaces: true }, 'а44')).toBe(true);
+  });
+});
+describe('t18: время попытки', () => {
+  it('N вопросов = N минут', () => {
+    const now = Date.parse('2026-11-28T10:00:00Z');
+    expect(attemptDeadline(20, null, now)).toBe('2026-11-28T10:20:00.000Z');
+  });
+  it('футбол: не позже закрытия теста', () => {
+    const now = Date.parse('2026-11-28T10:00:00Z');
+    expect(attemptDeadline(20, '2026-11-28T10:05:00Z', now)).toBe('2026-11-28T10:05:00.000Z');
+  });
+});
+describe('t18: проверка ключа на примерах', () => {
+  it('число в интервале', () => {
+    const r = checkKey('number', { text: 'x', min: 5, max: 7 }, ['6', '8', '5,5', ''], 1);
+    expect(r.map((x) => x.ok)).toEqual([true, false, true, false]);
+  });
+  it('кейсы не автопроверяемые', () => { expect(AUTO_TYPES.has('essay')).toBe(false); expect(AUTO_TYPES.has('single')).toBe(true); });
+});

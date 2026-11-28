@@ -1,7 +1,6 @@
-import { RefSource } from './Metro.jsx';
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
-import { Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, fmtDate, toast, Badge, Field } from '../ui.jsx';
+import { Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, fmtDate, toast, Badge, Field, RefSource } from '../ui.jsx';
 import { PointInput } from './Attempt.jsx';
 
 export function ReviewPage() {

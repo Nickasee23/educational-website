@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { requireAuth, can } from './auth.js';
-import { grade, publicBody, summarize, pickFootball, pickRandom, testWindow, combineManual } from './grading.js';
+import { grade, publicBody, summarize, pickFootball, testWindow, combineManual, attemptDeadline } from './grading.js';
 import { docRoleMap, docAccessibleFor, documentsBase, groupsAll } from './content.js';
-import { footballPool, isFootballStaff } from './football.js';
+import { footballPool, isFootballStaff, testCount } from './football.js';
 import { J, nowIso } from './util.js';
 
 export const testingRoutes = new Hono();
@@ -10,13 +10,17 @@ testingRoutes.use('*', requireAuth());
 
 // Создание попытки: 1 обращение к D1 (2 оператора в пакете). Версии вопросов и порядок фиксируются прямо в SQL через json_each,
 // без выборки версий в воркер и без вставки по одной строке (раньше — 1 + 1 + N запросов).
-async function createAttempt(env, { title, section, user_id, test_id = null, match_id = null, position_id = null, pass_pct = 70, deadline_at = null, mode = 'practice' }, qids) {
+// Правило времени (замечания 28.11): N выданных вопросов = N минут на всю попытку. Срок хранится на сервере (deadline_at),
+// поэтому переживает перезагрузку страницы; по истечении ответы сохраняются и попытка завершается (при запросе или cron).
+// Для футбола срок — не позже закрытия теста.
+async function createAttempt(env, { title, section, user_id, test_id = null, test_version = null, match_id = null, position_id = null, pass_pct = 70, closes_at = null, mode = 'practice', weights = null }, qids) {
+  const deadline_at = attemptDeadline(qids.length, closes_at);
   const [ar] = await env.DB.batch([
-    env.DB.prepare('INSERT INTO attempts (test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
-      .bind(test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode),
+    env.DB.prepare('INSERT INTO attempts (test_id, test_version, title, section, user_id, match_id, position_id, pass_pct, deadline_at, time_limit_sec, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *')
+      .bind(test_id, test_version, title, section, user_id, match_id, position_id, pass_pct, deadline_at, qids.length * 60, mode),
     env.DB.prepare(`INSERT INTO attempt_items (attempt_id, idx, question_version_id, max_points)
-      SELECT (SELECT last_insert_rowid()), CAST(j.key AS INTEGER), v.id, v.max_points FROM json_each(?) j
-      JOIN questions q ON q.id=j.value JOIN question_versions v ON v.id=q.current_version_id`).bind(JSON.stringify(qids)),
+      SELECT (SELECT last_insert_rowid()), CAST(j.key AS INTEGER), v.id, COALESCE(json_extract(?2, '$.' || q.difficulty), v.max_points) FROM json_each(?1) j
+      JOIN questions q ON q.id=j.value JOIN question_versions v ON v.id=q.current_version_id`).bind(JSON.stringify(qids), JSON.stringify(weights || {})),
   ]);
   return ar.results[0];
 }
@@ -61,8 +65,9 @@ testingRoutes.post('/start', async (c) => {
     if (!t) return c.json({ error: 'Билет не найден' }, 404);
     const ids = (await env.DB.prepare("SELECT id FROM questions WHERE ticket_id=? AND status='published' ORDER BY id").bind(t.id).all()).results.map((r) => r.id);
     if (!ids.length) return c.json({ error: 'В билете пока нет вопросов' }, 400);
-    const mode = b.kind === 'random_ticket' ? 'exam' : b.mode === 'exam' ? 'exam' : 'check';
-    const a = await createAttempt(env, { title: `${t.title}${mode === 'exam' ? ' — сдача' : ' — проверь себя'}`, section: 'metro', user_id: u.id, mode }, ids);
+    // «Проверь себя» теперь устный режим без попытки и оценки (на клиенте); здесь — только сдача с таймером и автопроверкой
+    const mode = 'exam';
+    const a = await createAttempt(env, { title: `${t.title} — сдача`, section: 'metro', user_id: u.id, mode }, ids);
     return c.json({ attempt_id: a.id, ticket: t });
   }
 
@@ -79,11 +84,13 @@ testingRoutes.post('/start', async (c) => {
     if (!w.open) return c.json({ error: w.reason, opens_at: w.opens_at }, 403);
     const resume = await env.DB.prepare("SELECT id FROM attempts WHERE test_id=? AND user_id=? AND status='in_progress'").bind(t.id, u.id).first();
     if (resume) return c.json({ attempt_id: resume.id, resumed: true });
-    const pool = await footballPool(env, cfg);
-    const { results: seenRows } = await env.DB.prepare('SELECT DISTINCT v.question_id FROM attempt_items ai JOIN attempts a ON a.id=ai.attempt_id JOIN question_versions v ON v.id=ai.question_version_id WHERE a.user_id=?').bind(u.id).all();
-    const pick = pickFootball(pool, seenRows.map((r) => r.question_id), Number(cfg.count) || 20);
+    const [pool, seenR] = await Promise.all([
+      footballPool(env, cfg),
+      env.DB.prepare('SELECT DISTINCT v.question_id FROM attempt_items ai JOIN attempts a ON a.id=ai.attempt_id JOIN question_versions v ON v.id=ai.question_version_id WHERE a.user_id=?').bind(u.id).all(),
+    ]);
+    const pick = pickFootball(pool, seenR.results.map((r) => r.question_id), testCount(cfg));
     if (!pick.ok) return c.json({ error: `В банке не хватает ${pick.missing} вопросов — тест не может быть открыт` }, 400);
-    const a = await createAttempt(env, { title: t.title, section: 'football', user_id: u.id, test_id: t.id, match_id: cfg.match_id, position_id: asg.position_id, pass_pct: Number(cfg.pass_pct) || 70, deadline_at: w.closes_at, mode: 'exam' }, pick.ids);
+    const a = await createAttempt(env, { title: t.title, section: 'football', user_id: u.id, test_id: t.id, test_version: t.version || 1, match_id: cfg.match_id, position_id: asg.position_id, pass_pct: Number(cfg.pass_pct) || 70, closes_at: w.closes_at, mode: 'exam', weights: cfg.weights || null }, pick.ids);
     return c.json({ attempt_id: a.id });
   }
   return c.json({ error: 'Неизвестный вид теста' }, 400);
@@ -127,7 +134,7 @@ function attemptView(a) {
   const open = a.status === 'in_progress';
   const s = summarize(a.items);
   return {
-    attempt: { id: a.id, title: a.title, section: a.section, status: a.status, mode: a.mode, started_at: a.started_at, submitted_at: a.submitted_at, deadline_at: a.deadline_at, pass_pct: a.pass_pct, user_id: a.user_id, full_name: a.full_name, match_id: a.match_id, position_id: a.position_id },
+    attempt: { id: a.id, title: a.title, section: a.section, status: a.status, mode: a.mode, started_at: a.started_at, submitted_at: a.submitted_at, deadline_at: a.deadline_at, time_limit_sec: a.time_limit_sec, server_now: nowIso(), pass_pct: a.pass_pct, user_id: a.user_id, full_name: a.full_name, match_id: a.match_id, position_id: a.position_id },
     result: open ? null : { ...s, passed: !s.pending && s.pct >= a.pass_pct },
     items: a.items.map((it) => ({
       id: it.id, idx: it.idx, type: it.type, source_ref: it.source_ref, doc_code: it.doc_code, document_id: it.document_id, max_points: it.max_points, answer: it.answer,
@@ -145,21 +152,23 @@ const saveAnswersStmt = (env, attemptId, answers) => env.DB.prepare(`UPDATE atte
 
 
 testingRoutes.put('/attempts/:id/answers', async (c) => {
-  const a = await c.env.DB.prepare('SELECT * FROM attempts WHERE id=?').bind(Number(c.req.param('id'))).first();
+  const a = await c.env.DB.prepare('SELECT id, user_id, status, deadline_at FROM attempts WHERE id=?').bind(Number(c.req.param('id'))).first();
   if (!a || a.user_id !== c.get('user').id) return c.json({ error: 'Попытка не найдена' }, 404);
   if (a.status !== 'in_progress') return c.json({ error: 'Попытка уже завершена' }, 409);
-  if (a.deadline_at && Date.parse(a.deadline_at) <= Date.now()) { await finalizeAttempt(c.env, a.id); return c.json({ error: 'Время вышло — попытка завершена, сохранённые ответы учтены', finalized: true }, 409); }
   const { answers } = await c.req.json();
+  // небольшой запас (15 с) на сетевую задержку: последние ответы, отправленные в момент окончания, сохраняются
+  if (a.deadline_at && Date.parse(a.deadline_at) + 15000 <= Date.now()) { await finalizeAttempt(c.env, a.id); return c.json({ error: 'Время вышло — попытка завершена, сохранённые ответы учтены', finalized: true }, 409); }
   if (Object.keys(answers || {}).length) await saveAnswersStmt(c.env, a.id, answers).run();
+  if (a.deadline_at && Date.parse(a.deadline_at) <= Date.now()) { const done = await finalizeAttempt(c.env, a.id); return c.json({ ok: true, finalized: true, ...(done ? attemptView(done) : {}) }); }
   return c.json({ ok: true, saved_at: nowIso() });
 });
 
 testingRoutes.post('/attempts/:id/submit', async (c) => {
   const id = Number(c.req.param('id'));
-  const a = await c.env.DB.prepare('SELECT * FROM attempts WHERE id=?').bind(id).first();
+  const a = await c.env.DB.prepare('SELECT id, user_id, status, deadline_at FROM attempts WHERE id=?').bind(id).first();
   if (!a || a.user_id !== c.get('user').id) return c.json({ error: 'Попытка не найдена' }, 404);
   if (a.status === 'in_progress') {
-    const late = a.deadline_at && Date.parse(a.deadline_at) <= Date.now();
+    const late = a.deadline_at && Date.parse(a.deadline_at) + 15000 <= Date.now(); // ответы, отправленные в момент окончания, учитываются
     const { answers } = await c.req.json().catch(() => ({}));
     if (answers && !late && Object.keys(answers).length) await saveAnswersStmt(c.env, id, answers).run();
     const done = await finalizeAttempt(c.env, id);
@@ -211,9 +220,14 @@ testingRoutes.get('/review/queue', async (c) => {
      FROM attempt_items ai JOIN attempts a ON a.id=ai.attempt_id JOIN users u ON u.id=a.user_id JOIN question_versions v ON v.id=ai.question_version_id
      LEFT JOIN matches m ON m.id=a.match_id LEFT JOIN positions p ON p.id=a.position_id
      WHERE ai.needs_review=1 AND ai.manual_points IS NULL AND a.status='pending_review' ORDER BY a.submitted_at LIMIT 300`).all();
-  const out = [];
-  for (const r of results) if (await canReview(c.env, u, r)) out.push({ ...r, body: J(r.body, {}), answer: J(r.answer, null) });
-  return c.json({ items: out });
+  // права супервайзера — одной выборкой на всю очередь (раньше — запрос на каждую строку)
+  let scoped = null;
+  if (!can(u, 'football.review') && can(u, 'football.scoped_review')) {
+    const { results: my } = await c.env.DB.prepare("SELECT match_id, position_id FROM assignments WHERE user_id=? AND role IN ('supervisor','manager')").bind(u.id).all();
+    scoped = new Set(my.map((m) => `${m.match_id}:${m.position_id}`));
+  }
+  const ok = (r) => r.section === 'metro' ? can(u, 'metro.review') : can(u, 'football.review') || (scoped ? scoped.has(`${r.match_id}:${r.position_id}`) : false);
+  return c.json({ items: results.filter(ok).map((r) => ({ ...r, body: J(r.body, {}), answer: J(r.answer, null) })) });
 });
 
 async function canReview(env, u, a) {
@@ -241,7 +255,7 @@ testingRoutes.post('/review/items/:id', async (c) => {
 });
 
 export async function recomputeAttempt(env, id) {
-  const { results } = await env.DB.prepare('SELECT * FROM attempt_items WHERE attempt_id=?').bind(id).all();
+  const { results } = await env.DB.prepare('SELECT max_points, needs_review, manual_points, auto_points FROM attempt_items WHERE attempt_id=?').bind(id).all();
   const s = summarize(results);
   await env.DB.prepare('UPDATE attempts SET status=?, score=?, max_score=? WHERE id=?').bind(s.pending ? 'pending_review' : 'graded', s.score, s.max, id).run();
 }

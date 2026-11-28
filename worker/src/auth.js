@@ -20,7 +20,8 @@ export async function loadUser(env, uid) {
   if (!raw || raw.exp < Date.now()) {
     const now = nowIso();
     const [ur, rr, pr, ar] = await env.DB.batch([
-      env.DB.prepare('SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password FROM users WHERE id=?').bind(uid),
+      env.DB.prepare(`SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password,
+        first_name, position, org, city, about, avatar_media_id FROM users WHERE id=?`).bind(uid),
       env.DB.prepare(`SELECT r.id, r.section, r.code, r.title, ur.expires_at FROM user_roles ur JOIN roles r ON r.id=ur.role_id
         WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
       env.DB.prepare(`SELECT DISTINCT rp.perm FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
@@ -46,12 +47,26 @@ export async function loadUser(env, uid) {
 
 export const can = (user, perm) => !!user && (user.perms.has('*') || user.perms.has(perm));
 
+// Сессия: KV читается не чаще раза в минуту на токен (память изолята) — меньше чтений KV (лимит 100 000 в сутки).
+// Записей в KV проверка сессии не делает вовсе. Выход удаляет ключ в KV и запись в памяти.
+const SESS_MEMO_MS = 60_000;
+const sessMemo = new Map();
+async function readSession(env, token) {
+  const k = await sha256(token);
+  const m = sessMemo.get(k);
+  if (m && m.exp > Date.now()) return m.sess;
+  const sess = await env.KV.get('s:' + k, 'json');
+  if (sessMemo.size > 2000) sessMemo.clear();
+  if (sess) sessMemo.set(k, { sess, exp: Date.now() + SESS_MEMO_MS });
+  return sess;
+}
+
 export function requireAuth() {
   return async (c, next) => {
     const h = c.req.header('Authorization') || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return c.json({ error: 'Требуется вход' }, 401);
-    const sess = await c.env.KV.get('s:' + (await sha256(token)), 'json');
+    const sess = await readSession(c.env, token);
     if (!sess) return c.json({ error: 'Сессия истекла, войдите снова' }, 401);
     const user = await loadUser(c.env, sess.uid);
     if (!user) return c.json({ error: 'Учётная запись недоступна' }, 401);
@@ -72,7 +87,8 @@ export function requirePerm(...perms) {
 export const publicUser = (u) => ({
   id: u.id, login: u.login, phone: u.phone, email: u.email, full_name: u.full_name, is_owner: !!u.is_owner,
   must_change_password: !!u.must_change_password,
-  roles: u.roles, perms: [...u.perms], sections: [...u.sections],
+  first_name: u.first_name, position: u.position, org: u.org, city: u.city, about: u.about, birth_date: u.birth_date, avatar_media_id: u.avatar_media_id,
+  roles: u.roles.map((r) => ({ id: r.id, section: r.section, code: r.code, title: r.title, expires_at: r.expires_at })), perms: [...u.perms], sections: [...u.sections],
 });
 
 async function findByLogin(env, login) {
@@ -119,7 +135,9 @@ authRoutes.post('/login', async (c) => {
 });
 
 authRoutes.post('/logout', requireAuth(), async (c) => {
-  await c.env.KV.delete('s:' + (await sha256(c.get('token'))));
+  const k = await sha256(c.get('token'));
+  sessMemo.delete(k);
+  await c.env.KV.delete('s:' + k);
   return c.json({ ok: true });
 });
 
@@ -167,5 +185,88 @@ authRoutes.post('/reset', async (c) => {
   const p = passwordProblem(new_password); if (p) return c.json({ error: p }, 400);
   await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=0, updated_at=? WHERE id=?').bind(await hashPassword(new_password), nowIso(), Number(uid)).run();
   await c.env.KV.delete(key);
+  return c.json({ ok: true });
+});
+
+// ===== Личный кабинет: человек сам редактирует только свои личные данные =====
+// Белый список полей. Роли, права, группы, логин, активность и срок аккаунта здесь не меняются — только администратором.
+// Смена e-mail или телефона (ими можно входить и восстанавливать пароль) — только с текущим паролем и при уникальности.
+const PROFILE_FIELDS = { full_name: 120, first_name: 60, position: 120, org: 160, city: 80, about: 1500, birth_date: 10 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+authRoutes.get('/profile', requireAuth(), (c) => c.json({ user: publicUser(c.get('user')) }));
+
+authRoutes.put('/profile', requireAuth(), async (c) => {
+  const u = c.get('user');
+  const b = await c.req.json().catch(() => ({}));
+  const set = {};
+  for (const [k, max] of Object.entries(PROFILE_FIELDS)) {
+    if (b[k] === undefined) continue;
+    const v = String(b[k] ?? '').trim();
+    if (v.length > max) return c.json({ error: `Поле слишком длинное (до ${max} символов)` }, 400);
+    set[k] = v || null;
+  }
+  if ('full_name' in set && !set.full_name) return c.json({ error: 'ФИО не может быть пустым' }, 400);
+  if (set.birth_date && !/^\d{4}-\d{2}-\d{2}$/.test(set.birth_date)) return c.json({ error: 'Дата рождения в формате ГГГГ-ММ-ДД' }, 400);
+  const wantsEmail = b.email !== undefined && String(b.email || '').trim().toLowerCase() !== (u.email || '');
+  const wantsPhone = b.phone !== undefined && (normPhone(b.phone) || null) !== (u.phone || null);
+  if (wantsEmail || wantsPhone) {
+    const row = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await verifyPassword(String(b.current_password || ''), row.password_hash))) return c.json({ error: 'Чтобы изменить e-mail или телефон, введите текущий пароль', need_password: true }, 400);
+  }
+  if (wantsEmail) {
+    const email = String(b.email || '').trim().toLowerCase() || null;
+    if (email && !EMAIL_RE.test(email)) return c.json({ error: 'Некорректный e-mail' }, 400);
+    set.email = email;
+  }
+  if (wantsPhone) {
+    if (String(b.phone || '').trim() && !normPhone(b.phone)) return c.json({ error: 'Телефон должен быть российским номером, например +7 900 000-00-00' }, 400);
+    set.phone = normPhone(b.phone) || null;
+  }
+  if (set.email || set.phone) {
+    // e-mail и телефон уникальны среди всех учётных записей (в т.ч. как логин)
+    const dup = await c.env.DB.prepare(`SELECT id FROM users WHERE id<>? AND (
+        (? IS NOT NULL AND (email=? COLLATE NOCASE OR login=? COLLATE NOCASE)) OR (? IS NOT NULL AND (phone=? OR login=?)))`)
+      .bind(u.id, set.email || null, set.email || null, set.email || null, set.phone || null, set.phone || null, set.phone || null).first();
+    if (dup) return c.json({ error: 'Этот e-mail или телефон уже используется другой учётной записью' }, 409);
+  }
+  const keys = Object.keys(set);
+  if (!keys.length) return c.json({ user: publicUser(u) });
+  await c.env.DB.prepare(`UPDATE users SET ${keys.map((k) => `${k}=?`).join(', ')}, updated_at=? WHERE id=?`).bind(...keys.map((k) => set[k]), nowIso(), u.id).run();
+  forgetUser(u.id);
+  if (wantsEmail && u.email) console.log(`[profile] user ${u.id}: e-mail изменён`); // старый адрес не раскрываем в логах
+  const fresh = await loadUser(c.env, u.id);
+  return c.json({ user: publicUser(fresh) });
+});
+
+// Аватар: картинка уже сжата в браузере (до 512 px, WebP/JPEG). Хранится в KV (одна запись на загрузку), старый удаляется.
+authRoutes.post('/profile/avatar', requireAuth(), async (c) => {
+  const u = c.get('user');
+  const mime = c.req.header('Content-Type') || '';
+  if (!/^image\/(webp|jpeg|png)$/.test(mime)) return c.json({ error: 'Нужна картинка JPEG, PNG или WebP' }, 400);
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength > 1024 * 1024) return c.json({ error: 'Аватар больше 1 МБ — выберите фото меньше' }, 413);
+  const key = `m:avatar/${u.id}-${Date.now()}`;
+  await c.env.KV.put(key, buf, { metadata: { mime } });
+  const old = u.avatar_media_id ? await c.env.DB.prepare('SELECT id, storage_key FROM media WHERE id=? AND section=\'avatar\'').bind(u.avatar_media_id).first() : null;
+  const [ins] = await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO media (storage_key, filename, mime, size, kind, visibility, section, title, created_by) VALUES (?,?,?,?,'image','private','avatar',?,?) RETURNING id")
+      .bind(`kv:${key}`, `avatar-${u.id}`, mime, buf.byteLength, `Аватар ${u.id}`, u.id),
+  ]);
+  const mid = ins.results[0].id;
+  const stmts = [c.env.DB.prepare('UPDATE users SET avatar_media_id=?, updated_at=? WHERE id=?').bind(mid, nowIso(), u.id)];
+  if (old) stmts.push(c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(old.id));
+  await c.env.DB.batch(stmts);
+  if (old) await c.env.KV.delete(String(old.storage_key).replace(/^kv:/, ''));
+  forgetUser(u.id);
+  return c.json({ avatar_media_id: mid });
+});
+authRoutes.delete('/profile/avatar', requireAuth(), async (c) => {
+  const u = c.get('user');
+  if (!u.avatar_media_id) return c.json({ ok: true });
+  const old = await c.env.DB.prepare("SELECT id, storage_key FROM media WHERE id=? AND section='avatar'").bind(u.avatar_media_id).first();
+  await c.env.DB.batch([c.env.DB.prepare('UPDATE users SET avatar_media_id=NULL WHERE id=?').bind(u.id), ...(old ? [c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(old.id)] : [])]);
+  if (old) await c.env.KV.delete(String(old.storage_key).replace(/^kv:/, ''));
+  forgetUser(u.id);
   return c.json({ ok: true });
 });

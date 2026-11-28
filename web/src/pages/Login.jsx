@@ -1,15 +1,39 @@
-import { useState } from 'preact/hooks';
+import { useState, useRef, useEffect } from 'preact/hooks';
 import { api, setToken } from '../api.js';
 import { useApp } from '../app.jsx';
-import { navigate, Btn, Field } from '../ui.jsx';
+import { navigate, Btn, Field, Icon } from '../ui.jsx';
+
+/** Фон входа: по умолчанию — сплошной цвет (без фото). Владелец может выбрать изображение 4K или короткое видео без звука;
+ *  у видео есть кнопка паузы, до загрузки показывается сплошной фон. */
+export function LoginBackdrop({ site = {}, urls = {}, preview = false }) {
+  const mode = site.login_bg_mode || 'color';
+  const color = site.login_bg_color || '#0b1f3a';
+  const [paused, setPaused] = useState(false), [ready, setReady] = useState(false);
+  const ref = useRef();
+  const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  useEffect(() => { if (reduce && ref.current) { ref.current.pause(); setPaused(true); } }, [ready]);
+  return (
+    <div class={`login-bg ${preview ? 'is-preview' : ''}`} style={{ background: color }}>
+      {mode === 'image' && urls.login_bg && <img class="login-bg-media" src={urls.login_bg} alt="" decoding="async" />}
+      {mode === 'video' && urls.login_video && <>
+        <video ref={ref} class={`login-bg-media ${ready ? 'ready' : ''}`} src={urls.login_video} autoPlay={!reduce} muted loop playsInline preload="metadata" onCanPlay={() => setReady(true)} />
+        {!preview && <button class="bg-pause" onClick={() => { const v = ref.current; if (!v) return; if (v.paused) { v.play(); setPaused(false); } else { v.pause(); setPaused(true); } }} aria-label={paused ? 'Воспроизвести фон' : 'Пауза фона'}>
+          <Icon name={paused ? 'play' : 'pause'} size={18} /><span>{paused ? 'Фон' : 'Пауза'}</span></button>}
+      </>}
+      {mode !== 'color' && <div class="login-bg-dim" />}
+    </div>
+  );
+}
 
 function Shell({ children }) {
   const { settings } = useApp();
-  const bg = settings.image_urls?.login_bg;
+  const site = settings.site || {};
   return (
-    <div class="login" style={bg ? { backgroundImage: `url(${bg})` } : null}>
-      <div class="login-bar">{settings.site?.title || 'Учебный центр'}</div>
+    <div class="login">
+      <LoginBackdrop site={site} urls={settings.image_urls || {}} />
+      <div class="login-bar"><div class="login-title">{site.title || 'Учебный центр'}</div>{site.subtitle && <div class="login-sub">{site.subtitle}</div>}</div>
       <div class="login-center"><div class="login-card">{children}</div></div>
+      <div class="login-author">{site.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div>
     </div>
   );
 }
@@ -30,7 +54,7 @@ export function Login() {
   return (
     <Shell>
       <form onSubmit={submit}>
-        <h2>Вход</h2>
+        <h2 class="c">Вход</h2>
         <Field label="Логин или телефон"><input autoComplete="username" value={f.login} onInput={(e) => set({ ...f, login: e.target.value })} required /></Field>
         <Field label="Пароль"><input type="password" autoComplete="current-password" value={f.password} onInput={(e) => set({ ...f, password: e.target.value })} required /></Field>
         {err && <div class="error">{err}</div>}
@@ -46,8 +70,8 @@ export function Forgot() {
   return (
     <Shell>
       <form onSubmit={async (e) => { e.preventDefault(); setErr(null); try { setMsg((await api('/api/auth/forgot', { method: 'POST', body: { login } })).message); } catch (x) { setErr(x.message); } }}>
-        <h2>Восстановление пароля</h2>
-        <p class="muted">Укажите логин, телефон или почту. Ссылка придёт на почту, привязанную к учётной записи.</p>
+        <h2 class="c">Восстановление пароля</h2>
+        <p class="muted">Укажите логин, телефон или почту. Одноразовая ссылка (действует 30 минут) придёт на e-mail, указанный в карточке пользователя. Логин не меняется.</p>
         <Field label="Логин, телефон или e-mail"><input value={login} onInput={(e) => setLogin(e.target.value)} required /></Field>
         {msg && <div class="ok">{msg}</div>}{err && <div class="error">{err}</div>}
         <Btn type="submit" style="width:100%">Отправить ссылку</Btn>
@@ -62,7 +86,7 @@ export function Reset({ token }) {
   return (
     <Shell>
       <form onSubmit={async (e) => { e.preventDefault(); setErr(null); try { await api('/api/auth/reset', { method: 'POST', body: { token, ...f } }); setDone(true); } catch (x) { setErr(x.message); } }}>
-        <h2>Новый пароль</h2>
+        <h2 class="c">Новый пароль</h2>
         {done ? <><div class="ok">Пароль изменён. Теперь можно войти.</div><a class="btn btn-primary" href="#/login">Войти</a></> : <>
           <Field label="Новый пароль" hint="Не короче 8 символов"><input type="password" autoComplete="new-password" value={f.new_password} onInput={(e) => set({ ...f, new_password: e.target.value })} required /></Field>
           <Field label="Повторите пароль"><input type="password" autoComplete="new-password" value={f.confirm} onInput={(e) => set({ ...f, confirm: e.target.value })} required /></Field>

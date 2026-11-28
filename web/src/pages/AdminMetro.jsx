@@ -11,21 +11,24 @@ export function AdminMetro() {
   const docs = useAsync(() => api('/api/metro/admin/documents?lite=1'), []);
   const docOpts = (docs.data?.items || []).map((d) => [d.id, d.code]);
   const T = [['docs', 'Документы'], ['tickets', 'Билеты'], ['groups', 'Группы'], ['videos', 'Видео'], ['memos', 'Памятки']];
+  const topicsLink = <a class="btn btn-ghost" href="#/admin/topics">Темы, подтемы и связи →</a>;
   return (
     <div class="container wide">
-      <Header title="Метрополитен: материалы" back="/admin" />
+      <Header title="Метрополитен: материалы" back="/admin" right={topicsLink} />
       <div class="tabs">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
       {tab === 'docs' && <CrudTable title="Документы" path="/api/metro/admin/documents" onSaved={docs.reload} newDefaults={{ status: 'draft' }}
-        fields={[{ key: 'code', label: 'Обозначение', required: true }, { key: 'title', label: 'Название', required: true }, { key: 'topic', label: 'Тема' }, { key: 'edition', label: 'Редакция / дата' }, { key: 'sort', label: 'Порядок', type: 'number' }, STATUS, { key: 'source_note', label: 'Происхождение, нечитаемые страницы', type: 'textarea', rows: 3 }]}
+        fields={[{ key: 'code', label: 'Обозначение', required: true }, { key: 'title', label: 'Название', required: true }, { key: 'topic', label: 'Тема' }, { key: 'equipment', label: 'Оборудование (через запятую)' }, { key: 'edition', label: 'Редакция / дата' }, { key: 'sort', label: 'Порядок', type: 'number' }, STATUS, { key: 'source_note', label: 'Происхождение, нечитаемые страницы', type: 'textarea', rows: 3 }]}
         extraActions={(it) => <><Btn kind="secondary" onClick={() => navigate(`/admin/metro/doc/${it.id}`)}>Комплект</Btn>{it.needs_review_note && <Badge tone="orange">пересмотреть</Badge>}</>} />}
       {tab === 'tickets' && <CrudTable title="Билеты (вопросы билета — кнопка «Вопросы»)" path="/api/metro/admin/tickets" newDefaults={{ status: 'published' }}
         fields={[{ key: 'number', label: '№', type: 'number' }, { key: 'title', label: 'Название' }, STATUS, { key: 'note', label: 'Примечание', type: 'textarea', rows: 2 }]}
         extraActions={(it) => <Btn kind="secondary" onClick={() => navigate(`/admin/questions/metro?ticket_id=${it.id}&title=${encodeURIComponent(it.title)}`)}>Вопросы</Btn>} />}
       {tab === 'groups' && <CrudTable title="Группы документов для групповых тестов" path="/api/metro/admin/groups" fields={[{ key: 'title', label: 'Название' }, { key: 'doc_ids', label: 'Документы', type: 'multiselect', options: docOpts }]} />}
       {tab === 'videos' && <CrudTable title="Видеотека" path="/api/metro/admin/videos" newDefaults={{ status: 'published', doc_ids: [] }}
-        fields={[{ key: 'title', label: 'Название' }, { key: 'topic', label: 'Тема' }, { key: 'equipment', label: 'Тип оборудования' }, { key: 'media_id', label: 'Файл видео (в хранилище)', type: 'media', section: 'metro', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс.Диск)' }, { key: 'doc_ids', label: 'Связанные инструкции', type: 'multiselect', options: docOpts, list: false }, STATUS]} />}
-      {tab === 'memos' && <CrudTable title="Памятки" path="/api/metro/admin/memos" newDefaults={{ status: 'published' }}
-        fields={[{ key: 'title', label: 'Название' }, { key: 'equipment', label: 'Оборудование / признак' }, { key: 'doc_id', label: 'Документ', type: 'select', options: docOpts }, { key: 'source_ref', label: 'Пункт и редакция' }, { key: 'media_id', label: 'JPEG памятки', type: 'image', section: 'metro' }, { key: 'text', label: 'Текст памятки', type: 'markdown' }, STATUS]} />}
+        fields={[{ key: 'title', label: 'Название' }, { key: 'topic', label: 'Тема' }, { key: 'subtopic', label: 'Подтема', list: false }, { key: 'equipment', label: 'Тип оборудования' }, { key: 'cover_media_id', label: 'Обложка 16:9 (без неё — пиктограмма темы)', type: 'image', section: 'metro' }, { key: 'description', label: 'Описание', type: 'textarea', rows: 3 }, { key: 'media_id', label: 'Файл видео (в хранилище)', type: 'media', section: 'metro', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс.Диск)' }, { key: 'doc_ids', label: 'Связанные инструкции', type: 'multiselect', options: docOpts, list: false }, STATUS]} />}
+      {tab === 'memos' && <CrudTable title="Памятки (редактор открывается на всю страницу)" path="/api/metro/admin/memos" readOnly
+        fields={[{ key: 'title', label: 'Название' }, { key: 'chapter', label: 'Глава' }, { key: 'equipment', label: 'Оборудование' }, { key: 'doc_id', label: 'Документ', type: 'select', options: docOpts }, STATUS]}
+        extraActions={(it) => <Btn kind="secondary" onClick={() => navigate(`/admin/memo/${it.id}`)}>Открыть редактор</Btn>} />}
+      {tab === 'memos' && <p><Btn onClick={() => navigate('/admin/memo/new')}>Новая памятка</Btn></p>}
     </div>
   );
 }
@@ -35,6 +38,7 @@ export function AdminDoc({ id }) {
   const roles = useAsync(() => api('/api/admin/roles').catch(() => ({ roles: [] })), []);
   const [doc, setDoc] = useState(null);
   const [mats, setMats] = useState(null);
+  const [matTab, setMatTab] = useState('lecture'), [preview, setPreview] = useState(false);
   if (r.loading || !r.data) return r.error ? <ErrorBox error={r.error} /> : <Loading />;
   const d = doc || { ...r.data.document, role_ids: r.data.role_ids };
   const m = mats || { lecture: r.data.lecture || { content: '', status: 'draft' }, summary: r.data.summary || { content: '', status: 'draft' } };
@@ -48,24 +52,28 @@ export function AdminDoc({ id }) {
       <div class="grid2">
         <Card>
           <h3>Карточка</h3>
-          <FormFields value={d} onChange={setDoc} fields={[{ key: 'code', label: 'Обозначение' }, { key: 'title', label: 'Название' }, { key: 'topic', label: 'Тема' }, { key: 'edition', label: 'Редакция / дата' }, STATUS,
+          <FormFields value={d} onChange={setDoc} fields={[{ key: 'code', label: 'Обозначение' }, { key: 'title', label: 'Название' }, { key: 'topic', label: 'Тема' }, { key: 'equipment', label: 'Оборудование (через запятую)' }, { key: 'edition', label: 'Редакция / дата' }, STATUS,
             { key: 'original_media_id', label: 'Оригинал (PDF)', type: 'media', section: 'metro', accept: '.pdf,.doc,.docx,image/*' },
             { key: 'role_ids', label: 'Доступ только для ролей (пусто — всем ролям метро)', type: 'multiselect', options: metroRoles },
             { key: 'source_note', label: 'Происхождение, нечитаемые страницы', type: 'textarea', rows: 3 }]} />
           <div class="row"><Btn onClick={() => saveDoc()}>Сохранить</Btn><Btn kind="secondary" onClick={() => saveDoc({ new_edition: true })} title="Отметит связанные материалы для пересмотра">Сохранить как новую редакцию</Btn></div>
         </Card>
         <Card>
-          {['lecture', 'summary'].map((k) => (
+          <div class="tabs">{[['lecture', 'Лекция'], ['summary', 'Конспект']].map(([k, t]) => <button key={k} class={matTab === k ? 'active' : ''} onClick={() => setMatTab(k)}>{t}</button>)}
+            <button class={preview ? 'active' : ''} onClick={() => setPreview(!preview)}>Предпросмотр</button></div>
+          <p class="muted small">Лекция и конспект редактируются и сохраняются отдельно: сохранение одного не меняет другой. Подразделы — заголовки «## 1.2 Название»: по ним строится оглавление и ИИ-помощник делит лекцию на главы.</p>
+          {[matTab].map((k) => (
             <div key={k} class="mat-edit">
               <div class="row"><h3 class="grow">{k === 'lecture' ? 'Лекция' : 'Конспект'}</h3>
                 <select value={m[k].status} onChange={(e) => setMats({ ...m, [k]: { ...m[k], status: e.target.value } })}><option value="draft">Черновик</option><option value="published">Опубликовано</option><option value="unpublished">Снято</option></select>
                 {m[k].ai_generated ? <Badge tone="orange">черновик ИИ — сверьте</Badge> : null}</div>
-              <textarea rows={k === 'lecture' ? 14 : 8} value={m[k].content} onInput={(e) => setMats({ ...m, [k]: { ...m[k], content: e.target.value } })} />
+              {preview ? <div class="md-preview"><Markdown text={m[k].content} /></div> : <textarea rows={22} value={m[k].content} onInput={(e) => setMats({ ...m, [k]: { ...m[k], content: e.target.value } })} />}
               <div class="row"><Btn onClick={() => saveMat(k)}>Сохранить</Btn><span class="muted small">Markdown: ## заголовок, - список, **жирный**</span></div>
             </div>
           ))}
         </Card>
       </div>
+      <ItemTopics kind="document" id={Number(id)} />
       <QuestionBuilder section="metro" filter={{ document_id: Number(id) }} docOptions={[[Number(id), d.code]]} />
     </div>
   );
@@ -103,7 +111,7 @@ export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
   return (
     <Card>
       <div class="row"><h3 class="grow">Банк вопросов ({r.data?.total ?? '…'})</h3><Btn onClick={() => setEdit(structuredClone(blank))}>Добавить вопрос</Btn></div>
-      {section === 'football' && <p class="muted small">Тест футбола берёт ровно 20 разных опубликованных вопросов нужного уровня; если их меньше 20 — тест не откроется.</p>}
+      {section === 'football' && <p class="muted small">В тест футбола попадают только автопроверяемые типы (варианты, слово, число, порядок и т. п.) — результат виден сразу. Развёрнутые ответы и схемы для футбола сохраняются как черновик.</p>}
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       <div class="list">{r.data?.items.map((q) => (
         <div class="list-item" key={q.id}>
@@ -120,6 +128,46 @@ export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
       </Modal>}
     </Card>
   );
+}
+
+/** Проверка ключа на примерах: администратор вводит возможные ответы и видит, как система их оценит */
+function KeyCheck({ q }) {
+  const [ex, setEx] = useState(''), [res, setRes] = useState(null);
+  const parse = (s) => { const t = q.type; if (t === 'single') return Number(s) - 1; if (t === 'multi' || t === 'order') return s.split(/[ ,;]+/).filter(Boolean).map((x) => Number(x) - 1); if (t === 'blanks') return s.split('|').map((x) => x.trim()); return s; };
+  const run = async () => { try { setRes(await api('/api/questions/check-key', { method: 'POST', body: { type: q.type, body: q.body, max_points: q.max_points, examples: ex.split('\n').filter((x) => x.trim()).map(parse) } })); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <details class="keycheck"><summary>Проверить ключ на примерах</summary>
+      <p class="muted small">По одному ответу на строку.{q.type === 'single' || q.type === 'multi' || q.type === 'order' ? ' Номера вариантов через запятую (с 1).' : q.type === 'blanks' ? ' Ответы пропусков через |.' : ''}</p>
+      <textarea rows="3" value={ex} onInput={(e) => setEx(e.target.value)} />
+      <Btn kind="secondary" type="button" onClick={run}>Проверить</Btn>
+      {res && <>{res.errors?.length > 0 && <p class="error-text small">{res.errors.join('; ')}</p>}
+        {!res.auto && <p class="small">Этот тип проверяется вручную.</p>}
+        <ul class="small">{res.results.map((x, i) => <li key={i}>{JSON.stringify(x.answer)} → {x.skipped ? 'пусто' : x.review ? 'на ручную проверку' : x.ok ? <b class="ok-text">засчитан</b> : x.points > 0 ? `частично (${x.points})` : <b class="error-text">не засчитан</b>}</li>)}</ul></>}
+    </details>
+  );
+}
+
+/** Темы и подтемы, к которым относится материал */
+export function ItemTopics({ kind, id }) {
+  const tree = useAsync(() => api('/api/metro/topics'), []);
+  const [sel, setSel] = useState(null);
+  const all = tree.data?.items || [];
+  const ids = sel ?? all.filter((t) => (t.items[kind] || []).includes(id)).map((t) => t.id);
+  const save = async () => { try { await api('/api/metro/admin/item-topics', { method: 'PUT', body: { kind, item_id: id, topic_ids: ids } }); toast('Темы сохранены'); } catch (e) { toast(e.message, 'err'); } };
+  const flat = topicFlat(all);
+  return (
+    <Card><div class="row"><h3 class="grow">Темы и подтемы</h3><a class="btn btn-ghost" href="#/admin/topics">Управление темами →</a></div>
+      {flat.length ? <div class="checks">{flat.map(([k, t]) => <label key={k}><input type="checkbox" checked={ids.includes(k)} onChange={(e) => setSel(e.target.checked ? [...ids, k] : ids.filter((x) => x !== k))} /> {t}</label>)}</div> : <Empty>Тем пока нет</Empty>}
+      <Btn kind="secondary" onClick={save}>Сохранить темы</Btn>
+    </Card>
+  );
+}
+/** Плоский список тем с отступом по вложенности: [[id, '— Название']] */
+export function topicFlat(all) {
+  const out = [];
+  const walk = (pid, d) => all.filter((t) => (t.parent_id || null) === pid).forEach((t) => { out.push([t.id, `${'— '.repeat(d)}${t.title}`, t]); walk(t.id, d + 1); });
+  walk(null, 0);
+  return out;
 }
 
 function lines(a) { return (a || []).join('\n'); }
@@ -155,7 +203,12 @@ function QuestionEditor({ q, onChange, docOptions }) {
         </>}
         {(t === 'text' || t === 'fragment') && <>
           {t === 'fragment' && <Field label="Текст, в котором искать"><textarea rows="4" value={b.passage || ''} onInput={(e) => setB({ passage: e.target.value })} /></Field>}
-          <Field label="Допустимые ответы (по одному на строку)" hint="Регистр, ё/е и знаки препинания не учитываются"><textarea rows="3" value={lines(b.accepted)} onInput={(e) => setB({ accepted: unlines(e.target.value) })} /></Field>
+          <Field label="Допустимые ответы (по одному на строку)" hint="По умолчанию не учитываются регистр, ё/е, тире, кавычки и знаки препинания"><textarea rows="3" value={lines(b.accepted)} onInput={(e) => setB({ accepted: unlines(e.target.value) })} /></Field>
+          <div class="row wrap small">
+            <label><input type="checkbox" checked={!!b.case_sensitive} onChange={(e) => setB({ case_sensitive: e.target.checked })} /> учитывать регистр</label>
+            <label><input type="checkbox" checked={!!b.ignore_spaces} onChange={(e) => setB({ ignore_spaces: e.target.checked })} /> игнорировать пробелы</label>
+            <label><input type="checkbox" checked={!!b.fuzzy} onChange={(e) => setB({ fuzzy: e.target.checked })} /> допускать одну опечатку (слова от 5 букв)</label>
+          </div>
         </>}
         {t === 'blanks' && <Field label="Ответы для пропусков: строка на пропуск, варианты через |" hint="В формулировке обозначьте пропуски как ___"><textarea rows="4" value={(b.blanks || []).map((x) => x.join(' | ')).join('\n')} onInput={(e) => setB({ blanks: e.target.value.split('\n').filter((x) => x.trim()).map((x) => x.split('|').map((y) => y.trim()).filter(Boolean)) })} /></Field>}
         {t === 'number' && <div class="row wrap">
@@ -182,6 +235,8 @@ function QuestionEditor({ q, onChange, docOptions }) {
             <option value="ai">Ответ ИИ по документам — проверить</option><option value="instructor">Инструктор</option></select></Field>
         </>}
         {t !== 'point' && t !== 'case_map' && <ImagePicker label="Фото к вопросу (необязательно)" section={q.section || 'metro'} value={b.image_media_id} onChange={(id) => setB({ image_media_id: id })} />}
+        {b.image_media_id && <div class="row wrap"><Field label="Подпись к изображению"><input value={b.image_caption || ''} onInput={(e) => setB({ image_caption: e.target.value })} /></Field><Field label="Страница источника"><input value={b.image_page || ''} onInput={(e) => setB({ image_page: e.target.value })} style="width:90px" /></Field></div>}
+        {['single', 'multi', 'text', 'fragment', 'blanks', 'number', 'slider', 'order'].includes(t) && <KeyCheck q={q} />}
         <Field label="Разбор (показывается после сдачи)"><textarea rows="2" value={b.explanation || ''} onInput={(e) => setB({ explanation: e.target.value })} /></Field>
       </div>
       <div>
@@ -190,28 +245,6 @@ function QuestionEditor({ q, onChange, docOptions }) {
           <QuestionInput type={t} body={{ ...b, items: t === 'order' ? (b.items || []).map((x, i) => ({ id: i, text: x })).reverse() : b.items, blank_count: (b.blanks || []).length }} value={undefined} onChange={() => {}} />
         </div></div>
       </div>
-    </div>
-  );
-}
-
-export function AdminAI() {
-  const docs = useAsync(() => api('/api/metro/admin/documents?lite=1'), []);
-  const [f, set] = useState({ kind: 'summary', document_id: '', source_text: '', count: 10 });
-  const [busy, setBusy] = useState(false), [out, setOut] = useState(null);
-  return (
-    <div class="container">
-      <Header title="ИИ-помощник" back="/admin" />
-      <Card class="warn">ИИ готовит только <b>черновики</b>. Перед публикацией сверьте каждое утверждение с оригиналом документа.</Card>
-      <Card>
-        <div class="row wrap">
-          <Field label="Что подготовить"><select value={f.kind} onChange={(e) => set({ ...f, kind: e.target.value })}><option value="lecture">Лекцию</option><option value="summary">Конспект</option><option value="questions">Вопросы теста</option></select></Field>
-          <Field label="Документ (куда сохранить черновик)"><select value={f.document_id} onChange={(e) => set({ ...f, document_id: Number(e.target.value) || '' })}><option value="">—</option>{docs.data?.items.map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</select></Field>
-          {f.kind === 'questions' && <Field label="Сколько вопросов"><input type="number" min="1" max="30" value={f.count} onInput={(e) => set({ ...f, count: Number(e.target.value) })} style="width:90px" /></Field>}
-        </div>
-        <Field label="Текст документа или раздела" hint="До ~24 000 символов за раз; большие документы готовьте по главам"><textarea rows="12" value={f.source_text} onInput={(e) => set({ ...f, source_text: e.target.value })} /></Field>
-        <Btn disabled={busy} onClick={async () => { setBusy(true); setOut(null); try { setOut(await api('/api/ai/draft', { method: 'POST', body: f })); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } }}>{busy ? 'Готовлю черновик…' : 'Подготовить черновик'}</Btn>
-      </Card>
-      {out && <Card>{out.content ? <><p class="muted">{out.saved_as_draft ? 'Сохранено черновиком в документе.' : 'Не сохранено (документ не выбран).'}</p><Markdown text={out.content} /></> : <p>{out.note} Создано: {out.created?.length}. {f.document_id && <a href={`#/admin/metro/doc/${f.document_id}`}>Открыть банк вопросов документа</a>}</p>}</Card>}
     </div>
   );
 }
