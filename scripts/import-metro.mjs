@@ -3,9 +3,10 @@
 //   IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD=... node scripts/import-metro.mjs --api http://localhost:8787 [--dir content] [--only КОД,КОД] [--chunk 8]
 // Формат каталога описан в README («Формат импорта»). Пакет отправляется частями (по документу / по N вопросов),
 // чтобы один запрос укладывался в лимит запросов к D1 на вызов воркера (50 на бесплатном тарифе).
-// Загруженные файлы запоминаются в <dir>/.media-cache.<хост>.json (у каждого API свой) — повторный импорт не грузит их заново.
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+// Картинки и оригиналы копируются в web/public/static/metro/<хэш>.* (одинаковые файлы не дублируются), видео — ссылки на Диск.
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, extname, basename } from 'node:path';
+import { staticPublisher } from './lib/static-media.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, arr) => (x.startsWith('--') ? [...a, [x.slice(2), arr[i + 1]?.startsWith('--') || arr[i + 1] === undefined ? true : arr[i + 1]]] : a), []));
 const API = String(args.api || process.env.API_URL || 'http://localhost:8787').replace(/\/$/, '');
@@ -19,30 +20,18 @@ if (!login || !password) { console.error('Укажите IMPORT_LOGIN и IMPORT_
 const exists = async (p) => !!(await stat(p).catch(() => null));
 const readJson = async (p, d) => ((await exists(p)) ? JSON.parse(await readFile(p, 'utf8')) : d);
 const readText = async (p) => ((await exists(p)) ? readFile(p, 'utf8') : undefined);
-const MIME = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 
 const res = await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, password }) });
 const { token, error } = await res.json();
 if (!token) { console.error('Вход не удался:', error); process.exit(1); }
 const auth = { Authorization: `Bearer ${token}` };
 
-const cachePath = join(DIR, `.media-cache.${new URL(API).host.replace(/[^a-z0-9.-]/gi, '_')}.json`);
-const cache = await readJson(cachePath, {});
-const saveCache = () => writeFile(cachePath, JSON.stringify(cache, null, 1));
+// Файлы публикуются как статика сайта (web/public/static/...), в медиатеке — ссылка static:...; R2 не нужен.
+// После импорта закоммитьте web/public/static — GitHub Pages начнёт отдавать файлы.
+const pub = staticPublisher({ api: API, auth });
 async function upload(path, { title, section = 'metro', filename } = {}) {
-  const st = await stat(path);
-  const key = `${API}|${path}|${st.size}`;
-  if (cache[key]) return cache[key];
-  const fname = filename || basename(path);
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const r = await fetch(`${API}/api/media?section=${section}&filename=${encodeURIComponent(fname)}&title=${encodeURIComponent(title || fname)}`, { method: 'POST', headers: { ...auth, 'Content-Type': MIME[extname(path).toLowerCase()] || 'application/octet-stream' }, body: await readFile(path) });
-      const j = await r.json();
-      if (!j.media) throw new Error(j.error || r.status);
-      cache[key] = j.media.id; await saveCache();
-      return j.media.id;
-    } catch (e) { if (attempt === 3) { console.warn(`Не загружен ${path}:`, e.message); return null; } }
-  }
+  try { return await pub.publish(path, { title, section, filename }); }
+  catch (e) { console.warn(`Не загружен ${path}:`, e.message); return null; }
 }
 const total = { documents: 0, materials: 0, questions: 0, tickets: 0, groups: 0, memos: 0, videos: 0, archived: 0, drafts: [], warnings: [] };
 async function send(bundle) {
@@ -110,13 +99,20 @@ if (!ONLY && (await exists(join(memoDir, 'memos.json')))) {
   for (let i = 0; i < memos.length; i += 10) await send({ memos: memos.slice(i, i + 10) });
   console.log(`✓ памятки: ${memos.length}`);
 }
-// ---- видео (ссылки на Диск; media_id — из videos/uploaded.json после scripts/upload-videos.mjs)
+// ---- видео: файлы остаются на публичном Яндекс Диске; воркер выдаёт прямую ссылку (scripts нигде не качают видео)
 const vidDir = join(DIR, 'metro/videos');
 if (!ONLY && (await exists(join(vidDir, 'videos.json')))) {
   const vids = await readJson(join(vidDir, 'videos.json'), []);
-  const uploaded = await readJson(join(vidDir, `uploaded.${new URL(API).host}.json`), {});
-  const list = vids.map((v) => ({ title: v.title, topic: v.topic, equipment: v.equipment, external_url: v.external_url, doc_codes: v.doc_codes, media_id: uploaded[v.path] || null }));
+  const list = [];
+  for (const v of vids) {
+    const publicKey = (/^(https:\/\/disk\.yandex\.\w+\/d\/[^/]+)/.exec(v.external_url || '') || [])[1] || args.key;
+    // .flv браузер не воспроизводит — такие видео остаются ссылкой «Открыть на Диске»
+    const playable = publicKey && v.path && /\.mp4$/i.test(v.path) && !v.needs_transcode;
+    let media_id = null;
+    if (playable) { try { media_id = await pub.publishYadisk({ publicKey, path: v.path, title: v.title, size: v.size }); } catch (e) { total.warnings.push(`Видео ${v.title}: ${e.message}`); } }
+    list.push({ title: v.title, topic: v.topic, equipment: v.equipment, external_url: v.external_url, doc_codes: v.doc_codes, media_id });
+  }
   for (let i = 0; i < list.length; i += 10) await send({ videos: list.slice(i, i + 10) });
-  console.log(`✓ видео: ${list.length} (из них в R2: ${list.filter((v) => v.media_id).length})`);
+  console.log(`✓ видео: ${list.length} (с плеером: ${list.filter((v) => v.media_id).length}, только ссылка на Диск: ${list.filter((v) => !v.media_id).length})`);
 }
 console.log(JSON.stringify({ ...total, drafts: total.drafts.length, drafts_list: total.drafts.slice(0, 50) }, null, 2));

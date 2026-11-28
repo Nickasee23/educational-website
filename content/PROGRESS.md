@@ -148,7 +148,7 @@ JPEG из HEIC («Инструкции у») и «Пожарка» уже в `me
 3. ~~Повторно импортировать текущие документы~~ — полный импорт 66 документов, затем `--only` по 19 RAW_*. В локальной БД сейчас **85 документов** (59 published, 26 draft).
 4. ~~Закоммитить и запушить в `main`~~ — сделано, см. коммит выше. После следующих порций (RAW-фотодокументы, повторный импорт) обновить PROGRESS.md и при необходимости дослать коммит.
 5. По желанию: 21 HEIC фото билетов как иллюстрации; памятки (`metro/memos/memos.json`) пока не создавались; визуальная проверка лекции в браузере.
-6. На проде (не сейчас): `upload-videos.mjs`, повторный импорт, `seed-design.mjs`. Банки вопросов к фото-документам и эталоны билетов — после сверки инструктором.
+6. ~~На проде: импорт, видео, `seed-design.mjs`~~ — сделано 28.11.2026 (без R2, см. раздел ниже). Банки вопросов к фото-документам и эталоны билетов — после сверки инструктором.
 
 ## Как продолжить
 
@@ -176,7 +176,7 @@ IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD="$PW" node scripts/seed-design.mjs --a
 
 Пуш в GitHub: из свежего `bash -c`, заголовок `Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)` через `git -c http.extraheader=...`. Токен не печатать и не сохранять. Пароли из `work/seed-local.txt` в git и в этот файл не класть.
 
-Крупные медиа и RAW живут только в `media/` (и `content/**/original.*`, `content/**/img/`) — в git не коммитить. Генераторы и заметки — в `content-tools/`, `work/`, `notes/` (вне репозитория приложения, если не решите иначе).
+Исходные медиа и RAW живут в `media/` (и `content/**/original.*`, `content/**/img/`) — в git их не класть; опубликованные копии делает импорт в `app/web/public/static/` (они в git и на Pages). Генераторы и заметки — в `content-tools/`, `work/`, `notes/` (вне репозитория приложения, если не решите иначе).
 
 ## Скрипты (кратко)
 
@@ -189,5 +189,16 @@ IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD="$PW" node scripts/seed-design.mjs --a
 | `scripts-local/dng_convert.py` | DNG → JPEG |
 | `scripts-local/ocr_rawjpeg.sh` | OCR JPEG |
 | `app/scripts/import-metro.mjs` | Импорт в API |
-| `app/scripts/upload-videos.mjs` | Видео в R2 |
+| `app/scripts/lib/static-media.mjs` | Публикация файлов в `web/public/static` + регистрация `static:`/`yadisk:` |
 | `app/scripts/seed-design.mjs` | Фото оформления |
+
+## 28.11.2026 — работа без R2 (карту к Cloudflare привязать нельзя)
+
+- R2 убран из `wrangler.toml` и кода. Всё на бесплатных Workers + D1 + KV + GitHub Pages.
+- Миграция `0003_media_without_r2.sql`: `media.r2_key` → `media.storage_key` со схемами `static:` (файл в сборке Pages), `kv:` (загрузки из админки, ≤ 24 МБ, фото сжимаются в браузере), `yadisk:` (видео с публичного Диска).
+- Видео: воркер берёт прямую ссылку у `cloud-api.yandex.net/.../public/resources/download` (кэш в KV 20 мин) и отвечает 302; браузер качает с Диска, `video/mp4`, 206/Range. Запасной режим `?proxy=1` / `VIDEO_MODE=proxy` — поток через воркер. 81 ролик с плеером, 1 `.flv` — только ссылка на Диск.
+- Шрифт для PDF кэшируется в KV.
+- Прод: миграция применена, воркер задеплоен, seed с примерами футбола (пароли примеров — только в `site-project/secrets/seed-remote-samples.txt`), импорт 85 документов / 4548 вопросов / 20 билетов / 7 групп / 38 памяток / 82 видео, `seed-design` — 21 слот.
+- `web/public/static/` ≈ 369 МБ, 996 файлов, самый крупный ≈ 48 МБ (EL5M.pdf).
+- Pages переключён на GitHub Actions (`build_type=workflow`).
+- `scripts/upload-videos.mjs` удалён (видео больше не копируются).

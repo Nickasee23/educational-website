@@ -63,7 +63,36 @@ export async function signedUrl(c, mediaId) {
 
 export const mediaRoutes = new Hono();
 
-// Отдача файла с поддержкой Range (перемотка видео). Публичные — без подписи, закрытые — по подписанной ссылке.
+// ===== Где лежит файл (без R2) =====
+//   static:<путь> — в сборке сайта (GitHub Pages), kv:<ключ> — в Workers KV, yadisk:<public_key>#<путь> — на Яндекс Диске
+export const KV_MAX = 24 * 1024 * 1024; // лимит значения KV — 25 МиБ, оставляем запас
+const staticBase = (env) => String(env.STATIC_BASE || env.FRONTEND_URL || '').replace(/\/$/, '');
+export function storageOf(m) {
+  const k = String(m?.storage_key || '');
+  const i = k.indexOf(':');
+  return { type: k.slice(0, i), ref: k.slice(i + 1) };
+}
+// Адрес для страницы. Для static — относительный путь (сайт сам на Pages), для остальных — адрес воркера.
+export async function mediaHref(c, m) {
+  const st = storageOf(m);
+  if (st.type === 'static') return st.ref;
+  return m.visibility === 'public' ? `${new URL(c.req.url).origin}/api/media/${m.id}/raw` : signedUrl(c, m.id);
+}
+
+// Прямая ссылка на файл публичного Диска (живёт несколько часов; кэшируем в KV на 20 минут)
+async function yadiskHref(env, ref, fresh = false) {
+  const i = ref.indexOf('#');
+  const publicKey = ref.slice(0, i), path = ref.slice(i + 1);
+  const ck = `yd:${await hmac('yd', ref)}`;
+  if (!fresh) { const hit = await env.KV.get(ck); if (hit) return hit; }
+  const r = await fetch(`https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=${encodeURIComponent(publicKey)}${path ? `&path=${encodeURIComponent(path)}` : ''}`);
+  const j = await r.json().catch(() => ({}));
+  if (!j.href) throw new Error(j.message || `Яндекс Диск: HTTP ${r.status}`);
+  await env.KV.put(ck, j.href, { expirationTtl: 1200 });
+  return j.href;
+}
+
+// Отдача файла. Публичные — без подписи, закрытые — по подписанной ссылке.
 mediaRoutes.on(['GET', 'HEAD'], '/:id/raw', async (c) => {
   const id = Number(c.req.param('id'));
   const m = await c.env.DB.prepare('SELECT * FROM media WHERE id=?').bind(id).first();
@@ -72,22 +101,51 @@ mediaRoutes.on(['GET', 'HEAD'], '/:id/raw', async (c) => {
     const exp = Number(c.req.query('exp')), sig = c.req.query('sig');
     if (!exp || !sig || exp < Date.now() / 1000 || (await hmac(secret(c.env), `${id}.${exp}`)) !== sig) return c.text('Доступ запрещён', 403);
   }
-  const range = parseRange(c.req.header('Range'), m.size);
-  const obj = c.req.method === 'HEAD' ? await c.env.R2.head(m.r2_key) : await c.env.R2.get(m.r2_key, range ? { range } : undefined);
-  if (!obj) return c.text('Файл отсутствует в хранилище', 404);
+  const st = storageOf(m);
+  if (st.type === 'static') return c.redirect(`${staticBase(c.env)}/${st.ref}`, 302);
+  if (st.type === 'yadisk') {
+    // По умолчанию — редирект: браузер сам качает с Диска (Range, перемотка), воркер не гоняет трафик.
+    // ?proxy=1 (или VIDEO_MODE=proxy) — поток через воркер с поддержкой Range.
+    let href;
+    try { href = await yadiskHref(c.env, st.ref, !!c.req.query('fresh')); } catch (e) { return c.text(`Видео недоступно: ${e.message}`, 502); }
+    if (!(c.req.query('proxy') || c.env.VIDEO_MODE === 'proxy')) return new Response(null, { status: 302, headers: { Location: href, 'Cache-Control': 'private, max-age=600' } });
+    const fwd = new Headers();
+    const rg = c.req.header('Range'); if (rg) fwd.set('Range', rg);
+    let up = await fetch(href, { method: c.req.method, headers: fwd });
+    if (up.status === 403 || up.status === 410) up = await fetch(await yadiskHref(c.env, st.ref, true), { method: c.req.method, headers: fwd });
+    const h = new Headers();
+    for (const k of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) if (up.headers.get(k)) h.set(k, up.headers.get(k));
+    h.set('Content-Type', m.mime || 'video/mp4');
+    h.set('Accept-Ranges', 'bytes');
+    h.set('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(m.filename)}`);
+    h.set('Cache-Control', 'private, max-age=600');
+    return new Response(c.req.method === 'HEAD' ? null : up.body, { status: up.status, headers: h });
+  }
+  if (st.type !== 'kv') return c.text('Неизвестное хранилище', 500);
+  // KV + кэш Cloudflare (меньше чтений KV)
+  const cache = caches.default;
+  const cacheKey = new Request(`${new URL(c.req.url).origin}/__media/${id}/${encodeURIComponent(m.storage_key)}`);
+  let buf, hit = await cache.match(cacheKey);
+  if (hit) buf = await hit.arrayBuffer();
+  else {
+    buf = await c.env.KV.get(st.ref, 'arrayBuffer');
+    if (!buf) return c.text('Файл отсутствует в хранилище', 404);
+    c.executionCtx.waitUntil(cache.put(cacheKey, new Response(buf, { headers: { 'Cache-Control': 'public, max-age=86400' } })));
+  }
   const h = new Headers();
   h.set('Content-Type', m.mime);
   h.set('Accept-Ranges', 'bytes');
-  h.set('Cache-Control', m.visibility === 'public' ? 'public, max-age=3600' : 'private, max-age=3600');
+  h.set('Cache-Control', m.visibility === 'public' ? 'public, max-age=86400' : 'private, max-age=3600');
   h.set('Content-Disposition', `${c.req.query('download') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(m.filename)}`);
+  const size = buf.byteLength;
+  const range = parseRange(c.req.header('Range'), size);
   if (range) {
-    const end = range.offset + range.length - 1;
-    h.set('Content-Range', `bytes ${range.offset}-${end}/${obj.size}`);
+    h.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
     h.set('Content-Length', String(range.length));
-    return new Response(c.req.method === 'HEAD' ? null : obj.body, { status: 206, headers: h });
+    return new Response(c.req.method === 'HEAD' ? null : buf.slice(range.offset, range.offset + range.length), { status: 206, headers: h });
   }
-  h.set('Content-Length', String(obj.size));
-  return new Response(c.req.method === 'HEAD' ? null : obj.body, { status: 200, headers: h });
+  h.set('Content-Length', String(size));
+  return new Response(c.req.method === 'HEAD' ? null : buf, { status: 200, headers: h });
 });
 
 mediaRoutes.use('*', requireAuth());
@@ -96,7 +154,7 @@ mediaRoutes.get('/:id/url', async (c) => {
   const id = Number(c.req.param('id'));
   const m = await c.env.DB.prepare('SELECT * FROM media WHERE id=?').bind(id).first();
   if (!(await canAccessMedia(c.env, c.get('user'), m))) return c.json({ error: 'Нет доступа к файлу' }, 403);
-  return c.json({ url: m.visibility === 'public' ? `${new URL(c.req.url).origin}/api/media/${id}/raw` : await signedUrl(c, id), mime: m.mime, filename: m.filename });
+  return c.json({ url: await mediaHref(c, m), mime: m.mime, filename: m.filename, storage: storageOf(m).type });
 });
 
 mediaRoutes.get('/', async (c) => {
@@ -108,7 +166,7 @@ mediaRoutes.get('/', async (c) => {
   return c.json({ items: results });
 });
 
-// Простая загрузка (до ~95 МБ): тело запроса — файл.
+// Загрузка из админки: тело запроса — файл (картинки браузер заранее сжимает). Хранится в KV, до 24 МБ.
 mediaRoutes.post('/', async (c) => {
   const u = c.get('user');
   if (!canUpload(u)) return c.json({ error: 'Недостаточно прав' }, 403);
@@ -116,38 +174,28 @@ mediaRoutes.post('/', async (c) => {
   const mime = c.req.header('Content-Type') || 'application/octet-stream';
   const section = c.req.query('section') || null;
   const visibility = c.req.query('visibility') === 'public' || section === 'design' ? 'public' : 'private';
-  const key = `${section || 'misc'}/${Date.now()}-${randomToken(6)}-${safeName(filename)}`;
-  const obj = await c.env.R2.put(key, c.req.raw.body, { httpMetadata: { contentType: mime } });
-  const r = await c.env.DB.prepare('INSERT INTO media (r2_key, filename, mime, size, kind, visibility, section, title, created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
-    .bind(key, filename, mime, obj.size, kindOf(mime), visibility, section, c.req.query('title') || filename, u.id).first();
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength > KV_MAX) return c.json({ error: `Файл больше ${KV_MAX / 2 ** 20} МБ. Видео и большие файлы выкладывайте на Яндекс Диск и добавляйте ссылкой.` }, 413);
+  const key = `m:${section || 'misc'}/${Date.now()}-${randomToken(6)}`;
+  await c.env.KV.put(key, buf, { metadata: { mime, filename: safeName(filename) } });
+  const r = await c.env.DB.prepare('INSERT INTO media (storage_key, filename, mime, size, kind, visibility, section, title, created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
+    .bind(`kv:${key}`, filename, mime, buf.byteLength, kindOf(mime), visibility, section, c.req.query('title') || filename, u.id).first();
   return c.json({ media: r });
 });
 
-// Загрузка больших видео частями (R2 multipart): create → part (≥5 МБ, кроме последней) → complete
-mediaRoutes.post('/multipart/create', async (c) => {
+// Регистрация файла, который уже лежит в сборке сайта (static:) или на Яндекс Диске (yadisk:). Повтор — обновляет запись.
+mediaRoutes.post('/register', async (c) => {
   const u = c.get('user');
   if (!canUpload(u)) return c.json({ error: 'Недостаточно прав' }, 403);
-  const { filename, mime, section, visibility } = await c.req.json();
-  const key = `${section || 'misc'}/${Date.now()}-${randomToken(6)}-${safeName(filename)}`;
-  const up = await c.env.R2.createMultipartUpload(key, { httpMetadata: { contentType: mime } });
-  return c.json({ key, uploadId: up.uploadId, filename, mime, section, visibility });
-});
-mediaRoutes.put('/multipart/part', async (c) => {
-  if (!canUpload(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403);
-  const key = c.req.query('key'), uploadId = c.req.query('uploadId'), n = Number(c.req.query('part'));
-  const up = c.env.R2.resumeMultipartUpload(key, uploadId);
-  const part = await up.uploadPart(n, c.req.raw.body);
-  return c.json(part);
-});
-mediaRoutes.post('/multipart/complete', async (c) => {
-  const u = c.get('user');
-  if (!canUpload(u)) return c.json({ error: 'Недостаточно прав' }, 403);
-  const { key, uploadId, parts, filename, mime, section, visibility, title } = await c.req.json();
-  const up = c.env.R2.resumeMultipartUpload(key, uploadId);
-  const obj = await up.complete(parts);
-  const vis = visibility === 'public' || section === 'design' ? 'public' : 'private';
-  const r = await c.env.DB.prepare('INSERT INTO media (r2_key, filename, mime, size, kind, visibility, section, title, created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
-    .bind(key, filename, mime, obj.size, kindOf(mime), vis, section || null, title || filename, u.id).first();
+  const b = await c.req.json();
+  const key = String(b.storage_key || '');
+  if (!/^(static:static\/[\w./-]+|yadisk:https:\/\/disk\.yandex\.\w+\/[di]\/[\w-]+#(\/.+)?)$/.test(key)) return c.json({ error: 'storage_key: static:static/... или yadisk:<публичная ссылка>#/путь' }, 400);
+  const section = b.section || null;
+  const vis = b.visibility === 'public' || section === 'design' ? 'public' : 'private';
+  const mime = b.mime || 'application/octet-stream';
+  const r = await c.env.DB.prepare(`INSERT INTO media (storage_key, filename, mime, size, kind, visibility, section, title, created_by) VALUES (?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(storage_key) DO UPDATE SET filename=excluded.filename, mime=excluded.mime, size=excluded.size, kind=excluded.kind, visibility=excluded.visibility, section=excluded.section, title=excluded.title RETURNING *`)
+    .bind(key, b.filename || key.split('/').pop(), mime, Number(b.size) || 0, kindOf(mime), vis, section, b.title || b.filename || null, u.id).first();
   return c.json({ media: r });
 });
 
@@ -156,7 +204,8 @@ mediaRoutes.delete('/:id', async (c) => {
   if (!can(u, 'admin.media')) return c.json({ error: 'Недостаточно прав' }, 403);
   const m = await c.env.DB.prepare('SELECT * FROM media WHERE id=?').bind(Number(c.req.param('id'))).first();
   if (!m) return c.json({ ok: true });
-  await c.env.R2.delete(m.r2_key);
+  const st = storageOf(m);
+  if (st.type === 'kv') await c.env.KV.delete(st.ref); // static и yadisk лежат вне воркера — удаляется только запись
   await c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(m.id).run();
   await c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(u.id, 'media.delete', JSON.stringify({ id: m.id, filename: m.filename, at: nowIso() })).run();
   return c.json({ ok: true });

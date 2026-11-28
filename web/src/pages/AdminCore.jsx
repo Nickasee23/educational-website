@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
-import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Tiles, Icon, ICONS, ImagePicker, FileUpload, MediaImg, fmtDate, toast, toEkbInput, fromEkbInput, StatusBadge, Badge, navigate } from '../ui.jsx';
+import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Tiles, Icon, ICONS, ImagePicker, FileUpload, YadiskButton, MediaImg, fmtDate, toast, toEkbInput, fromEkbInput, StatusBadge, Badge, navigate } from '../ui.jsx';
 
 export function AdminHome() {
   const { user } = useApp();
@@ -79,7 +79,7 @@ export function FormFields({ fields, value, onChange }) {
       case 'select': input = <select value={v ?? ''} onChange={(e) => set(f.key, e.target.value === '' ? null : isNaN(e.target.value) ? e.target.value : Number(e.target.value))}><option value="">—</option>{f.options.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>; break;
       case 'multiselect': input = <div class="checks">{f.options.map(([k, t]) => <label key={k}><input type="checkbox" checked={(v || []).includes(k)} onChange={(e) => set(f.key, e.target.checked ? [...(v || []), k] : (v || []).filter((x) => x !== k))} /> {t}</label>)}</div>; break;
       case 'image': return <ImagePicker key={f.key} label={f.label} section={f.section || 'design'} value={v} onChange={(id) => set(f.key, id)} />;
-      case 'media': input = <div class="row">{v ? <Badge tone="blue">файл #{v}</Badge> : <span class="muted">нет файла</span>}<FileUpload section={f.section} accept={f.accept} onDone={(m) => set(f.key, m.id)} />{v && <Btn kind="ghost" type="button" onClick={() => set(f.key, null)}>Убрать</Btn>}</div>; break;
+      case 'media': input = <div class="row">{v ? <Badge tone="blue">файл #{v}</Badge> : <span class="muted">нет файла</span>}<FileUpload section={f.section} accept={f.accept} onDone={(m) => set(f.key, m.id)} />{String(f.accept || '').startsWith('video') && <YadiskButton section={f.section} onDone={(m) => set(f.key, m.id)} />}{v && <Btn kind="ghost" type="button" onClick={() => set(f.key, null)}>Убрать</Btn>}</div>; break;
       default: input = <input value={v ?? ''} onInput={(e) => set(f.key, e.target.value)} required={f.required} />;
     }
     return <Field key={f.key} label={f.label} hint={f.hint}>{input}</Field>;
@@ -182,14 +182,14 @@ export function AdminMedia() {
   return (
     <div class="container">
       <Header title="Медиатека" back="/admin" right={<FileUpload section="metro" onDone={() => r.reload()} label="Загрузить файл" />} />
-      <p class="muted small">Видео больше 90 МБ загружаются частями автоматически. Закрытые файлы выдаются только по подписанной ссылке после проверки прав.</p>
+      <p class="muted small">Новые файлы хранятся в Workers KV (до 24 МБ; фото сжимаются в браузере). Видео — публичной ссылкой с Яндекс Диска. Файлы «в сборке сайта» лежат на GitHub Pages; удаление убирает только запись медиатеки. Закрытые файлы воркера выдаются по подписанной ссылке после проверки прав.</p>
       <div class="tabs">{[['', 'Все'], ['image', 'Изображения'], ['video', 'Видео'], ['pdf', 'PDF'], ['file', 'Прочее']].map(([k, t]) => <button key={k} class={kind === k ? 'active' : ''} onClick={() => setKind(k)}>{t}</button>)}</div>
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       <div class="media-grid">{r.data?.items.map((m) => (
         <div class="media-cell" key={m.id}>
           {m.kind === 'image' ? <MediaImg id={m.id} /> : <div class="img-ph">{m.kind.toUpperCase()}</div>}
           <span class="small">#{m.id} {m.title || m.filename}</span>
-          <span class="muted small">{(m.size / 1048576).toFixed(1)} МБ · {m.visibility === 'public' ? 'публичный' : 'закрытый'} · {m.section || '—'}</span>
+          <span class="muted small">{(m.size / 1048576).toFixed(1)} МБ · {({ kv: 'KV', static: 'в сборке сайта', yadisk: 'Яндекс Диск' })[String(m.storage_key).split(':')[0]] || ''} · {m.visibility === 'public' ? 'публичный' : 'закрытый'} · {m.section || '—'}</span>
           <Btn kind="ghost" onClick={async () => { if (confirm('Удалить файл безвозвратно?')) { await api(`/api/media/${m.id}`, { method: 'DELETE' }); r.reload(); } }}>Удалить</Btn>
         </div>))}</div>
     </div>

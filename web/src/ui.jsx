@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'preact/hooks';
-import { api, mediaUrl, uploadFile } from './api.js';
+import { api, mediaUrl, uploadFile, registerYadisk } from './api.js';
 
 export const TZ = 'Asia/Yekaterinburg';
 export const fmtDate = (iso, opts = { dateStyle: 'medium', timeStyle: 'short' }) => (iso ? new Intl.DateTimeFormat('ru-RU', { timeZone: TZ, ...opts }).format(new Date(iso)) : '—');
@@ -173,17 +173,30 @@ export function MediaImg({ id, alt = '', ...p }) {
   return url ? <img src={url} alt={alt} loading="lazy" {...p} /> : <div class="img-ph" />;
 }
 
-/** Видео: файл из R2 (стриминг с перемоткой) или внешняя ссылка (YouTube / VK / Rutube — встраиваются, прочие — кнопкой) */
+/** Видео: файл с Яндекс Диска через воркер (редирект на прямую ссылку, перемотка) или внешняя ссылка (YouTube / VK / Rutube — встраиваются, прочие — кнопкой) */
 export function VideoPlayer({ video }) {
   const url = useMediaUrl(video.media_id);
-  if (video.media_id) return url ? <video class="video" src={url} controls preload="metadata" playsInline /> : <div class="img-ph video" />;
+  const [failed, setFailed] = useState(false);
   const ext = video.external_url || '';
+  const diskLink = /disk\.yandex\./.test(ext) ? <a class="small" href={ext} target="_blank" rel="noopener">Открыть на Яндекс Диске ↗</a> : null;
+  if (video.media_id && !failed) return url ? <div><video class="video" src={url} controls preload="metadata" playsInline onError={() => setFailed(true)} />{diskLink}</div> : <div class="img-ph video" />;
   let embed = null, m;
   if ((m = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(ext))) embed = `https://www.youtube.com/embed/${m[1]}`;
   else if ((m = /rutube\.ru\/video\/(\w+)/.exec(ext))) embed = `https://rutube.ru/play/embed/${m[1]}`;
   else if ((m = /vk\.com\/video(-?\d+)_(\d+)/.exec(ext))) embed = `https://vk.com/video_ext.php?oid=${m[1]}&id=${m[2]}`;
   if (embed) return <iframe class="video" src={embed} allow="autoplay; encrypted-media; fullscreen" allowFullScreen />;
-  return <a class="btn btn-secondary" href={ext} target="_blank" rel="noopener">Открыть видео на исходной площадке ↗</a>;
+  if (!ext) return <div class="muted small">{failed ? 'Видео не загрузилось.' : 'Видео недоступно.'}</div>;
+  return <div>{failed && <div class="muted small">Плеер не смог открыть видео.</div>}<a class="btn btn-secondary" href={ext} target="_blank" rel="noopener">{diskLink ? 'Открыть видео на Яндекс Диске ↗' : 'Открыть видео на исходной площадке ↗'}</a></div>;
+}
+
+/** Кнопка «Видео с Яндекс Диска»: публичная ссылка → запись медиатеки (воркер сам получает прямую ссылку для плеера) */
+export function YadiskButton({ section, onDone }) {
+  const add = async () => {
+    const link = prompt('Публичная ссылка на видео на Яндекс Диске (https://disk.yandex.ru/i/… или …/d/…/файл.mp4):');
+    if (!link) return;
+    try { const m = await registerYadisk(link, { section }); onDone(m); toast('Видео подключено'); } catch (err) { toast(err.message, 'err'); }
+  };
+  return <Btn kind="secondary" type="button" onClick={add}>Ссылка с Диска</Btn>;
 }
 
 /** Выбор изображения: загрузить новое или взять из медиатеки */

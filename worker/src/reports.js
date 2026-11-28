@@ -85,14 +85,14 @@ reportRoutes.get('/attempts', async (c) => {
 });
 
 async function loadFont(env) {
-  const key = 'system/fonts/report.ttf';
-  let obj = await env.R2.get(key);
-  if (obj) return obj.arrayBuffer();
+  const key = 'sys:font:report.ttf'; // шрифт кэшируется в KV (~750 КБ)
+  const hit = await env.KV.get(key, 'arrayBuffer');
+  if (hit) return hit;
   const url = env.PDF_FONT_URL || 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf';
   const res = await fetch(url);
   if (!res.ok) throw new Error('Не удалось загрузить шрифт для PDF');
   const buf = await res.arrayBuffer();
-  await env.R2.put(key, buf, { httpMetadata: { contentType: 'font/ttf' } });
+  await env.KV.put(key, buf);
   return buf;
 }
 
