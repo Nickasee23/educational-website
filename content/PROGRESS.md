@@ -93,6 +93,9 @@ JPEG из HEIC («Инструкции у») и «Пожарка» уже в `me
 Коммит в `main`: https://github.com/Nickasee23/educational-website/commit/7c7ac16a2f4da3dd1093626492df434bf1ddee11
 (тексты документов без original/img, фото оформления, скрипты импорта/видео/оформления, Markdown-таблицы, страница /credits).
 
+Второй коммит: https://github.com/Nickasee23/educational-website/commit/44cecb481e29673671985dda15f70cfd07d6f8d1
+(19 фото-документов RAW_* + обновлённый PROGRESS.md).
+
 ## Что помечено на сверку
 
 - 45 вопросов билетов без эталона — нужен ответ инструктора.
