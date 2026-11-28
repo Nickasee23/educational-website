@@ -1,32 +1,34 @@
 import { Hono } from 'hono';
 import { requireAuth, can } from './auth.js';
 import { grade, publicBody, summarize, pickFootball, pickRandom, testWindow, combineManual } from './grading.js';
-import { docAccessible } from './media.js';
+import { docRoleMap, docAccessibleFor, documentsBase, groupsAll } from './content.js';
 import { footballPool, isFootballStaff } from './football.js';
 import { J, nowIso } from './util.js';
 
 export const testingRoutes = new Hono();
 testingRoutes.use('*', requireAuth());
 
+// Создание попытки: 1 обращение к D1 (2 оператора в пакете). Версии вопросов и порядок фиксируются прямо в SQL через json_each,
+// без выборки версий в воркер и без вставки по одной строке (раньше — 1 + 1 + N запросов).
 async function createAttempt(env, { title, section, user_id, test_id = null, match_id = null, position_id = null, pass_pct = 70, deadline_at = null, mode = 'practice' }, qids) {
-  const ph = qids.map(() => '?').join(',');
-  const { results: vs } = await env.DB.prepare(`SELECT q.id qid, v.id vid, v.max_points FROM questions q JOIN question_versions v ON v.id=q.current_version_id WHERE q.id IN (${ph})`).bind(...qids).all();
-  const byQ = Object.fromEntries(vs.map((v) => [v.qid, v]));
-  const a = await env.DB.prepare('INSERT INTO attempts (test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
-    .bind(test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode).first();
-  // фиксируем версии вопросов, порядок и веса на момент старта
-  const stmts = qids.filter((q) => byQ[q]).map((q, i) => env.DB.prepare('INSERT INTO attempt_items (attempt_id, idx, question_version_id, max_points) VALUES (?,?,?,?)').bind(a.id, i, byQ[q].vid, byQ[q].max_points));
-  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
-  return a;
+  const [ar] = await env.DB.batch([
+    env.DB.prepare('INSERT INTO attempts (test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *')
+      .bind(test_id, title, section, user_id, match_id, position_id, pass_pct, deadline_at, mode),
+    env.DB.prepare(`INSERT INTO attempt_items (attempt_id, idx, question_version_id, max_points)
+      SELECT (SELECT last_insert_rowid()), CAST(j.key AS INTEGER), v.id, v.max_points FROM json_each(?) j
+      JOIN questions q ON q.id=j.value JOIN question_versions v ON v.id=q.current_version_id`).bind(JSON.stringify(qids)),
+  ]);
+  return ar.results[0];
 }
 
-async function metroQuestionIds(env, user, docIds, difficulty) {
-  const allowed = [];
-  for (const id of docIds) if (await docAccessible(env, user, id)) allowed.push(id);
+// Доступные пользователю вопросы метро: права на документы — из кэша (0 запросов), случайная выборка — в SQL (не тянем все id в воркер)
+async function metroQuestionIds(env, user, docIds, difficulty, count) {
+  const roleMap = await docRoleMap({ env });
+  const allowed = docIds.filter((id) => docAccessibleFor(user, roleMap, id));
   if (!allowed.length) return [];
-  const ph = allowed.map(() => '?').join(',');
-  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q JOIN documents d ON d.id=q.document_id WHERE q.status='published' AND q.ticket_id IS NULL AND d.status='published' AND q.document_id IN (${ph}) ${difficulty ? 'AND q.difficulty=?' : ''}`)
-    .bind(...allowed, ...(difficulty ? [difficulty] : [])).all();
+  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q JOIN documents d ON d.id=q.document_id
+    WHERE q.status='published' AND q.ticket_id IS NULL AND d.status='published' AND q.document_id IN (SELECT value FROM json_each(?)) ${difficulty ? 'AND q.difficulty=?' : ''}
+    ORDER BY RANDOM() LIMIT ?`).bind(JSON.stringify(allowed), ...(difficulty ? [difficulty] : []), count).all();
   return results.map((r) => r.id);
 }
 
@@ -40,11 +42,12 @@ testingRoutes.post('/start', async (c) => {
   if (['doc', 'docs', 'group', 'all'].includes(b.kind)) {
     if (!u.sections.has('metro')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
     let docIds = [], title = 'Тест';
-    if (b.kind === 'doc') { docIds = [Number(b.doc_id)]; const d = await env.DB.prepare('SELECT code, title FROM documents WHERE id=?').bind(docIds[0]).first(); title = `Тест: ${d?.code || ''} ${d?.title || ''}`.trim(); }
+    const docs = (await documentsBase(c, 'pub')).items; // из кэша: названия и список опубликованных документов без запросов к D1
+    if (b.kind === 'doc') { docIds = [Number(b.doc_id)]; const d = docs.find((x) => x.id === docIds[0]); title = `Тест: ${d?.code || ''} ${d?.title || ''}`.trim(); }
     if (b.kind === 'docs') { docIds = (b.doc_ids || []).map(Number); title = `Тест по ${docIds.length} документам`; }
-    if (b.kind === 'group') { const g = await env.DB.prepare('SELECT * FROM doc_groups WHERE id=?').bind(Number(b.group_id)).first(); docIds = J(g?.doc_ids, []); title = `Групповой тест: ${g?.title || ''}`; }
-    if (b.kind === 'all') { docIds = (await env.DB.prepare("SELECT id FROM documents WHERE status='published'").all()).results.map((r) => r.id); title = 'Итоговый тест по всем материалам'; }
-    const ids = pickRandom(await metroQuestionIds(env, u, docIds, b.difficulty), count);
+    if (b.kind === 'group') { const g = (await groupsAll(c)).find((x) => x.id === Number(b.group_id)); docIds = g?.doc_ids || []; title = `Групповой тест: ${g?.title || ''}`; }
+    if (b.kind === 'all') { docIds = docs.map((d) => d.id); title = 'Итоговый тест по всем материалам'; }
+    const ids = await metroQuestionIds(env, u, docIds, b.difficulty, count);
     if (!ids.length) return c.json({ error: 'По выбранным материалам пока нет опубликованных вопросов' }, 400);
     const a = await createAttempt(env, { title, section: 'metro', user_id: u.id, pass_pct: Number(b.pass_pct) || 70, mode: 'practice' }, ids);
     return c.json({ attempt_id: a.id });
@@ -87,13 +90,15 @@ testingRoutes.post('/start', async (c) => {
 });
 
 async function loadAttempt(env, id) {
-  const a = await env.DB.prepare('SELECT a.*, u.full_name FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.id=?').bind(id).first();
+  const [ar, ir] = await env.DB.batch([
+    env.DB.prepare('SELECT a.*, u.full_name FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.id=?').bind(id),
+    env.DB.prepare(`SELECT ai.*, v.type, v.body, v.source_ref, v.question_id, q.document_id, d.code doc_code FROM attempt_items ai
+      JOIN question_versions v ON v.id=ai.question_version_id JOIN questions q ON q.id=v.question_id LEFT JOIN documents d ON d.id=q.document_id
+      WHERE ai.attempt_id=? ORDER BY ai.idx`).bind(id),
+  ]);
+  const a = ar.results[0];
   if (!a) return null;
-  const { results: items } = await env.DB.prepare(
-    `SELECT ai.*, v.type, v.body, v.source_ref, v.question_id, q.document_id, d.code doc_code FROM attempt_items ai
-     JOIN question_versions v ON v.id=ai.question_version_id JOIN questions q ON q.id=v.question_id LEFT JOIN documents d ON d.id=q.document_id
-     WHERE ai.attempt_id=? ORDER BY ai.idx`).bind(id).all();
-  a.items = items.map((it) => ({ ...it, body: J(it.body, {}), answer: J(it.answer, null) }));
+  a.items = ir.results.map((it) => ({ ...it, body: J(it.body, {}), answer: J(it.answer, null) }));
   return a;
 }
 
@@ -112,8 +117,8 @@ testingRoutes.get('/attempts/:id', async (c) => {
   const a = await loadAttempt(c.env, Number(c.req.param('id')));
   if (!a || !(await canSeeAttempt(c.env, c.get('user'), a))) return c.json({ error: 'Попытка не найдена' }, 404);
   if (a.status === 'in_progress' && a.deadline_at && Date.parse(a.deadline_at) <= Date.now()) {
-    await finalizeAttempt(c.env, a.id);
-    return c.json(await attemptView(await loadAttempt(c.env, a.id)));
+    const done = await finalizeAttempt(c.env, a.id);
+    return c.json(attemptView(done || (await loadAttempt(c.env, a.id))));
   }
   return c.json(await attemptView(a));
 });
@@ -132,14 +137,20 @@ function attemptView(a) {
   };
 }
 
+// Сохранение ответов одним оператором (раньше — по оператору на каждый вопрос)
+const saveAnswersStmt = (env, attemptId, answers) => env.DB.prepare(`UPDATE attempt_items SET answer=x.a FROM
+  (SELECT CAST(json_extract(value,'$.i') AS INTEGER) i, json_extract(value,'$.a') a FROM json_each(?)) x
+  WHERE attempt_items.attempt_id=? AND attempt_items.idx=x.i`)
+  .bind(JSON.stringify(Object.entries(answers || {}).map(([i, v]) => ({ i: Number(i), a: JSON.stringify(v) }))), attemptId);
+
+
 testingRoutes.put('/attempts/:id/answers', async (c) => {
   const a = await c.env.DB.prepare('SELECT * FROM attempts WHERE id=?').bind(Number(c.req.param('id'))).first();
   if (!a || a.user_id !== c.get('user').id) return c.json({ error: 'Попытка не найдена' }, 404);
   if (a.status !== 'in_progress') return c.json({ error: 'Попытка уже завершена' }, 409);
   if (a.deadline_at && Date.parse(a.deadline_at) <= Date.now()) { await finalizeAttempt(c.env, a.id); return c.json({ error: 'Время вышло — попытка завершена, сохранённые ответы учтены', finalized: true }, 409); }
   const { answers } = await c.req.json();
-  const stmts = Object.entries(answers || {}).map(([idx, val]) => c.env.DB.prepare('UPDATE attempt_items SET answer=? WHERE attempt_id=? AND idx=?').bind(JSON.stringify(val), a.id, Number(idx)));
-  if (stmts.length) await c.env.DB.batch(stmts);
+  if (Object.keys(answers || {}).length) await saveAnswersStmt(c.env, a.id, answers).run();
   return c.json({ ok: true, saved_at: nowIso() });
 });
 
@@ -150,11 +161,9 @@ testingRoutes.post('/attempts/:id/submit', async (c) => {
   if (a.status === 'in_progress') {
     const late = a.deadline_at && Date.parse(a.deadline_at) <= Date.now();
     const { answers } = await c.req.json().catch(() => ({}));
-    if (answers && !late) {
-      const stmts = Object.entries(answers).map(([idx, val]) => c.env.DB.prepare('UPDATE attempt_items SET answer=? WHERE attempt_id=? AND idx=?').bind(JSON.stringify(val), id, Number(idx)));
-      if (stmts.length) await c.env.DB.batch(stmts);
-    }
-    await finalizeAttempt(c.env, id);
+    if (answers && !late && Object.keys(answers).length) await saveAnswersStmt(c.env, id, answers).run();
+    const done = await finalizeAttempt(c.env, id);
+    if (done) return c.json(attemptView(done));
   }
   return c.json(attemptView(await loadAttempt(c.env, id)));
 });
@@ -162,16 +171,23 @@ testingRoutes.post('/attempts/:id/submit', async (c) => {
 /** Проверить и закрыть попытку (вызывается при сдаче, по истечении времени и из cron). */
 export async function finalizeAttempt(env, id) {
   const a = await loadAttempt(env, id);
-  if (!a || a.status !== 'in_progress') return;
-  const stmts = [];
+  if (!a || a.status !== 'in_progress') return null;
+  const rows = [];
   for (const it of a.items) {
     const g = grade(it.type, it.body, it.answer, it.max_points);
-    it.auto_points = g.auto; it.needs_review = g.review ? 1 : 0; it.manual_points = null;
-    stmts.push(env.DB.prepare('UPDATE attempt_items SET auto_points=?, needs_review=?, skipped=? WHERE id=?').bind(g.auto, g.review ? 1 : 0, g.skipped ? 1 : 0, it.id));
+    it.auto_points = g.auto; it.needs_review = g.review ? 1 : 0; it.manual_points = null; it.skipped = g.skipped ? 1 : 0;
+    rows.push({ id: it.id, a: g.auto, r: it.needs_review, s: it.skipped });
   }
   const s = summarize(a.items);
-  stmts.push(env.DB.prepare('UPDATE attempts SET status=?, score=?, max_score=?, submitted_at=? WHERE id=?').bind(s.pending ? 'pending_review' : 'graded', s.score, s.max, nowIso(), id));
-  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  a.status = s.pending ? 'pending_review' : 'graded'; a.score = s.score; a.max_score = s.max; a.submitted_at = nowIso();
+  // оценки всех вопросов — одним оператором + итог попытки; всё в одном пакете (раньше — N+1 операторов)
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE attempt_items SET auto_points=x.a, needs_review=x.r, skipped=x.s FROM
+      (SELECT json_extract(value,'$.id') id, json_extract(value,'$.a') a, json_extract(value,'$.r') r, json_extract(value,'$.s') s FROM json_each(?)) x
+      WHERE attempt_items.id=x.id`).bind(JSON.stringify(rows)),
+    env.DB.prepare('UPDATE attempts SET status=?, score=?, max_score=?, submitted_at=? WHERE id=?').bind(a.status, a.score, a.max_score, a.submitted_at, id),
+  ]);
+  return a;
 }
 
 export async function finalizeExpired(env) {

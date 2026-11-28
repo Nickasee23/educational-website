@@ -20,7 +20,7 @@ export function staticPublisher({ api, auth }) {
   async function register(body) {
     for (let attempt = 1; ; attempt++) {
       try {
-        const r = await fetch(`${api}/api/media/register`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const r = await fetch(`${api}/api/media/register?nobump=1`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const j = await r.json();
         if (!j.media) throw new Error(j.error || r.status);
         return j.media;

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { requireAuth, can } from './auth.js';
 import { hmac, nowIso, randomToken, J } from './util.js';
 import { activeAssignments, isFootballStaff } from './football.js';
+import { docAccessibleCached } from './content.js';
 
 const SIGN_TTL = 60 * 60 * 6; // подписанная ссылка живёт 6 часов (хватит на просмотр видео)
 const secret = (env) => env.MEDIA_SIGNING_KEY || env.SESSION_SECRET || 'dev-only-secret';
@@ -9,15 +10,15 @@ const secret = (env) => env.MEDIA_SIGNING_KEY || env.SESSION_SECRET || 'dev-only
 const kindOf = (mime) => (mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : 'file');
 const canUpload = (u) => can(u, 'admin.media') || can(u, 'metro.edit') || can(u, 'football.edit') || can(u, 'admin.design');
 
-export async function canAccessMedia(env, user, m) {
+export async function canAccessMedia(env, user, m, pre = {}) {
   if (!m) return false;
   if (m.visibility === 'public') return true;
   if (!user) return false;
   if (can(user, 'admin.media') || can(user, 'metro.edit') && m.section === 'metro' || can(user, 'football.edit') && m.section === 'football') return true;
   if (m.section === 'metro' || !m.section) {
     if (!user.sections.has('metro')) return false;
-    const doc = await env.DB.prepare('SELECT id, status FROM documents WHERE original_media_id=?').bind(m.id).first();
-    if (doc) return docAccessible(env, user, doc.id);
+    const docId = pre.docOf ? pre.docOf.get(m.id) : (await env.DB.prepare('SELECT id FROM documents WHERE original_media_id=?').bind(m.id).first())?.id;
+    if (docId) return docAccessible(env, user, docId);
     return true;
   }
   if (m.section === 'football') {
@@ -46,12 +47,9 @@ export async function canAccessMedia(env, user, m) {
   return user.sections.has(m.section);
 }
 
+// Доступ к документу по ролям: карта доступа берётся из кэша (0 запросов к D1 в обычном случае)
 export async function docAccessible(env, user, docId) {
-  if (can(user, 'metro.edit')) return true;
-  const { results } = await env.DB.prepare('SELECT role_id FROM doc_role_access WHERE document_id=?').bind(docId).all();
-  if (!results.length) return user.sections.has('metro');
-  const mine = new Set(user.roles.map((r) => r.id));
-  return results.some((r) => mine.has(r.role_id));
+  return docAccessibleCached({ env }, user, docId);
 }
 
 export async function signedUrl(c, mediaId) {
@@ -80,11 +78,12 @@ export async function mediaHref(c, m) {
 }
 
 // Прямая ссылка на файл публичного Диска (живёт несколько часов; кэшируем в KV на 20 минут)
+const ydMem = new Map(); // ссылка Диска в памяти изолята: меньше обращений к KV (чтения и записи лимитированы)
 async function yadiskHref(env, ref, fresh = false) {
   const i = ref.indexOf('#');
   const publicKey = ref.slice(0, i), path = ref.slice(i + 1);
   const ck = `yd:${await hmac('yd', ref)}`;
-  if (!fresh) { const hit = await env.KV.get(ck); if (hit) return hit; }
+  if (!fresh) { const m = ydMem.get(ck); if (m && m.t > Date.now()) return m.href; const hit = await env.KV.get(ck); if (hit) { ydMem.set(ck, { href: hit, t: Date.now() + 120000 }); return hit; } }
   let j = {}, status = 0;
   for (let attempt = 0; attempt < 3 && !j.href; attempt++) { // API Диска иногда отвечает ошибкой на всплеск запросов — повторяем
     if (attempt) await new Promise((r) => setTimeout(r, 400 * attempt));
@@ -95,6 +94,7 @@ async function yadiskHref(env, ref, fresh = false) {
   }
   if (!j.href) throw new Error(j.message || `Яндекс Диск: HTTP ${status}`);
   await env.KV.put(ck, j.href, { expirationTtl: 1200 });
+  ydMem.set(ck, { href: j.href, t: Date.now() + 120000 });
   return j.href;
 }
 
@@ -165,13 +165,36 @@ mediaRoutes.get('/:id/url', async (c) => {
   return c.json({ url: await mediaHref(c, m), mime: m.mime, filename: m.filename, storage: storageOf(m).type });
 });
 
+// Пакет ссылок: GET /urls?ids=1,2,3 — одна выборка из D1 на любое число картинок страницы (вместо запроса на каждую).
+// Недоступные пользователю файлы в ответ не попадают. Подписанные ссылки не кэшируются, поэтому ETag здесь не нужен.
+mediaRoutes.get('/urls', async (c) => {
+  const ids = [...new Set(String(c.req.query('ids') || '').split(',').map(Number).filter((n) => n > 0))].slice(0, 200);
+  if (!ids.length) return c.json({ urls: {} });
+  const u = c.get('user');
+  const [mr, dr] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)),
+    c.env.DB.prepare('SELECT id, original_media_id FROM documents WHERE original_media_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)),
+  ]);
+  const docOf = new Map(dr.results.map((d) => [d.original_media_id, d.id]));
+  const urls = {};
+  for (const m of mr.results) if (await canAccessMedia(c.env, u, m, { docOf })) urls[m.id] = { url: await mediaHref(c, m), mime: m.mime, filename: m.filename, storage: storageOf(m).type };
+  return c.json({ urls });
+});
+
+// Медиатека: ?kind & ?q & ?limit (50, максимум 200) & ?offset
 mediaRoutes.get('/', async (c) => {
   const u = c.get('user');
   if (!canUpload(u)) return c.json({ error: 'Недостаточно прав' }, 403);
-  const kind = c.req.query('kind');
-  const q = kind ? 'SELECT * FROM media WHERE kind=? ORDER BY id DESC LIMIT 500' : 'SELECT * FROM media ORDER BY id DESC LIMIT 500';
-  const { results } = await (kind ? c.env.DB.prepare(q).bind(kind) : c.env.DB.prepare(q)).all();
-  return c.json({ items: results });
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  const w = [], b = [];
+  if (c.req.query('kind')) { w.push('kind=?'); b.push(c.req.query('kind')); }
+  if (c.req.query('q')) { w.push("(IFNULL(title,'') LIKE ? OR filename LIKE ?)"); b.push(`%${c.req.query('q')}%`, `%${c.req.query('q')}%`); }
+  const where = w.length ? `WHERE ${w.join(' AND ')}` : '';
+  const [l, n] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT * FROM media ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).bind(...b, limit, offset),
+    c.env.DB.prepare(`SELECT COUNT(*) n FROM media ${where}`).bind(...b),
+  ]);
+  return c.json({ items: l.results, total: n.results[0].n, limit, offset });
 });
 
 // Загрузка из админки: тело запроса — файл (картинки браузер заранее сжимает). Хранится в KV, до 24 МБ.

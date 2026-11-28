@@ -56,14 +56,21 @@ footballRoutes.get('/matches/:id', async (c) => {
   const ctx = await matchContext(c, matchId, Number(c.req.query('position_id')) || null);
   if (ctx.error) return c.json({ error: ctx.error, opens_at: ctx.opens_at }, ctx.status);
   const { match, asg, staff } = ctx;
-  const position = asg ? await c.env.DB.prepare('SELECT * FROM positions WHERE id=?').bind(asg.position_id).first() : null;
-  const { results: anns } = await c.env.DB.prepare("SELECT * FROM announcements WHERE match_id=? AND status='published' ORDER BY id DESC").bind(matchId).all();
+  // всё одним пакетом: 1 обращение к D1 вместо 6+ и без запроса на каждое объявление
+  const [posR, annR, lesR, vidR, faqR, tstR, apR] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM positions WHERE id=?').bind(asg?.position_id ?? null),
+    c.env.DB.prepare("SELECT * FROM announcements WHERE match_id=? AND status='published' ORDER BY id DESC").bind(matchId),
+    c.env.DB.prepare("SELECT * FROM lessons WHERE (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId),
+    c.env.DB.prepare("SELECT * FROM videos WHERE section='football' AND (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId),
+    c.env.DB.prepare('SELECT * FROM faq WHERE match_id=? OR match_id IS NULL ORDER BY sort, id').bind(matchId),
+    c.env.DB.prepare("SELECT * FROM tests WHERE section='football' AND status IN ('published','closed') ORDER BY id DESC"),
+    c.env.DB.prepare('SELECT announcement_id FROM announcement_positions WHERE position_id=? AND announcement_id IN (SELECT id FROM announcements WHERE match_id=?)').bind(asg?.position_id ?? null, matchId),
+  ]);
+  const position = asg ? posR.results[0] || null : null;
+  const forMe = new Set(apR.results.map((r) => r.announcement_id));
   const visible = [];
-  for (const a of anns) if ((staff && !asg) || (await announcementVisible(c.env, a, asg))) visible.push({ ...a, media_ids: J(a.media_ids, []), links: J(a.links, []) });
-  const { results: lessons } = await c.env.DB.prepare("SELECT * FROM lessons WHERE (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId).all();
-  const { results: videos } = await c.env.DB.prepare("SELECT * FROM videos WHERE section='football' AND (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId).all();
-  const { results: faq } = await c.env.DB.prepare('SELECT * FROM faq WHERE match_id=? OR match_id IS NULL ORDER BY sort, id').bind(matchId).all();
-  const { results: tests } = await c.env.DB.prepare("SELECT * FROM tests WHERE section='football' AND status IN ('published','closed') ORDER BY id DESC").all();
+  for (const a of annR.results) if ((staff && !asg) || (asg && a.match_id === asg.match_id && (a.all_positions || forMe.has(a.id)))) visible.push({ ...a, media_ids: J(a.media_ids, []), links: J(a.links, []) });
+  const lessons = lesR.results, videos = vidR.results, faq = faqR.results, tests = tstR.results;
   const myTests = tests.map((t) => ({ ...t, config: J(t.config, {}) }))
     .filter((t) => t.config.match_id === matchId && (!asg || staff || (t.config.position_ids || []).includes(asg.position_id)))
     .map((t) => ({ id: t.id, title: t.title, status: t.status, is_sample: t.is_sample, level: t.config.level, pass_pct: t.config.pass_pct, window: t.status === 'closed' ? { open: false, reason: 'Тест закрыт' } : testWindow(t.config), opens_at: t.config.opens_at, closes_at: t.config.closes_at, manual: !!t.config.manual }));
@@ -73,15 +80,15 @@ footballRoutes.get('/matches/:id', async (c) => {
 
 // ===== Администрирование футбола =====
 const E = 'football.edit';
-crud(footballRoutes, '/admin/matches', 'matches', ['title', 'teams', 'starts_at', 'venue', 'hero_media_id', 'is_sample'], { perm: [E, 'football.assign'], order: 'starts_at DESC' });
-crud(footballRoutes, '/admin/positions', 'positions', ['title', 'sort'], { perm: [E, 'football.assign'], order: 'sort, title' });
-crud(footballRoutes, '/admin/lessons', 'lessons', ['match_id', 'title', 'goal', 'body', 'video_id', 'status', 'is_sample'], { perm: E });
-crud(footballRoutes, '/admin/faq', 'faq', ['match_id', 'question', 'answer', 'sort', 'is_sample'], { perm: E, order: 'sort, id' });
-crud(footballRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'media_id', 'external_url', 'match_id', 'status', 'is_sample'], { perm: E, where: "section='football'", defaults: { section: 'football' } });
+crud(footballRoutes, '/admin/matches', 'matches', ['title', 'teams', 'starts_at', 'venue', 'hero_media_id', 'is_sample'], { perm: [E, 'football.assign'], order: 'starts_at DESC', search: ['title', 'teams'], lite: 'title, starts_at' });
+crud(footballRoutes, '/admin/positions', 'positions', ['title', 'sort'], { perm: [E, 'football.assign'], order: 'sort, title', search: ['title'] });
+crud(footballRoutes, '/admin/lessons', 'lessons', ['match_id', 'title', 'goal', 'body', 'video_id', 'status', 'is_sample'], { perm: E, search: ['title'] });
+crud(footballRoutes, '/admin/faq', 'faq', ['match_id', 'question', 'answer', 'sort', 'is_sample'], { perm: E, order: 'sort, id', search: ['question'] });
+crud(footballRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'media_id', 'external_url', 'match_id', 'status', 'is_sample'], { perm: E, where: "section='football'", defaults: { section: 'football' }, order: 'title', search: ['title'] });
 crud(footballRoutes, '/admin/announcements', 'announcements', ['match_id', 'title', 'body', 'all_positions', 'media_ids', 'links', 'status', 'is_sample'], {
   perm: E, jsonFields: ['media_ids', 'links'],
   enrich: async (env, items) => {
-    const { results } = await env.DB.prepare('SELECT * FROM announcement_positions').all();
+    const { results } = await env.DB.prepare('SELECT * FROM announcement_positions WHERE announcement_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(items.map((i) => i.id))).all();
     for (const it of items) { it.position_ids = results.filter((r) => r.announcement_id === it.id).map((r) => r.position_id); it.links_text = (it.links || []).map((l) => l.url || l).join('\n'); }
   },
   after: async (c, r, b) => {

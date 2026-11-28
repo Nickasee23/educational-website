@@ -78,10 +78,13 @@ reportRoutes.get('/attempts', async (c) => {
   const u = c.get('user');
   const section = c.req.query('section') || 'metro';
   if (!(section === 'metro' ? can(u, 'metro.results') : can(u, 'football.results'))) return c.json({ error: 'Недостаточно прав' }, 403);
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.id, a.title, a.status, a.score, a.max_score, a.pass_pct, a.submitted_at, a.started_at, u.full_name FROM attempts a JOIN users u ON u.id=a.user_id
-     WHERE a.section=? ORDER BY a.id DESC LIMIT 1000`).bind(section).all();
-  return c.json({ items: results });
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  const [l, n] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT a.id, a.title, a.status, a.score, a.max_score, a.pass_pct, a.submitted_at, a.started_at, u.full_name FROM attempts a JOIN users u ON u.id=a.user_id
+      WHERE a.section=? ORDER BY a.id DESC LIMIT ? OFFSET ?`).bind(section, limit, offset),
+    c.env.DB.prepare('SELECT COUNT(*) n FROM attempts WHERE section=?').bind(section),
+  ]);
+  return c.json({ items: l.results, total: n.results[0].n, limit, offset });
 });
 
 async function loadFont(env) {

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
-import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, ImagePicker, StatusBadge, Badge, toast, navigate, fmtDate, DIFF, Markdown } from '../ui.jsx';
+import { Pager, Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, ImagePicker, StatusBadge, Badge, toast, navigate, fmtDate, DIFF, Markdown } from '../ui.jsx';
 import { CrudTable, FormFields } from './AdminCore.jsx';
 import { QuestionInput, PointInput } from './Attempt.jsx';
 
@@ -8,7 +8,7 @@ const STATUS = { key: 'status', label: 'Статус', type: 'status' };
 
 export function AdminMetro() {
   const [tab, setTab] = useState('docs');
-  const docs = useAsync(() => api('/api/metro/admin/documents'), []);
+  const docs = useAsync(() => api('/api/metro/admin/documents?lite=1'), []);
   const docOpts = (docs.data?.items || []).map((d) => [d.id, d.code]);
   const T = [['docs', 'Документы'], ['tickets', 'Билеты'], ['groups', 'Группы'], ['videos', 'Видео'], ['memos', 'Памятки']];
   return (
@@ -74,7 +74,7 @@ export function AdminDoc({ id }) {
 export function AdminQuestions({ section }) {
   const q = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || ''));
   const filter = q.ticket_id ? { ticket_id: Number(q.ticket_id) } : q.document_id ? { document_id: Number(q.document_id) } : {};
-  const docs = useAsync(() => (section === 'metro' ? api('/api/metro/admin/documents') : Promise.resolve({ items: [] })), []);
+  const docs = useAsync(() => (section === 'metro' ? api('/api/metro/admin/documents?lite=1') : Promise.resolve({ items: [] })), []);
   return (
     <div class="container wide">
       <Header title={`Вопросы${q.title ? ': ' + q.title : section === 'football' ? ': банк футбола' : ''}`} back />
@@ -88,7 +88,8 @@ const TYPES = { single: 'Один вариант', multi: 'Несколько в
 /** Общий конструктор вопросов для метро и футбола */
 export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
   const qs = new URLSearchParams({ section, ...Object.fromEntries(Object.entries(filter).map(([k, v]) => [k, String(v)])) });
-  const r = useAsync(() => api(`/api/questions?${qs}`), [qs.toString()]);
+  const [offset, setOffset] = useState(0);
+  const r = useAsync(() => api(`/api/questions?${qs}&limit=50&offset=${offset}`), [qs.toString(), offset]);
   const [edit, setEdit] = useState(null);
   const save = async () => {
     try {
@@ -101,7 +102,7 @@ export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
   const blank = { type: 'single', difficulty: section === 'football' ? 'easy' : 'medium', max_points: 1, status: 'published', body: { text: '', options: ['', ''], correct: 0 } };
   return (
     <Card>
-      <div class="row"><h3 class="grow">Банк вопросов ({r.data?.items.length ?? '…'})</h3><Btn onClick={() => setEdit(structuredClone(blank))}>Добавить вопрос</Btn></div>
+      <div class="row"><h3 class="grow">Банк вопросов ({r.data?.total ?? '…'})</h3><Btn onClick={() => setEdit(structuredClone(blank))}>Добавить вопрос</Btn></div>
       {section === 'football' && <p class="muted small">Тест футбола берёт ровно 20 разных опубликованных вопросов нужного уровня; если их меньше 20 — тест не откроется.</p>}
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       <div class="list">{r.data?.items.map((q) => (
@@ -112,6 +113,7 @@ export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
           <Btn kind="ghost" onClick={async () => { if (confirm('Удалить вопрос? Если он уже был в попытках — он будет снят с публикации.')) { const x = await api(`/api/questions/${q.id}`, { method: 'DELETE' }); if (x.note) toast(x.note); r.reload(); } }}>✕</Btn>
         </div>))}</div>
       {r.data && !r.data.items.length && <Empty>Вопросов пока нет</Empty>}
+      <Pager data={r.data} onOffset={setOffset} />
       {edit && <Modal title={edit.id ? `Вопрос #${edit.id} (изменение ключа создаст новую версию)` : 'Новый вопрос'} onClose={() => setEdit(null)} wide>
         <QuestionEditor q={edit} onChange={setEdit} docOptions={section === 'metro' && !filter.document_id ? docOptions : []} />
         <div class="row"><Btn onClick={save}>Сохранить</Btn><Btn kind="ghost" onClick={() => setEdit(null)}>Отмена</Btn></div>
@@ -193,7 +195,7 @@ function QuestionEditor({ q, onChange, docOptions }) {
 }
 
 export function AdminAI() {
-  const docs = useAsync(() => api('/api/metro/admin/documents'), []);
+  const docs = useAsync(() => api('/api/metro/admin/documents?lite=1'), []);
   const [f, set] = useState({ kind: 'summary', document_id: '', source_text: '', count: 10 });
   const [busy, setBusy] = useState(false), [out, setOut] = useState(null);
   return (
@@ -216,15 +218,17 @@ export function AdminAI() {
 
 export function AdminResults() {
   const [section, setSection] = useState('metro');
-  const r = useAsync(() => api(`/api/reports/attempts?section=${section}`), [section]);
+  const [offset, setOffset] = useState(0);
+  const r = useAsync(() => api(`/api/reports/attempts?section=${section}&limit=50&offset=${offset}`), [section, offset]);
   return (
     <div class="container wide">
       <Header title="Результаты" back="/admin" />
-      <div class="tabs">{[['metro', 'Метрополитен'], ['football', 'Футбол']].map(([k, t]) => <button key={k} class={section === k ? 'active' : ''} onClick={() => setSection(k)}>{t}</button>)}</div>
+      <div class="tabs">{[['metro', 'Метрополитен'], ['football', 'Футбол']].map(([k, t]) => <button key={k} class={section === k ? 'active' : ''} onClick={() => { setSection(k); setOffset(0); }}>{t}</button>)}</div>
       {section === 'football' && <p class="muted">Сводки и PDF по матчам и позициям — в «Футбол → Тесты».</p>}
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       {r.data && <div class="table-wrap"><table class="table"><thead><tr><th>ФИО</th><th>Тест</th><th>Статус</th><th>Баллы</th><th>%</th><th>Дата</th></tr></thead>
         <tbody>{r.data.items.map((a) => <tr key={a.id} class="clickable" onClick={() => navigate(`/attempt/${a.id}`)}><td>{a.full_name}</td><td>{a.title}</td><td><StatusBadge status={a.status} /></td><td>{a.score ?? '—'}/{a.max_score ?? '—'}</td><td>{a.max_score ? Math.round((a.score / a.max_score) * 100) : '—'}</td><td>{fmtDate(a.submitted_at || a.started_at)}</td></tr>)}</tbody></table></div>}
+      <Pager data={r.data} onOffset={setOffset} />
     </div>
   );
 }

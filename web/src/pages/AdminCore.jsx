@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
-import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Tiles, Icon, ICONS, ImagePicker, FileUpload, YadiskButton, MediaImg, fmtDate, toast, toEkbInput, fromEkbInput, StatusBadge, Badge, navigate } from '../ui.jsx';
+import { Pager, Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Tiles, Icon, ICONS, ImagePicker, FileUpload, YadiskButton, MediaImg, fmtDate, toast, toEkbInput, fromEkbInput, StatusBadge, Badge, navigate } from '../ui.jsx';
 
 export function AdminHome() {
   const { user } = useApp();
@@ -21,7 +21,10 @@ export function AdminHome() {
 
 /** Универсальная таблица + форма для справочников. fields: [{key,label,type,options,required,list}] */
 export function CrudTable({ path, fields, title, extraActions, onSaved, transform = (x) => x, newDefaults = {}, readOnly }) {
-  const r = useAsync(() => api(path), [path]);
+  const [offset, setOffset] = useState(0);
+  const [q, setQ] = useState('');
+  const sep = path.includes('?') ? '&' : '?';
+  const r = useAsync(() => api(`${path}${sep}limit=50&offset=${offset}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`), [path, offset, q]);
   const [edit, setEdit] = useState(null);
   const save = async () => {
     try {
@@ -35,7 +38,8 @@ export function CrudTable({ path, fields, title, extraActions, onSaved, transfor
   return (
     <div>
       <div class="row"><h3 class="grow">{title}</h3>{!readOnly && <Btn onClick={() => setEdit({ ...newDefaults })}><Icon name="plus" size={16} /> Добавить</Btn>}</div>
-      {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
+      <div class="search"><Icon name="search" size={18} /><input placeholder="Поиск" value={q} onInput={(e) => { setQ(e.target.value); setOffset(0); }} /></div>
+      {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
       {r.data && (r.data.items.length ? (
         <div class="table-wrap"><table class="table">
           <thead><tr>{listFields.map((f) => <th key={f.key}>{f.label}</th>)}<th /></tr></thead>
@@ -45,6 +49,7 @@ export function CrudTable({ path, fields, title, extraActions, onSaved, transfor
               <td class="nowrap">{extraActions?.(it, r.reload)}{!readOnly && <><Btn kind="ghost" onClick={() => setEdit({ ...it })}>Изменить</Btn><Btn kind="ghost" onClick={() => del(it)}>✕</Btn></>}</td>
             </tr>))}</tbody>
         </table></div>) : <Empty>Пусто</Empty>)}
+      <Pager data={r.data} onOffset={setOffset} />
       {edit && (
         <Modal title={edit.id ? 'Изменить' : 'Добавить'} onClose={() => setEdit(null)} wide>
           <FormFields fields={fields} value={edit} onChange={setEdit} />
@@ -90,7 +95,8 @@ export function FormFields({ fields, value, onChange }) {
 export function AdminUsers() {
   const { user } = useApp();
   const [q, setQ] = useState('');
-  const r = useAsync(() => api(`/api/admin/users?q=${encodeURIComponent(q)}`), [q]);
+  const [offset, setOffset] = useState(0);
+  const r = useAsync(() => api(`/api/admin/users?limit=50&offset=${offset}&q=${encodeURIComponent(q)}`), [q, offset]);
   const roles = useAsync(() => api('/api/admin/roles'), []);
   const [edit, setEdit] = useState(null);
   const [shown, setShown] = useState(null);
@@ -108,7 +114,7 @@ export function AdminUsers() {
   return (
     <div class="container">
       <Header title="Пользователи и доступ" back="/admin" right={<Btn onClick={() => setEdit({ full_name: '', phone: '', login: '', email: '', roles: [] })}>Создать</Btn>} />
-      <div class="search"><Icon name="search" size={18} /><input placeholder="ФИО, логин, телефон" value={q} onInput={(e) => setQ(e.target.value)} /></div>
+      <div class="search"><Icon name="search" size={18} /><input placeholder="ФИО, логин, телефон" value={q} onInput={(e) => { setQ(e.target.value); setOffset(0); }} /></div>
       {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
       <div class="table-wrap"><table class="table">
         <thead><tr><th>ФИО</th><th>Логин</th><th>Телефон</th><th>Роли</th><th>Статус</th><th /></tr></thead>
@@ -118,6 +124,7 @@ export function AdminUsers() {
             <td class="nowrap">{can(user, 'admin.users') && <><Btn kind="ghost" onClick={() => openEdit(u)}>Изменить</Btn>
               <Btn kind="ghost" onClick={async () => { if (!confirm('Выдать новый временный пароль?')) return; try { const x = await api(`/api/admin/users/${u.id}/reset-password`, { method: 'POST' }); setShown({ name: u.full_name, login: u.login, password: x.initial_password }); } catch (e) { toast(e.message, 'err'); } }}>Новый пароль</Btn></>}</td></tr>))}</tbody>
       </table></div>
+      <Pager data={r.data} onOffset={setOffset} />
       {edit && (
         <Modal title={edit.id ? 'Учётная запись' : 'Новый пользователь'} onClose={() => setEdit(null)} wide>
           <div class="grid2">
@@ -178,12 +185,13 @@ export function AdminRoles() {
 
 export function AdminMedia() {
   const [kind, setKind] = useState('');
-  const r = useAsync(() => api(`/api/media${kind ? `?kind=${kind}` : ''}`), [kind]);
+  const [offset, setOffset] = useState(0);
+  const r = useAsync(() => api(`/api/media?limit=48&offset=${offset}${kind ? `&kind=${kind}` : ''}`), [kind, offset]);
   return (
     <div class="container">
       <Header title="Медиатека" back="/admin" right={<FileUpload section="metro" onDone={() => r.reload()} label="Загрузить файл" />} />
       <p class="muted small">Новые файлы хранятся в Workers KV (до 24 МБ; фото сжимаются в браузере). Видео — публичной ссылкой с Яндекс Диска. Файлы «в сборке сайта» лежат на GitHub Pages; удаление убирает только запись медиатеки. Закрытые файлы воркера выдаются по подписанной ссылке после проверки прав.</p>
-      <div class="tabs">{[['', 'Все'], ['image', 'Изображения'], ['video', 'Видео'], ['pdf', 'PDF'], ['file', 'Прочее']].map(([k, t]) => <button key={k} class={kind === k ? 'active' : ''} onClick={() => setKind(k)}>{t}</button>)}</div>
+      <div class="tabs">{[['', 'Все'], ['image', 'Изображения'], ['video', 'Видео'], ['pdf', 'PDF'], ['file', 'Прочее']].map(([k, t]) => <button key={k} class={kind === k ? 'active' : ''} onClick={() => { setKind(k); setOffset(0); }}>{t}</button>)}</div>
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       <div class="media-grid">{r.data?.items.map((m) => (
         <div class="media-cell" key={m.id}>
@@ -192,6 +200,7 @@ export function AdminMedia() {
           <span class="muted small">{(m.size / 1048576).toFixed(1)} МБ · {({ kv: 'KV', static: 'в сборке сайта', yadisk: 'Яндекс Диск' })[String(m.storage_key).split(':')[0]] || ''} · {m.visibility === 'public' ? 'публичный' : 'закрытый'} · {m.section || '—'}</span>
           <Btn kind="ghost" onClick={async () => { if (confirm('Удалить файл безвозвратно?')) { await api(`/api/media/${m.id}`, { method: 'DELETE' }); r.reload(); } }}>Удалить</Btn>
         </div>))}</div>
+      <Pager data={r.data} onOffset={setOffset} />
     </div>
   );
 }

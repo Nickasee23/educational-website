@@ -5,11 +5,11 @@ import { J } from './util.js';
 
 const editPerm = (section) => (section === 'football' ? 'football.edit' : 'metro.edit');
 
-export async function loadQuestions(env, where, binds) {
+export async function loadQuestions(env, where, binds, { limit = null, offset = 0 } = {}) {
   const { results } = await env.DB.prepare(
     `SELECT q.*, v.type, v.body, v.max_points, v.source_ref, v.version, d.code doc_code, d.title doc_title
      FROM questions q JOIN question_versions v ON v.id=q.current_version_id LEFT JOIN documents d ON d.id=q.document_id
-     WHERE ${where} ORDER BY q.id`).bind(...binds).all();
+     WHERE ${where} ORDER BY q.id${limit ? ' LIMIT ? OFFSET ?' : ''}`).bind(...binds, ...(limit ? [limit, offset] : [])).all();
   return results.map((r) => ({ ...r, body: J(r.body, {}) }));
 }
 
@@ -52,7 +52,12 @@ questionRoutes.get('/', async (c) => {
   for (const f of ['document_id', 'ticket_id']) if (c.req.query(f)) { w.push(`q.${f}=?`); b.push(Number(c.req.query(f))); }
   if (c.req.query('status')) { w.push('q.status=?'); b.push(c.req.query('status')); }
   if (c.req.query('q')) { w.push('v.body LIKE ?'); b.push(`%${c.req.query('q')}%`); }
-  return c.json({ items: await loadQuestions(c.env, w.join(' AND '), b) });
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  const [items, cnt] = await Promise.all([
+    loadQuestions(c.env, w.join(' AND '), b, { limit, offset }),
+    c.env.DB.prepare(`SELECT COUNT(*) n FROM questions q JOIN question_versions v ON v.id=q.current_version_id WHERE ${w.join(' AND ')}`).bind(...b).first(),
+  ]);
+  return c.json({ items, total: cnt.n, limit, offset });
 });
 
 questionRoutes.post('/', async (c) => {

@@ -19,12 +19,25 @@ export function crud(app, path, table, fields, opts = {}) {
   };
   const unpack = (r) => { if (r) for (const f of jsonFields) if (typeof r[f] === 'string') try { r[f] = JSON.parse(r[f]); } catch {} return r; };
 
+  // Список с постраничной выдачей: ?limit (по умолчанию 50, максимум 200) & offset & q (поиск по opts.search).
+  // ?lite=1 — только поля для выпадающих списков (id + opts.lite), до 2000 строк, без тяжёлых колонок.
   app.get(path, requirePerm(...[].concat(perm)), async (c) => {
-    const where = opts.where ? `WHERE ${opts.where}` : '';
-    const { results } = await c.env.DB.prepare(`SELECT * FROM ${table} ${where} ORDER BY ${order} LIMIT 2000`).all();
-    const items = results.map(unpack);
+    const lite = !!c.req.query('lite');
+    const limit = lite ? 2000 : Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200);
+    const offset = lite ? 0 : Math.max(Number(c.req.query('offset')) || 0, 0);
+    const w = [], b = [];
+    if (opts.where) w.push(`(${opts.where})`);
+    const q = String(c.req.query('q') || '').trim();
+    if (q && opts.search?.length) { w.push(`(${opts.search.map((f) => `IFNULL(${f},'') LIKE ?`).join(' OR ')})`); opts.search.forEach(() => b.push(`%${q}%`)); }
+    const where = w.length ? `WHERE ${w.join(' AND ')}` : '';
+    const cols = lite ? `id, ${opts.lite || 'title'}` : '*';
+    const [list, cnt] = await c.env.DB.batch([
+      c.env.DB.prepare(`SELECT ${cols} FROM ${table} ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...b, limit, offset),
+      c.env.DB.prepare(`SELECT COUNT(*) n FROM ${table} ${where}`).bind(...b),
+    ]);
+    const items = list.results.map(unpack);
     if (opts.enrich) await opts.enrich(c.env, items);
-    return c.json({ items });
+    return c.json({ items, total: cnt.results[0].n, limit, offset });
   });
   app.get(`${path}/:id`, requirePerm(...[].concat(perm)), async (c) => {
     const r = await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(Number(c.req.param('id'))).first();

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
-import { docAccessible } from './media.js';
+import { cached, jsonEtag } from './cache.js';
+import { documentsBase, documentPage, docRoleMap, docAccessibleFor, groupsAll, STATUSES } from './content.js';
 import { crud } from './crud.js';
 import { saveQuestion, loadQuestions } from './questions.js';
 import { J, nowIso } from './util.js';
@@ -13,90 +14,77 @@ metroRoutes.use('*', async (c, next) => {
   await next();
 });
 
-const pub = (c) => (can(c.get('user'), 'metro.edit') && c.req.query('all') ? "IN ('draft','published','unpublished')" : "= 'published'");
+const modeOf = (c) => (can(c.get('user'), 'metro.edit') && c.req.query('all') ? 'all' : 'pub');
+const norm = (s) => String(s ?? '').toLowerCase();
+const has = (q, ...fields) => !q || fields.some((f) => norm(f).includes(q));
 
-// ===== Ученик =====
+// ===== Ученик: общее содержимое берётся из кэша (см. cache.js), права пользователя применяются поверх =====
 metroRoutes.get('/documents', async (c) => {
   const u = c.get('user');
-  const q = `%${c.req.query('q') || ''}%`, topic = c.req.query('topic');
-  const { results } = await c.env.DB.prepare(
-    `SELECT d.id, d.code, d.title, d.topic, d.edition, d.status, d.original_media_id, d.sort,
-       (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id AND q.ticket_id IS NULL AND q.status='published') question_count,
-       (SELECT GROUP_CONCAT(kind) FROM doc_materials m WHERE m.document_id=d.id AND m.status='published') materials
-     FROM documents d WHERE d.status ${pub(c)} AND (d.title LIKE ? OR d.code LIKE ?) ${topic ? 'AND d.topic=?' : ''}
-     ORDER BY d.sort, d.code`).bind(...[q, q, topic].filter((x) => x !== undefined && x !== null)).all();
-  const out = [];
-  for (const d of results) if (await docAccessible(c.env, u, d.id)) out.push(d);
+  const q = norm(c.req.query('q')), topic = c.req.query('topic');
+  const base = await documentsBase(c, modeOf(c));
+  const out = base.items.filter((d) => docAccessibleFor(u, base.roleMap, d.id) && (!topic || d.topic === topic) && has(q, d.title, d.code));
   const topics = [...new Set(out.map((d) => d.topic).filter(Boolean))].sort();
-  return c.json({ items: out, topics });
+  return jsonEtag(c, { items: out, topics });
 });
 
 metroRoutes.get('/documents/:id', async (c) => {
   const u = c.get('user');
   const id = Number(c.req.param('id'));
-  const d = await c.env.DB.prepare('SELECT * FROM documents WHERE id=?').bind(id).first();
-  if (!d || (d.status !== 'published' && !can(u, 'metro.edit'))) return c.json({ error: 'Документ не найден или снят с публикации' }, 404);
-  if (!(await docAccessible(c.env, u, id))) return c.json({ error: 'Нет доступа к документу' }, 403);
   const edit = can(u, 'metro.edit');
-  const { results: mats } = await c.env.DB.prepare(`SELECT * FROM doc_materials WHERE document_id=? ${edit ? '' : "AND status='published'"}`).bind(id).all();
-  const { results: videos } = await c.env.DB.prepare(`SELECT id, title, topic, doc_ids FROM videos WHERE section='metro' AND status='published' AND doc_ids LIKE ?`).bind(`%${id}%`).all();
-  const { results: memos } = await c.env.DB.prepare(`SELECT id, title, equipment FROM memos WHERE doc_id=? AND status='published'`).bind(id).all();
-  const { results: groups } = await c.env.DB.prepare('SELECT * FROM doc_groups').all();
-  const qc = await c.env.DB.prepare(`SELECT COUNT(*) n FROM questions WHERE document_id=? AND ticket_id IS NULL AND status='published'`).bind(id).first();
-  const { results: roles } = await c.env.DB.prepare('SELECT role_id FROM doc_role_access WHERE document_id=?').bind(id).all();
-  return c.json({
-    document: d,
-    lecture: mats.find((m) => m.kind === 'lecture') || null,
-    summary: mats.find((m) => m.kind === 'summary') || null,
-    videos: videos.filter((v) => J(v.doc_ids, []).includes(id)),
-    memos,
-    groups: groups.filter((g) => J(g.doc_ids, []).includes(id)),
-    question_count: qc.n,
-    role_ids: roles.map((r) => r.role_id),
-  });
+  const page = await documentPage(c, id, edit);
+  if (!page || (page.document.status !== 'published' && !edit)) return c.json({ error: 'Документ не найден или снят с публикации' }, 404);
+  if (!docAccessibleFor(u, await docRoleMap(c), id)) return c.json({ error: 'Нет доступа к документу' }, 403);
+  return jsonEtag(c, page, { maxAge: 30 });
 });
 
-metroRoutes.get('/groups', async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT * FROM doc_groups ORDER BY title').all();
-  return c.json({ items: results.map((g) => ({ ...g, doc_ids: J(g.doc_ids, []) })) });
-});
+metroRoutes.get('/groups', async (c) => jsonEtag(c, { items: await groupsAll(c) }, { maxAge: 30 }));
 
 metroRoutes.get('/tickets', async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const mode = modeOf(c);
+  const items = await cached(c, `tickets:${mode}`, async () => (await c.env.DB.prepare(
     `SELECT t.*, (SELECT COUNT(*) FROM questions q WHERE q.ticket_id=t.id AND q.status='published') question_count
-     FROM tickets t WHERE t.status ${pub(c)} ORDER BY t.number`).all();
-  return c.json({ items: results });
+     FROM tickets t WHERE t.status ${STATUSES[mode]} ORDER BY t.number`).all()).results);
+  return jsonEtag(c, { items }, { maxAge: 30 });
 });
 
 // «Изучить»: вопросы + эталоны + ссылки на пункты. Для «Проверить себя» и «Случайный билет» — /api/tests/start.
 metroRoutes.get('/tickets/:id/study', async (c) => {
-  const t = await c.env.DB.prepare(`SELECT * FROM tickets WHERE id=? AND status ${pub(c)}`).bind(Number(c.req.param('id'))).first();
-  if (!t) return c.json({ error: 'Билет не найден' }, 404);
-  const qs = await loadQuestions(c.env, "q.ticket_id=? AND q.status='published'", [t.id]);
-  return c.json({ ticket: t, questions: qs.map((q) => ({ id: q.id, type: q.type, source_ref: q.source_ref, max_points: q.max_points, body: q.body, document_id: q.document_id })) });
+  const id = Number(c.req.param('id')), mode = modeOf(c);
+  const data = await cached(c, `study:${id}:${mode}`, async () => {
+    const t = await c.env.DB.prepare(`SELECT * FROM tickets WHERE id=? AND status ${STATUSES[mode]}`).bind(id).first();
+    if (!t) return null;
+    const qs = await loadQuestions(c.env, "q.ticket_id=? AND q.status='published'", [t.id]);
+    return { ticket: t, questions: qs.map((q) => ({ id: q.id, type: q.type, source_ref: q.source_ref, max_points: q.max_points, body: q.body, document_id: q.document_id })) };
+  });
+  if (!data) return c.json({ error: 'Билет не найден' }, 404);
+  return jsonEtag(c, data, { maxAge: 30 });
 });
 
 metroRoutes.get('/videos', async (c) => {
-  const q = `%${c.req.query('q') || ''}%`;
-  const { results } = await c.env.DB.prepare(`SELECT * FROM videos WHERE section='metro' AND status ${pub(c)} AND (title LIKE ? OR IFNULL(topic,'') LIKE ? OR IFNULL(equipment,'') LIKE ?) ORDER BY topic, title`).bind(q, q, q).all();
-  return c.json({ items: results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) })) });
+  const q = norm(c.req.query('q')), mode = modeOf(c);
+  const all = await cached(c, `videos:${mode}`, async () => (await c.env.DB.prepare(`SELECT * FROM videos WHERE section='metro' AND status ${STATUSES[mode]} ORDER BY topic, title`).all()).results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) })));
+  return jsonEtag(c, { items: all.filter((v) => has(q, v.title, v.topic, v.equipment)) }, { maxAge: 30 });
 });
 
+const memosAll = (c, mode) => cached(c, `memos:${mode}`, async () => (await c.env.DB.prepare(`SELECT m.*, d.code doc_code FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${STATUSES[mode]} ORDER BY m.id`).all()).results);
 metroRoutes.get('/memos', async (c) => {
-  const q = `%${c.req.query('q') || ''}%`;
-  const { results } = await c.env.DB.prepare(`SELECT m.*, d.code doc_code FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${pub(c)} AND (m.title LIKE ? OR IFNULL(m.equipment,'') LIKE ? OR IFNULL(m.text,'') LIKE ? OR IFNULL(d.code,'') LIKE ?) ORDER BY m.id`).bind(q, q, q, q).all();
-  return c.json({ items: results });
+  const q = norm(c.req.query('q'));
+  // в списке текст памятки не нужен (только название/оборудование/документ) — по нему лишь ищем; сам текст отдаёт /memos/:id
+  const items = (await memosAll(c, modeOf(c))).filter((m) => has(q, m.title, m.equipment, m.text, m.doc_code)).map(({ text, ...m }) => m);
+  return jsonEtag(c, { items }, { maxAge: 30 });
 });
 
 metroRoutes.get('/memos/:id', async (c) => {
-  const m = await c.env.DB.prepare(`SELECT m.*, d.code doc_code, d.title doc_title FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.id=? AND m.status ${pub(c)}`).bind(Number(c.req.param('id'))).first();
+  const id = Number(c.req.param('id')), mode = modeOf(c);
+  const m = await cached(c, `memo:${id}:${mode}`, async () => (await c.env.DB.prepare(`SELECT m.*, d.code doc_code, d.title doc_title FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.id=? AND m.status ${STATUSES[mode]}`).bind(id).first()) || null);
   if (!m) return c.json({ error: 'Памятка не найдена' }, 404);
-  return c.json({ memo: m });
+  return jsonEtag(c, { memo: m }, { maxAge: 30 });
 });
 
 // ===== Администрирование метро =====
 const E = 'metro.edit';
-crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'edition', 'original_media_id', 'source_note', 'status', 'sort', 'needs_review_note'], { perm: E, order: 'sort, code',
+crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'edition', 'original_media_id', 'source_note', 'status', 'sort', 'needs_review_note'], { perm: E, order: 'sort, code', search: ['code', 'title', 'topic'], lite: 'code, title',
   after: async (c, r, b) => {
     await c.env.DB.prepare('UPDATE documents SET updated_at=? WHERE id=?').bind(nowIso(), r.id).run();
     if (Array.isArray(b.role_ids)) {
@@ -109,10 +97,10 @@ crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'e
       await c.env.DB.prepare('UPDATE documents SET needs_review_note=? WHERE id=?').bind(note, r.id).run();
     }
   } });
-crud(metroRoutes, '/admin/groups', 'doc_groups', ['title', 'doc_ids'], { perm: E, jsonFields: ['doc_ids'], order: 'title' });
-crud(metroRoutes, '/admin/tickets', 'tickets', ['number', 'title', 'note', 'status'], { perm: E, order: 'number' });
-crud(metroRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'equipment', 'media_id', 'external_url', 'doc_ids', 'status'], { perm: E, jsonFields: ['doc_ids'], where: "section='metro'", defaults: { section: 'metro' } });
-crud(metroRoutes, '/admin/memos', 'memos', ['title', 'equipment', 'text', 'media_id', 'doc_id', 'source_ref', 'status'], { perm: E, order: 'title' });
+crud(metroRoutes, '/admin/groups', 'doc_groups', ['title', 'doc_ids'], { perm: E, jsonFields: ['doc_ids'], order: 'title', search: ['title'] });
+crud(metroRoutes, '/admin/tickets', 'tickets', ['number', 'title', 'note', 'status'], { perm: E, order: 'number', search: ['title', 'number'], lite: 'number, title' });
+crud(metroRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'equipment', 'media_id', 'external_url', 'doc_ids', 'status'], { perm: E, jsonFields: ['doc_ids'], where: "section='metro'", defaults: { section: 'metro' }, order: 'topic, title', search: ['title', 'topic', 'equipment'] });
+crud(metroRoutes, '/admin/memos', 'memos', ['title', 'equipment', 'text', 'media_id', 'doc_id', 'source_ref', 'status'], { perm: E, order: 'title', search: ['title', 'equipment'] });
 
 metroRoutes.put('/admin/documents/:id/materials/:kind', requirePerm(E), async (c) => {
   const id = Number(c.req.param('id')), kind = c.req.param('kind');
