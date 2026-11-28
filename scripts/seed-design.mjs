@@ -6,6 +6,7 @@
 // Список авторов и лицензий записывается в настройку site.photo_credits (страница «Источники фото»).
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { staticPublisher } from './lib/static-media.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, arr) => (x.startsWith('--') ? [...a, [x.slice(2), arr[i + 1]?.startsWith('--') || arr[i + 1] === undefined ? true : arr[i + 1]]] : a), []));
 const API = String(args.api || 'http://localhost:8787').replace(/\/$/, '');
@@ -20,13 +21,12 @@ const { slots } = JSON.parse(await readFile(join(DIR, 'design.json'), 'utf8'));
 const credits = JSON.parse(await readFile(join(DIR, 'credits.json'), 'utf8'));
 const settings = await (await fetch(`${API}/api/settings`, { headers: auth })).json();
 const ids = {};
+const pub = staticPublisher({ api: API, auth });
+// Фото кладутся в web/public/static/design/ (сборка Pages); заменить любое можно в админке — замена хранится в KV.
 async function mediaId(file) {
   if (ids[file]) return ids[file];
   const c = credits.find((x) => x.file === file);
-  const r = await fetch(`${API}/api/media?section=design&filename=${encodeURIComponent(file)}&title=${encodeURIComponent(c ? `${c.title.replace(/^File:/, '')} — ${c.author}, ${c.license}` : file)}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg' }, body: await readFile(join(DIR, file)) });
-  const j = await r.json();
-  if (!j.media) throw new Error(`${file}: ${j.error}`);
-  return (ids[file] = j.media.id);
+  return (ids[file] = await pub.publish(join(DIR, file), { section: 'design', visibility: 'public', title: c ? `${c.title.replace(/^File:/, '')} — ${c.author}, ${c.license}` : file }));
 }
 const images = { ...(settings.images || {}) };
 const tiles = JSON.parse(JSON.stringify(settings.tiles || {}));

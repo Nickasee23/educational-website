@@ -23,26 +23,48 @@ export async function api(path, { method = 'GET', body, raw, headers = {} } = {}
   return data;
 }
 
-/** Загрузка файла в медиатеку; большие файлы — частями по 50 МБ */
+const KV_MAX = 24 * 1024 * 1024; // файлы из админки хранятся в Workers KV (лимит значения 25 МиБ)
+
+/** Сжатие фото в браузере перед загрузкой: до 2560 px по длинной стороне, WebP (или JPEG), ~0.85 */
+export async function compressImage(file, { max = 2560, quality = 0.85 } = {}) {
+  if (!/^image\/(jpeg|png|webp|heic|heif|bmp)$/i.test(file.type)) return file; // SVG/GIF — как есть
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { return file; }
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  const toBlob = (type) => new Promise((res) => cv.toBlob(res, type, quality));
+  let blob = await toBlob('image/webp');
+  if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg');
+  if (!blob || (blob.size >= file.size && k === 1)) return file;
+  const ext = blob.type === 'image/webp' ? '.webp' : '.jpg';
+  return new File([blob], file.name.replace(/\.[^.]+$/, '') + ext, { type: blob.type });
+}
+
+/** Загрузка файла в медиатеку (KV). Фото сжимаются в браузере; видео и файлы больше 24 МБ — ссылкой на Яндекс Диск */
 export async function uploadFile(file, { section = null, visibility = 'private', onProgress } = {}) {
+  onProgress?.(0.05);
+  if (file.type.startsWith('image/')) file = await compressImage(file);
+  if (file.size > KV_MAX) throw new Error(`Файл ${(file.size / 2 ** 20).toFixed(0)} МБ — больше 24 МБ. Выложите его на Яндекс Диск и добавьте публичной ссылкой.`);
   const mime = file.type || 'application/octet-stream';
-  const CH = 50 * 1024 * 1024;
-  if (file.size <= 90 * 1024 * 1024) {
-    onProgress?.(0.1);
-    const qs = new URLSearchParams({ filename: file.name, visibility, ...(section ? { section } : {}) });
-    const r = await api(`/api/media?${qs}`, { method: 'POST', raw: true, body: file, headers: { 'Content-Type': mime } });
-    onProgress?.(1);
-    return r.media;
-  }
-  const init = await api('/api/media/multipart/create', { method: 'POST', body: { filename: file.name, mime, section, visibility } });
-  const parts = [];
-  const n = Math.ceil(file.size / CH);
-  for (let i = 0; i < n; i++) {
-    const qs = new URLSearchParams({ key: init.key, uploadId: init.uploadId, part: String(i + 1) });
-    parts.push(await api(`/api/media/multipart/part?${qs}`, { method: 'PUT', raw: true, body: file.slice(i * CH, (i + 1) * CH) }));
-    onProgress?.((i + 1) / n);
-  }
-  const r = await api('/api/media/multipart/complete', { method: 'POST', body: { ...init, parts } });
+  onProgress?.(0.2);
+  const qs = new URLSearchParams({ filename: file.name, visibility, ...(section ? { section } : {}) });
+  const r = await api(`/api/media?${qs}`, { method: 'POST', raw: true, body: file, headers: { 'Content-Type': mime } });
+  onProgress?.(1);
+  return r.media;
+}
+
+/** Видео с публичного Яндекс Диска: ссылка на файл (/i/…) или на файл внутри папки (/d/<id>/папка/файл.mp4) */
+export async function registerYadisk(link, { section = null, title } = {}) {
+  const u = new URL(String(link).trim());
+  const m = /^\/([di])\/([\w-]+)(\/.*)?$/.exec(u.pathname);
+  if (!/^disk\.yandex\./.test(u.hostname) || !m) throw new Error('Нужна публичная ссылка вида https://disk.yandex.ru/i/… или https://disk.yandex.ru/d/…/файл.mp4');
+  const key = `https://${u.hostname}/${m[1]}/${m[2]}`;
+  const path = m[3] && m[3] !== '/' ? decodeURIComponent(m[3]) : '';
+  const filename = (path.split('/').pop() || title || 'video.mp4');
+  const r = await api('/api/media/register', { method: 'POST', body: { storage_key: `yadisk:${key}#${path}`, filename, mime: 'video/mp4', section, title: title || filename } });
   return r.media;
 }
 

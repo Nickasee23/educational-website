@@ -1,5 +1,5 @@
 # Ручной деплой воркера (Actions → Worker → Run workflow).
-# Требуется секрет репозитория CLOUDFLARE_API_TOKEN (права Workers Scripts, D1, R2, KV: Edit) и CLOUDFLARE_ACCOUNT_ID.
+# Требуется секрет репозитория CLOUDFLARE_API_TOKEN (права Workers Scripts, D1, KV: Edit) и CLOUDFLARE_ACCOUNT_ID.
 name: Worker
 on: workflow_dispatch
 jobs:

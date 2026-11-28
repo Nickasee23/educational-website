@@ -1,3 +1,4 @@
+import { mediaHref } from './media.js';
 import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
 import { hashPassword, generatePassword, normPhone, nowIso, J } from './util.js';
@@ -31,8 +32,13 @@ export async function readSettings(c) {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all();
   const s = Object.fromEntries(results.map((r) => [r.key, J(r.value, {})]));
   delete s.email;
-  const origin = new URL(c.req.url).origin;
-  const url = (id) => (id ? `${origin}/api/media/${id}/raw` : null);
+  const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image)].filter((x) => Number(x) > 0).map(Number);
+  const rows = new Map();
+  if (ids.length) {
+    const { results: ms } = await c.env.DB.prepare(`SELECT * FROM media WHERE id IN (${[...new Set(ids)].join(',')})`).all();
+    for (const m of ms) rows.set(m.id, await mediaHref(c, m));
+  }
+  const url = (id) => rows.get(Number(id)) || null;
   s.image_urls = Object.fromEntries(Object.entries(s.images || {}).map(([k, v]) => [k, url(v)]));
   for (const group of Object.values(s.tiles || {})) for (const t of group) t.image_url = url(t.image);
   return s;

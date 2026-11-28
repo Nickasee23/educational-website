@@ -8,6 +8,10 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Адрес фронтенда на GitHub Pages (для ссылок в письмах восстановления пароля)
 FRONTEND_URL = "https://nickasee23.github.io/educational-website"
+# Откуда отдаются файлы static:... (сборка сайта на GitHub Pages)
+STATIC_BASE = "https://nickasee23.github.io/educational-website"
+# Видео с Яндекс Диска: redirect (браузер качает напрямую) или proxy (поток через воркер)
+VIDEO_MODE = "redirect"
 # Через запятую; '*' — разрешить всем (только для разработки)
 ALLOWED_ORIGINS = "https://nickasee23.github.io,http://localhost:5173"
 # console | resend | brevo   (ключ — секрет EMAIL_API_KEY)
@@ -24,10 +28,6 @@ migrations_dir = "migrations"
 [[kv_namespaces]]
 binding = "KV"
 id = "61bf7df5930e40d497fad2e5a43eb198"
-
-[[r2_buckets]]
-binding = "R2"
-bucket_name = "uchebny-centr-media"
 
 [ai]
 binding = "AI"

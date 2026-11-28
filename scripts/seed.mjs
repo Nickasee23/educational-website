@@ -6,7 +6,7 @@
 //   --owner-email x@y  почта главного администратора (для восстановления пароля)
 //   --reset-owner      сгенерировать новый пароль владельцу, если он уже есть
 // Пароли генерируются при запуске, печатаются ОДИН раз в консоль и нигде не сохраняются.
-import { writeFile, rm, mkdtemp } from 'node:fs/promises';
+import { writeFile, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -35,15 +35,11 @@ sql.push(`INSERT OR IGNORE INTO user_roles (user_id, role_id) SELECT u.id, r.id 
 printed.push(['Главный администратор', OWNER.full_name, OWNER.phone, ownerPass, resetOwner ? '(новый пароль, если учётка уже была)' : '(если учётка уже была — пароль НЕ изменён, используйте --reset-owner)']);
 
 if (samples) {
-  // Схема арены (SVG) для практического кейса — кладём в R2
-  const dir = await mkdtemp(join(tmpdir(), 'seed-'));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="#eef3f8"/><text x="400" y="30" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#c0392b">ПРИМЕР схемы — замените на утверждённую</text><ellipse cx="400" cy="270" rx="300" ry="190" fill="#cfd8e3" stroke="#56677a" stroke-width="4"/><rect x="250" y="190" width="300" height="160" fill="#4caf50" stroke="#fff" stroke-width="3"/><text x="400" y="278" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#fff">Поле</text><g font-family="sans-serif" font-size="16" fill="#0b1f3a"><text x="70" y="275">1 Gate</text><text x="370" y="470">3 Gate</text><text x="670" y="275">5 Gate</text><text x="380" y="110">Трибуна А</text><text x="380" y="435">Трибуна С</text></g><rect x="660" y="245" width="90" height="45" fill="none" stroke="#0a5bd8" stroke-width="3" stroke-dasharray="6 4"/></svg>`;
-  const svgPath = join(dir, 'map.svg');
-  await writeFile(svgPath, svg);
-  const key = 'football/sample-arena-map.svg';
-  wr(['r2', 'object', 'put', `uchebny-centr-media/${key}`, '--file', svgPath, '--content-type', 'image/svg+xml', target]);
-  await rm(dir, { recursive: true, force: true });
-  sql.push(`INSERT OR IGNORE INTO media (r2_key, filename, mime, size, kind, visibility, section, title) VALUES (${q(key)}, 'sample-arena-map.svg', 'image/svg+xml', ${svg.length}, 'image', 'private', 'football', 'Пример: схема арены');`);
+  // Схема арены (SVG) для практического кейса — статический файл сборки сайта: web/public/static/samples/arena-map.svg
+  const svgFile = new URL('../web/public/static/samples/arena-map.svg', import.meta.url);
+  const svgSize = (await readFile(svgFile)).length;
+  const key = 'static:static/samples/arena-map.svg';
+  sql.push(`INSERT OR IGNORE INTO media (storage_key, filename, mime, size, kind, visibility, section, title) VALUES (${q(key)}, 'sample-arena-map.svg', 'image/svg+xml', ${svgSize}, 'image', 'private', 'football', 'Пример: схема арены');`);
 
   const day = 86400000, now = Date.now();
   const iso = (t) => new Date(t).toISOString();
@@ -74,7 +70,7 @@ if (samples) {
     (${M(1)}, 'Пример: Общий сбор', 'ПРИМЕР. Сбор всех волонтёров за 3 часа до матча у входа 1 Gate. Возьмите паспорт и аккредитацию.', 1, 'published', 1),
     (${M(1)}, 'Пример: Схема входа 5 Gate', 'ПРИМЕР. Видна только позиции 5 Gate этого матча. Схема — во вложении.', 0, 'published', 1);`);
   sql.push(`INSERT INTO announcement_positions (announcement_id, position_id) SELECT a.id, ${P('5 Gate')} FROM announcements a WHERE a.title='Пример: Схема входа 5 Gate';`);
-  sql.push(`UPDATE announcements SET media_ids='[' || (SELECT id FROM media WHERE r2_key=${q(key)}) || ']' WHERE title='Пример: Схема входа 5 Gate';`);
+  sql.push(`UPDATE announcements SET media_ids='[' || (SELECT id FROM media WHERE storage_key=${q(key)}) || ']' WHERE title='Пример: Схема входа 5 Gate';`);
   sql.push(`INSERT INTO videos (section, title, topic, external_url, status, is_sample) VALUES ('football', 'Пример: инструктаж волонтёра (внешняя ссылка)', 'Инструктаж', 'https://disk.yandex.ru/', 'published', 1);`);
   sql.push(`INSERT INTO lessons (title, goal, body, status, is_sample) VALUES ('Пример: работа на входной группе', 'ПРИМЕР. Понять порядок встречи зрителей', '## Пример урока\\n\\n1. Поприветствуйте зрителя.\\n2. Проверьте билет.\\n3. Подскажите путь к сектору.', 'published', 1);`);
   sql.push(`INSERT INTO faq (question, answer, sort, is_sample) VALUES ('Пример: где получить форму?', 'ПРИМЕР. В штабе волонтёров, за 3 часа до матча.', 1, 1), ('Пример: что делать, если зритель потерял билет?', 'ПРИМЕР. Направить к кассам / в штаб.', 2, 1);`);
@@ -86,7 +82,7 @@ if (samples) {
   qs.push({ type: 'case_map', max: 4, body: { text: 'Пример кейса: покажите на схеме свою позицию 5 Gate и объясните зрителю путь к Трибуне А.', image_media_id: '__MAP__', zone: { x: 0.82, y: 0.48, w: 0.13, h: 0.11 }, point_points: 2, criteria: '2 балла за понятное и вежливое объяснение пути', reference: 'От 5 Gate вдоль внешнего кольца по часовой стрелке к Трибуне А.' } });
   for (const [i, x] of qs.entries()) {
     sql.push(`INSERT INTO questions (section, topic, difficulty, status, is_sample, ext_key) VALUES ('football', 'Пример', 'easy', 'published', 1, 'sample-football-${i + 1}') ON CONFLICT(ext_key) DO NOTHING;`);
-    const body = `REPLACE(${q(JSON.stringify(x.body))}, '"__MAP__"', (SELECT CAST(id AS TEXT) FROM media WHERE r2_key=${q(key)}))`;
+    const body = `REPLACE(${q(JSON.stringify(x.body))}, '"__MAP__"', (SELECT CAST(id AS TEXT) FROM media WHERE storage_key=${q(key)}))`;
     sql.push(`INSERT OR IGNORE INTO question_versions (question_id, version, type, body, max_points, source_ref) SELECT id, 1, ${q(x.type)}, ${body}, ${x.max || 1}, 'Пример' FROM questions WHERE ext_key='sample-football-${i + 1}';`);
     sql.push(`UPDATE questions SET current_version_id=(SELECT v.id FROM question_versions v WHERE v.question_id=questions.id AND v.version=1) WHERE ext_key='sample-football-${i + 1}';`);
   }
