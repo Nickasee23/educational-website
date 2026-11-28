@@ -1,28 +1,44 @@
 import { Hono } from 'hono';
 import { verifyPassword, hashPassword, randomToken, sha256, normPhone, nowIso } from './util.js';
 import { sendEmail } from './email.js';
+import { contentVersion } from './cache.js';
 
 const SESSION_TTL = 60 * 60 * 24 * 30; // 30 дней
 const RESET_TTL = 60 * 30;             // 30 минут
 
+// Профиль + роли + права одним пакетом (1 обращение к D1 вместо 4–5) и с коротким кэшем в памяти изолята.
+// Ключ кэша включает версию контента: любое изменение ролей/пользователей из админки поднимает версию (см. cache.js),
+// а своя смена пароля сбрасывает запись сразу. TTL 60 с — запасной предел для прямых правок БД.
+const USER_TTL_MS = 60_000;
+const userMemo = new Map();
+export const forgetUser = (uid) => { for (const k of userMemo.keys()) if (k.startsWith(`${uid}|`)) userMemo.delete(k); };
+
 export async function loadUser(env, uid) {
-  const u = await env.DB.prepare('SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password FROM users WHERE id=?').bind(uid).first();
+  const cv = await contentVersion(env);
+  const mk = `${uid}|${cv}`;
+  let raw = userMemo.get(mk);
+  if (!raw || raw.exp < Date.now()) {
+    const now = nowIso();
+    const [ur, rr, pr, ar] = await env.DB.batch([
+      env.DB.prepare('SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password FROM users WHERE id=?').bind(uid),
+      env.DB.prepare(`SELECT r.id, r.section, r.code, r.title, ur.expires_at FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+        WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
+      env.DB.prepare(`SELECT DISTINCT rp.perm FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
+        WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
+      env.DB.prepare('SELECT COUNT(*) n FROM assignments WHERE user_id=?').bind(uid),
+    ]);
+    raw = { u: ur.results[0] || null, roles: rr.results, perms: pr.results.map((r) => r.perm), asg: ar.results[0]?.n || 0, exp: Date.now() + USER_TTL_MS };
+    if (userMemo.size > 500) userMemo.clear();
+    userMemo.set(mk, raw);
+  }
+  const u = raw.u;
   if (!u || !u.active) return null;
   if (u.account_expires_at && Date.parse(u.account_expires_at) < Date.now()) return null;
-  const now = nowIso();
-  const { results: roles } = await env.DB.prepare(
-    `SELECT r.id, r.section, r.code, r.title, ur.expires_at FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-     WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now).all();
-  const perms = new Set();
-  if (roles.length) {
-    const ph = roles.map(() => '?').join(',');
-    const { results } = await env.DB.prepare(`SELECT perm FROM role_permissions WHERE role_id IN (${ph})`).bind(...roles.map((r) => r.id)).all();
-    results.forEach((r) => perms.add(r.perm));
-  }
+  const perms = new Set(raw.perms);
   if (u.is_owner) perms.add('*');
+  const roles = raw.roles.filter((r) => !r.expires_at || Date.parse(r.expires_at) > Date.now());
   const sections = new Set(roles.map((r) => r.section));
-  const asg = await env.DB.prepare('SELECT COUNT(*) n FROM assignments WHERE user_id=?').bind(uid).first();
-  if (asg?.n) sections.add('football');
+  if (raw.asg) sections.add('football');
   if (perms.has('*')) ['metro', 'football', 'admin'].forEach((s) => sections.add(s));
   if ([...perms].some((p) => p.startsWith('admin.') || p.endsWith('.edit'))) sections.add('admin');
   return { ...u, roles, perms, sections };
@@ -66,11 +82,19 @@ async function findByLogin(env, login) {
     .bind(l, phone, l.toLowerCase()).first();
 }
 
-async function rateLimit(env, key, limit, windowSec) {
+// Лимиты считаем в KV. Для входа чтение — на каждую попытку, запись — только при ошибке (успешные входы не пишут в KV
+// и не копят счётчик: 25 человек с одного адреса офиса/ТСЖ могут войти разом, лимит 1000 записей в сутки не тратится).
+async function rateCheck(env, key, limit) {
+  return Number((await env.KV.get('rl:' + key)) || 0) < limit;
+}
+async function rateHit(env, key, windowSec) {
   const k = 'rl:' + key;
   const n = Number((await env.KV.get(k)) || 0);
-  if (n >= limit) return false;
-  await env.KV.put(k, String(n + 1), { expirationTtl: windowSec });
+  await env.KV.put(k, String(n + 1), { expirationTtl: Math.max(windowSec, 60) });
+}
+async function rateLimit(env, key, limit, windowSec) {
+  if (!(await rateCheck(env, key, limit))) return false;
+  await rateHit(env, key, windowSec);
   return true;
 }
 
@@ -81,9 +105,10 @@ export const authRoutes = new Hono();
 authRoutes.post('/login', async (c) => {
   const { login, password } = await c.req.json().catch(() => ({}));
   const ip = c.req.header('CF-Connecting-IP') || 'local';
-  if (!(await rateLimit(c.env, 'login:' + ip, 20, 600))) return c.json({ error: 'Слишком много попыток. Подождите 10 минут.' }, 429);
+  if (!(await rateCheck(c.env, 'login:' + ip, 30))) return c.json({ error: 'Слишком много неудачных попыток. Подождите 10 минут.' }, 429);
   const row = await findByLogin(c.env, login);
   if (!row || !(await verifyPassword(String(password || ''), row.password_hash))) {
+    await rateHit(c.env, 'login:' + ip, 600);
     return c.json({ error: 'Неверный логин или пароль. Проверьте раскладку или воспользуйтесь «Забыли пароль?».' }, 401);
   }
   const user = await loadUser(c.env, row.id);
@@ -108,6 +133,7 @@ authRoutes.post('/change-password', requireAuth(), async (c) => {
   if (new_password !== confirm) return c.json({ error: 'Новый пароль и подтверждение не совпадают' }, 400);
   const p = passwordProblem(new_password); if (p) return c.json({ error: p }, 400);
   await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=0, updated_at=? WHERE id=?').bind(await hashPassword(new_password), nowIso(), u.id).run();
+  forgetUser(u.id);
   return c.json({ ok: true });
 });
 

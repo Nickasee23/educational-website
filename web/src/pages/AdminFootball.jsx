@@ -9,8 +9,8 @@ const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
 const STATUS = { key: 'status', label: 'Статус', type: 'status' };
 
 export function AdminFootball({ tab = 'matches' }) {
-  const matches = useAsync(() => api('/api/football/admin/matches'), []);
-  const positions = useAsync(() => api('/api/football/admin/positions'), []);
+  const matches = useAsync(() => api('/api/football/admin/matches?lite=1'), []);
+  const positions = useAsync(() => api('/api/football/admin/positions?lite=1'), []);
   const mOpts = (matches.data?.items || []).map((m) => [m.id, `${m.title} (${fmtDate(m.starts_at, { dateStyle: 'short' })})`]);
   const pOpts = (positions.data?.items || []).map((p) => [p.id, p.title]);
   const T = [['matches', 'Календарь'], ['positions', 'Позиции'], ['assignments', 'Назначения'], ['announcements', 'Информация'], ['lessons', 'Уроки'], ['videos', 'Видео'], ['faq', 'Вопросы и ответы'], ['questions', 'Банк вопросов'], ['tests', 'Тесты и отчёты']];
@@ -54,7 +54,7 @@ function ImportMatches({ onDone }) {
 function Assignments({ mOpts, pOpts }) {
   const [match, setMatch] = useState('');
   const r = useAsync(() => api(`/api/football/admin/assignments${match ? `?match_id=${match}` : ''}`), [match]);
-  const users = useAsync(() => api('/api/admin/users'), []);
+  const users = useAsync(() => api('/api/admin/users?lite=1'), []);
   const [edit, setEdit] = useState(null), [newUser, setNewUser] = useState(null), [shown, setShown] = useState(null);
   const save = async () => {
     try {

@@ -1,4 +1,5 @@
 import { mediaHref } from './media.js';
+import { cached, jsonEtag, bumpVersion } from './cache.js';
 import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
 import { hashPassword, generatePassword, normPhone, nowIso, J } from './util.js';
@@ -26,7 +27,7 @@ export const PERMISSIONS = {
 
 // ===== публичные настройки (нужны до входа: название, фон экрана входа) =====
 export const settingsPublic = new Hono();
-settingsPublic.get('/', async (c) => c.json(await readSettings(c)));
+settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', () => readSettings(c)), { maxAge: 30 }));
 
 export async function readSettings(c) {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all();
@@ -53,8 +54,10 @@ adminRoutes.put('/settings/:key', requirePerm('admin.design'), async (c) => {
   const value = await c.req.json();
   if (key === 'images' || key === 'tiles') await makeReferencedPublic(c.env, value);
   await c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, JSON.stringify(value)).run();
-  return c.json(await readSettings(c));
+  return c.json(await readSettings(c)); // свежие данные в ответ владельцу; версия контента поднимется после ответа (cache.js)
 });
+
+adminRoutes.post('/cache/bump', requirePerm('admin.design', 'admin.users', 'metro.edit', 'football.edit'), async (c) => c.json({ version: await bumpVersion(c.env) }));
 
 async function makeReferencedPublic(env, value) {
   // изображения оформления видны до входа, поэтому делаем их публичными
@@ -94,19 +97,28 @@ adminRoutes.delete('/roles/:id', requirePerm('admin.users'), async (c) => {
   return c.json({ ok: true });
 });
 async function setPerms(env, roleId, perms) {
-  await env.DB.prepare('DELETE FROM role_permissions WHERE role_id=?').bind(roleId).run();
-  for (const p of perms) if (PERMISSIONS[p]) await env.DB.prepare('INSERT INTO role_permissions (role_id, perm) VALUES (?,?)').bind(roleId, p).run();
+  await env.DB.batch([env.DB.prepare('DELETE FROM role_permissions WHERE role_id=?').bind(roleId),
+    ...[...new Set(perms)].filter((p) => PERMISSIONS[p]).map((p) => env.DB.prepare('INSERT INTO role_permissions (role_id, perm) VALUES (?,?)').bind(roleId, p))]);
 }
 
 // ===== пользователи =====
 adminRoutes.get('/users', requirePerm('admin.users', 'football.assign'), async (c) => {
   const q = `%${c.req.query('q') || ''}%`;
-  const { results: users } = await c.env.DB.prepare(
-    `SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, created_at FROM users
-     WHERE full_name LIKE ? OR login LIKE ? OR IFNULL(phone,'') LIKE ? ORDER BY full_name LIMIT 1000`).bind(q, q, q).all();
-  const { results: ur } = await c.env.DB.prepare('SELECT ur.user_id, ur.role_id, ur.expires_at, r.title, r.section FROM user_roles ur JOIN roles r ON r.id=ur.role_id').all();
+  if (c.req.query('lite')) { // для выпадающих списков (назначения): без ролей, до 1000 строк
+    const { results } = await c.env.DB.prepare("SELECT id, login, phone, full_name FROM users WHERE active=1 AND (full_name LIKE ? OR login LIKE ? OR IFNULL(phone,'') LIKE ?) ORDER BY full_name LIMIT 1000").bind(q, q, q).all();
+    return c.json({ users: results });
+  }
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  const where = "WHERE full_name LIKE ? OR login LIKE ? OR IFNULL(phone,'') LIKE ?";
+  const [ul, cn] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, created_at FROM users ${where} ORDER BY full_name LIMIT ? OFFSET ?`).bind(q, q, q, limit, offset),
+    c.env.DB.prepare(`SELECT COUNT(*) n FROM users ${where}`).bind(q, q, q),
+  ]);
+  const users = ul.results;
+  // роли — только для показанной страницы
+  const { results: ur } = await c.env.DB.prepare('SELECT ur.user_id, ur.role_id, ur.expires_at, r.title, r.section FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(users.map((u) => u.id))).all();
   for (const u of users) u.roles = ur.filter((x) => x.user_id === u.id);
-  return c.json({ users });
+  return c.json({ users, total: cn.results[0].n, limit, offset });
 });
 
 adminRoutes.get('/users/:id', requirePerm('admin.users'), async (c) => {
@@ -173,17 +185,18 @@ adminRoutes.post('/users/:id/reset-password', requirePerm('admin.users'), async 
 });
 
 async function setUserRoles(env, userId, roles) {
-  await env.DB.prepare('DELETE FROM user_roles WHERE user_id=?').bind(userId).run();
-  for (const r of roles) {
-    const role = await env.DB.prepare('SELECT code FROM roles WHERE id=?').bind(r.role_id).first();
-    if (!role || role.code === 'owner') continue;
-    await env.DB.prepare('INSERT OR REPLACE INTO user_roles (user_id, role_id, expires_at) VALUES (?,?,?)').bind(userId, r.role_id, r.expires_at || null).run();
-  }
+  const stmts = [env.DB.prepare('DELETE FROM user_roles WHERE user_id=?').bind(userId)];
+  for (const r of roles) stmts.push(env.DB.prepare("INSERT OR REPLACE INTO user_roles (user_id, role_id, expires_at) SELECT ?, id, ? FROM roles WHERE id=? AND code!='owner'").bind(userId, r.expires_at || null, r.role_id));
+  await env.DB.batch(stmts);
 }
 
 adminRoutes.get('/audit', requirePerm('admin.users'), async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT a.*, u.full_name FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 300').all();
-  return c.json({ items: results });
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  const [l, n] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT a.*, u.full_name FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT ? OFFSET ?').bind(limit, offset),
+    c.env.DB.prepare('SELECT COUNT(*) n FROM audit_log'),
+  ]);
+  return c.json({ items: l.results, total: n.results[0].n, limit, offset });
 });
 
 export async function audit(c, action, details) {

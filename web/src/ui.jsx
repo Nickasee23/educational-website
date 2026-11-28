@@ -20,6 +20,19 @@ export function useAsync(fn, deps = []) {
   return { ...state, reload: run };
 }
 
+/** Постраничная навигация для списков админки: total/limit/offset приходят с сервера */
+export function Pager({ data, onOffset }) {
+  if (!data || !data.total || data.total <= data.limit) return data?.total ? <p class="muted small">Всего: {data.total}</p> : null;
+  const from = data.offset + 1, to = Math.min(data.offset + data.limit, data.total);
+  return (
+    <div class="row pager" style="align-items:center;justify-content:center;gap:12px;margin:12px 0">
+      <button class="btn btn-secondary" disabled={data.offset <= 0} onClick={() => onOffset(Math.max(0, data.offset - data.limit))}>← Назад</button>
+      <span class="muted small">{from}–{to} из {data.total}</span>
+      <button class="btn btn-secondary" disabled={to >= data.total} onClick={() => onOffset(data.offset + data.limit)}>Далее →</button>
+    </div>
+  );
+}
+
 // ===== Иконки в стиле iOS (линейные, в полупрозрачной плитке) =====
 const P = {
   train: 'M7 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm-3 8h16M8 21l2-3m6 3-2-3M8 14.5h.01M16 14.5h.01',
@@ -218,7 +231,7 @@ export function ImagePicker({ value, onChange, section = 'design', label = 'Из
         <span class="field-label">{label}</span>
         <div class="row">
           <Btn kind="secondary" type="button" disabled={busy} onClick={() => ref.current.click()}>{busy ? 'Загрузка…' : 'Загрузить'}</Btn>
-          <Btn kind="secondary" type="button" onClick={async () => setLib((await api('/api/media?kind=image')).items)}>Из медиатеки</Btn>
+          <Btn kind="secondary" type="button" onClick={async () => setLib((await api('/api/media?kind=image&limit=100')).items)}>Из медиатеки</Btn>
           {value && <Btn kind="ghost" type="button" onClick={() => onChange(null)}>Убрать</Btn>}
         </div>
         <input ref={ref} type="file" accept="image/*" hidden onChange={pick} />

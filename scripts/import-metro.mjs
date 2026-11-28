@@ -36,7 +36,7 @@ async function upload(path, { title, section = 'metro', filename } = {}) {
 const total = { documents: 0, materials: 0, questions: 0, tickets: 0, groups: 0, memos: 0, videos: 0, archived: 0, drafts: [], warnings: [] };
 async function send(bundle) {
   for (let attempt = 1; ; attempt++) {
-    const r = await fetch(`${API}/api/metro/admin/import`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(bundle) });
+    const r = await fetch(`${API}/api/metro/admin/import?nobump=1`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(bundle) });
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
     if (r.ok && !j.error) { for (const k of Object.keys(total)) if (Array.isArray(total[k])) total[k].push(...(j[k] || [])); else total[k] += j[k] || 0; return j; }
     if (attempt >= 3) { total.warnings.push(`Пакет не принят: ${j.error || r.status}`); return j; }
@@ -115,4 +115,6 @@ if (!ONLY && (await exists(join(vidDir, 'videos.json')))) {
   for (let i = 0; i < list.length; i += 10) await send({ videos: list.slice(i, i + 10) });
   console.log(`✓ видео: ${list.length} (с плеером: ${list.filter((v) => v.media_id).length}, только ссылка на Диск: ${list.filter((v) => !v.media_id).length})`);
 }
+// пакеты шли с ?nobump=1 (чтобы не тратить записи KV на каждый пакет) — один раз обновляем версию контента, и кэш на сервере сбрасывается
+await fetch(`${API}/api/admin/cache/bump`, { method: 'POST', headers: auth }).catch(() => {});
 console.log(JSON.stringify({ ...total, drafts: total.drafts.length, drafts_list: total.drafts.slice(0, 50) }, null, 2));

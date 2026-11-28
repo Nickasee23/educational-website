@@ -1,0 +1,98 @@
+// Серверный кэш справочного (одинакового для всех) содержимого + версия контента + ETag.
+//
+//  • Версия контента `cv` лежит в KV и меняется (bumpVersion) при ЛЮБОМ изменении из админки или импорте.
+//    Ключ кэша включает версию — инвалидация мгновенная: старые записи просто перестают запрашиваться.
+//  • Уровни: L1 — память изолята (0 запросов, 0 записей в KV); L2 — Cache API колокации (бесплатно, без лимита записей;
+//    на домене workers.dev Cache API не работает — тогда остаётся L1 + D1, записей в KV кэш не делает вообще,
+//    чтобы не тратить дневной лимит 1000 записей); L3 — D1 (один пакетный запрос на ключ).
+//  • Персональные данные (попытки, пользователи, прогресс, подписанные ссылки) сюда не попадают: кэшируется только
+//    общий контент, а права доступа пользователя применяются поверх кэша при каждом запросе.
+import { J } from './util.js';
+
+const L1 = new Map();            // ключ -> { v, exp, size }
+let l1Size = 0;
+const L1_MAX = 24_000_000;       // символов JSON в памяти изолята (лимит памяти воркера 128 МБ)
+const VER_MEMO_MS = 2000;
+let ver = { v: null, t: 0 };
+
+export async function contentVersion(env) {
+  const now = Date.now();
+  if (ver.v && now - ver.t < VER_MEMO_MS) return ver.v;
+  const v = (await env.KV.get('cv')) || '0';
+  ver = { v, t: now };
+  return v;
+}
+
+/** Любое изменение контента/прав: новая версия → весь кэш мгновенно устаревает. Одна запись в KV. */
+export async function bumpVersion(env) {
+  const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  await env.KV.put('cv', v);
+  ver = { v, t: Date.now() };
+  return v;
+}
+
+function l1Put(key, value, ttlMs) {
+  const size = JSON.stringify(value).length;
+  if (size > L1_MAX / 4) return;
+  while (l1Size + size > L1_MAX && L1.size) { const k = L1.keys().next().value; l1Size -= L1.get(k).size; L1.delete(k); }
+  if (L1.has(key)) l1Size -= L1.get(key).size;
+  L1.set(key, { v: value, exp: Date.now() + ttlMs, size });
+  l1Size += size;
+}
+
+/**
+ * Достаёт значение из кэша или считает (producer) и кладёт в кэш.
+ * name — логический ключ (например 'docs:pub'); версия контента добавляется автоматически.
+ * Значение должно быть JSON-сериализуемым и не зависеть от пользователя.
+ */
+export async function cached(c, name, producer, { ttl = 600 } = {}) {
+  const env = c.env;
+  const key = `${await contentVersion(env)}:${name}`;
+  const hit = L1.get(key);
+  if (hit && hit.exp > Date.now()) { c.set?.('cache', 'mem'); return hit.v; }
+  let value;
+  const l2 = typeof caches !== 'undefined' ? caches.default : null;
+  const l2Req = new Request(`https://cache.invalid/${encodeURIComponent(key)}`);
+  if (l2) { try { const r = await l2.match(l2Req); if (r) { value = await r.json(); c.set?.('cache', 'l2'); } } catch {} }
+  if (value === undefined) {
+    value = await producer();
+    c.set?.('cache', 'miss');
+    if (l2) { const p = l2.put(l2Req, new Response(JSON.stringify(value), { headers: { 'Cache-Control': `max-age=${ttl}`, 'Content-Type': 'application/json' } })).catch(() => {}); try { c.executionCtx.waitUntil(p); } catch {} }
+  }
+  l1Put(key, value, ttl * 1000);
+  return value;
+}
+
+// ---------- ETag / 304 ----------
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function etagOf(text) {
+  return `W/"${hex(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text))).slice(0, 20)}"`;
+}
+
+/**
+ * JSON-ответ с ETag: If-None-Match совпал → 304 без тела. Cache-Control: private, max-age небольшой + must-revalidate,
+ * Vary: Authorization (браузер не отдаст ответ одного пользователя другому на том же компьютере).
+ */
+export async function jsonEtag(c, data, { maxAge = 15 } = {}) {
+  const text = JSON.stringify(data);
+  const etag = await etagOf(text);
+  const cs = c.get?.('cache');
+  const h = { ...(cs ? { 'X-Cache': cs } : {}), ETag: etag, 'Cache-Control': `private, max-age=${maxAge}, must-revalidate`, Vary: 'Authorization, Origin' };
+  const inm = c.req.header('If-None-Match');
+  if (inm && inm.split(',').map((s) => s.trim()).includes(etag)) return new Response(null, { status: 304, headers: h });
+  return new Response(text, { status: 200, headers: { ...h, 'Content-Type': 'application/json; charset=UTF-8' } });
+}
+
+/** Middleware: после любого успешного изменяющего запроса к админке/импорту/вопросам/медиатеке поднимает версию контента. */
+const BUMP_PATH = /^\/api\/(admin|metro\/admin|football\/admin|questions|media)(\/|$)/;
+export async function bumpOnWrite(c, next) {
+  await next();
+  const m = c.req.method;
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return;
+  if (c.res.status >= 400) return;
+  if (!BUMP_PATH.test(new URL(c.req.url).pathname)) return;
+  if (c.req.query('nobump')) return; // пакетный импорт: скрипт сам вызывает /api/admin/cache/bump в конце
+  await bumpVersion(c.env);
+}
+
+export { J };

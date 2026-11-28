@@ -9,20 +9,24 @@ import { questionRoutes } from './questions.js';
 import { testingRoutes, finalizeExpired } from './testing.js';
 import { reportRoutes } from './reports.js';
 import { aiRoutes } from './ai.js';
+import { dbStatMiddleware } from './dbstat.js';
+import { bumpOnWrite } from './cache.js';
 
 const app = new Hono();
 
+app.use('/api/*', dbStatMiddleware);
 app.use('/api/*', async (c, next) => {
   const allowed = String(c.env.ALLOWED_ORIGINS || '*').split(',').map((s) => s.trim());
   return cors({
     origin: (o) => (allowed.includes('*') || allowed.includes(o) ? o : null),
-    allowHeaders: ['Authorization', 'Content-Type', 'Range'],
+    allowHeaders: ['Authorization', 'Content-Type', 'Range', 'If-None-Match'],
     allowMethods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    exposeHeaders: ['Content-Range', 'Content-Length', 'Accept-Ranges', 'Content-Disposition'],
+    exposeHeaders: ['Content-Range', 'Content-Length', 'Accept-Ranges', 'Content-Disposition', 'ETag', 'X-D1-Queries', 'X-D1-Trips', 'X-Cache'],
     maxAge: 86400,
   })(c, next);
 });
 
+app.use('/api/*', bumpOnWrite); // любое изменение из админки/импорт → новая версия контента → кэш обновляется мгновенно
 app.get('/', (c) => c.text('Учебный центр API'));
 app.get('/api/health', (c) => c.json({ ok: true, service: 'aged-fog-8d3d' }));
 app.route('/api/auth', authRoutes);
