@@ -1,7 +1,7 @@
 import { createContext } from 'preact';
 import { useEffect, useState, useContext } from 'preact/hooks';
 import { api, setToken, getToken, setUnauthorizedHandler } from './api.js';
-import { Icon, Toasts, navigate, Loading } from './ui.jsx';
+import { Icon, Toasts, navigate, Loading, Markdown } from './ui.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home, Profile } from './pages/Home.jsx';
 import { MetroHome, Library, DocPage, Testing, Tickets, TicketPage, MetroVideos, Memos } from './pages/Metro.jsx';
@@ -26,7 +26,11 @@ const ROUTES = [
   ['/admin/metro', AdminMetro], ['/admin/metro/doc/:id', AdminDoc], ['/admin/questions/:section', AdminQuestions], ['/admin/ai', AdminAI], ['/admin/results', AdminResults],
   ['/admin/football', AdminFootball], ['/admin/football/:tab', AdminFootball],
 ];
-const PUBLIC = [['/login', Login], ['/forgot', Forgot], ['/reset/:token', Reset]];
+const Credits = () => {
+  const { settings } = useApp();
+  return <div class="container"><h1>Источники фото</h1><Markdown text={settings.site?.photo_credits || 'Список источников пока не заполнен.'} /><a href="#/">На главную</a></div>;
+};
+const PUBLIC = [['/login', Login], ['/forgot', Forgot], ['/reset/:token', Reset], ['/credits', Credits]];
 
 function match(routes, path) {
   for (const [pattern, C] of routes) {
@@ -75,7 +79,7 @@ export function App() {
   return (
     <Ctx.Provider value={ctx}>
       <TopBar />
-      <main class="main"><C {...params} key={route.path} /></main>
+      <main class="main"><C {...params} key={route.path} />{settings.site?.photo_credits && <a class="credits-link" href="#/credits">Источники фото</a>}</main>
       <Toasts />
     </Ctx.Provider>
   );

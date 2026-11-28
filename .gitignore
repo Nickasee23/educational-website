@@ -6,3 +6,8 @@ worker/.wrangler/
 *.local
 seed-output*.txt
 .DS_Store
+
+# крупные исходники материалов (живут в рабочей папке site-project)
+content/**/original.*
+content/**/img/
+content/.media-cache*.json

@@ -122,24 +122,46 @@ export function toast(text, tone = 'ok') {
   setTimeout(() => toastSet?.((x) => x.filter((t) => t.id !== id)), 3500);
 }
 
-// Мини-Markdown: заголовки, списки, жирный, курсив, ссылки. Весь текст экранируется.
+// Мини-Markdown: заголовки, списки, жирный, курсив, ссылки, таблицы (| a | b |), картинки ![](media:ID). Весь текст экранируется.
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<i>$2</i>').replace(/\[(.+?)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 export function mdToHtml(md = '') {
-  const out = []; let list = null;
+  const out = []; let list = null; let table = null;
   const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const closeTable = () => { if (table) { out.push('</tbody></table></div>'); table = null; } };
   for (const line of String(md).split(/\r?\n/)) {
     let m;
-    if ((m = /^(#{1,4})\s+(.*)/.exec(line))) { close(); const l = Math.min(m[1].length + 1, 5); out.push(`<h${l}>${inline(m[2])}</h${l}>`); }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      close();
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+      if (!table) { table = true; out.push('<div class="md-table"><table><tbody>'); }
+      out.push('<tr>' + cells(line).map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>');
+      continue;
+    }
+    closeTable();
+    if ((m = /^>\s?(.*)/.exec(line))) { close(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
+    else if ((m = /^(#{1,4})\s+(.*)/.exec(line))) { close(); const l = Math.min(m[1].length + 1, 5); out.push(`<h${l}>${inline(m[2])}</h${l}>`); }
     else if ((m = /^\s*[-*•]\s+(.*)/.exec(line))) { if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${inline(m[1])}</li>`); }
     else if ((m = /^\s*\d+[.)]\s+(.*)/.exec(line))) { if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${inline(m[1])}</li>`); }
     else if (!line.trim()) close();
     else { close(); out.push(`<p>${inline(line)}</p>`); }
   }
-  close();
+  close(); closeTable();
   return out.join('');
 }
-export const Markdown = ({ text }) => <div class="md" dangerouslySetInnerHTML={{ __html: mdToHtml(text) }} />;
+const IMG_LINE = /^\s*!\[([^\]]*)\]\(media:(\d+)\)\s*$/;
+/** Markdown; строки вида ![подпись](media:123) показываются как картинки из медиатеки (по подписанной ссылке). */
+export function Markdown({ text }) {
+  const parts = []; let buf = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = IMG_LINE.exec(line);
+    if (m) { if (buf.length) parts.push(buf.join('\n')); buf = []; parts.push({ id: Number(m[2]), alt: m[1] }); }
+    else buf.push(line);
+  }
+  if (buf.length) parts.push(buf.join('\n'));
+  return <div class="md">{parts.map((p, i) => (typeof p === 'string' ? <div key={i} dangerouslySetInnerHTML={{ __html: mdToHtml(p) }} /> : <figure key={i} class="md-img"><MediaImg id={p.id} alt={p.alt} />{p.alt && <figcaption>{p.alt}</figcaption>}</figure>))}</div>;
+}
 
 export function useMediaUrl(id) {
   const [url, set] = useState(null);
