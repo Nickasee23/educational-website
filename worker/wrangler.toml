@@ -18,12 +18,12 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 [[d1_databases]]
 binding = "DB"
 database_name = "uchebny-centr"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "af0f98b2-7537-4b6e-8ba4-04fa86d7c265"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "KV"
-id = "00000000000000000000000000000000"
+id = "61bf7df5930e40d497fad2e5a43eb198"
 
 [[r2_buckets]]
 binding = "R2"
