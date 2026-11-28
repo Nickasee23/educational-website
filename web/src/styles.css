@@ -349,3 +349,76 @@ button.chip { cursor: pointer; } .chip-on { background: var(--accent); color: #f
 .phone .tiles { grid-template-columns: repeat(2, 1fr); gap: 10px; } .phone .tiles-s, .phone .tiles-m { grid-template-columns: repeat(3, 1fr); } .phone .tiles-list { grid-template-columns: 1fr; }
 .phone .tile-icon { width: 54px; height: 54px; border-radius: 14px; } .phone .tile { padding: 10px 6px; } .phone .tile-title { font-size: 13px; }
 .phone .blocks { grid-template-columns: 1fr; }
+
+/* ===== t19: Повторение дня ===== */
+.notice { background: #fff6e0; border: 1px solid #f0d28a; color: #6b4a00; border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.repeat-teaser { display: block; text-decoration: none; color: var(--text); background: rgba(255,255,255,.92); border-radius: 18px; padding: 14px 16px; margin: 4px 0 18px; box-shadow: var(--shadow); border: 1px solid rgba(255,255,255,.6); }
+.repeat-teaser:hover { box-shadow: 0 10px 28px rgba(0,0,0,.18), 0 0 0 2px var(--hol-glow, transparent); }
+.repeat-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--accent); }
+.repeat-label .badge { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.repeat-title { font-size: calc(19px * var(--h-scale)); font-weight: 700; margin: 6px 0 2px; }
+.repeat-meta { color: var(--muted); font-size: 14px; }
+.repeat-card h2 { margin: 4px 0 10px; }
+.repeat-fig { margin: 0 0 12px; } .repeat-fig img { width: 100%; max-height: 420px; object-fit: contain; background: #fff; border-radius: 12px; border: 1px solid var(--line); }
+.repeat-fig figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.repeat-cond { background: color-mix(in srgb, var(--accent) 8%, white); border-left: 4px solid var(--accent); padding: 8px 12px; border-radius: 8px; margin: 10px 0; }
+.repeat-src { color: var(--muted); margin-top: 10px; }
+.repeat-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+.repeat-actions .small { flex-basis: 100%; }
+.mini-test .timer { position: sticky; top: 60px; z-index: 5; background: var(--card); display: inline-block; padding: 6px 12px; border-radius: 999px; box-shadow: var(--shadow); margin-bottom: 8px; }
+.q-num { font-size: 13px; color: var(--muted); } .q-text { font-weight: 600; margin: 6px 0 10px; }
+.mini-err { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.explain { background: #f3f7ff; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.repeat-history { margin: 16px 0; } .repeat-history summary { cursor: pointer; font-weight: 600; }
+.editor-split { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+.preview-col { position: sticky; top: 70px; }
+.phone-screen { max-height: 70vh; overflow: auto; }
+.phone .repeat-card { box-shadow: none; }
+@media (max-width: 1100px) { .editor-split { grid-template-columns: 1fr; } .preview-col { position: static; } }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+button.thumb { border: 2px solid transparent; background: none; padding: 2px; border-radius: 10px; cursor: pointer; display: flex; flex-direction: column; max-width: 110px; }
+button.thumb.on { border-color: var(--accent); }
+
+/* ===== t19: Праздничные темы ===== */
+.hol-layer { position: fixed; inset: 0; pointer-events: none; z-index: 15; overflow: hidden; }
+.hol-garland { position: fixed; left: 0; right: 0; top: 52px; height: 22px; width: 100%; z-index: 21; pointer-events: none; background-repeat: repeat-x; background-size: auto 100%; }
+.hol-layer.hol-calm .hol-garland { opacity: .7; height: 14px; }
+.hol-area-login .hol-garland, .hol-area-login .hol-corner-tl { top: 0; }
+.hol-corner { position: fixed; width: 170px; height: 170px; opacity: .95; }
+.hol-corner.small { width: 90px; height: 90px; opacity: .45; }
+.hol-corner-tl { left: 0; top: 52px; }
+.hol-corner-br { right: 0; bottom: 0; transform: rotate(180deg); }
+img.hol-corner { object-fit: contain; }
+html[data-intensity="low"] .hol-corner { width: 110px; height: 110px; opacity: .6; }
+html[data-intensity="high"] .hol-corner { width: 220px; height: 220px; }
+@media (max-width: 600px) { .hol-corner { width: 72px; height: 72px; opacity: .8; } .hol-corner.small { width: 60px; height: 60px; } }
+.hol-snow i { position: absolute; top: -10px; background: #fff; border-radius: 50%; opacity: .85; box-shadow: 0 0 4px rgba(150,180,255,.8); animation: hol-fall linear infinite; }
+@keyframes hol-fall { to { transform: translate3d(30px, 105vh, 0); } }
+.hol-garland .bulb { animation: hol-twinkle 2s ease-in-out infinite alternate; }
+@keyframes hol-twinkle { from { opacity: .55; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .hol-snow { display: none; } .hol-garland .bulb { animation: none; } }
+.hol-scene { border-radius: 18px; overflow: hidden; margin: 0 0 14px; box-shadow: var(--shadow); line-height: 0; }
+.hol-scene svg, .hol-scene img { width: 100%; height: 120px; display: block; object-fit: cover; }
+@media (max-width: 600px) { .hol-scene svg, .hol-scene img { height: 84px; } }
+.hol-preview-bar { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; background: #111827; color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.3); display: flex; gap: 10px; align-items: center; }
+.hol-preview-bar button { background: #fff; color: #111; border: 0; border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+/* детали карточек: заснеженный контур (Новый год), тыквы у заголовков (Хэллоуин), свет вокруг активной плитки */
+html[data-holiday="newyear"]:not([data-deco="test"]) .tile, html[data-holiday="newyear"][data-deco="strong"] .card { box-shadow: inset 0 4px 0 #fff, var(--shadow); border-top: 2px solid #fff; }
+html[data-holiday="halloween"]:not([data-deco="test"]) .subhead h1::before { content: ''; display: inline-block; width: .9em; height: .8em; margin-right: 8px; vertical-align: -1px; border: 2px solid #e88a1a; border-radius: 50%; }
+html[data-holiday]:not([data-deco="test"]) .tile:hover, html[data-holiday]:not([data-deco="test"]) .tile:focus-visible { box-shadow: 0 0 0 2px var(--hol-glow), 0 0 24px var(--hol-glow); }
+/* учебные изображения и оригиналы всегда в исходных цветах; во время теста декор не заслоняет ответы и таймер */
+.keep-colors, .md-img, .memo-jpeg, .doc-original { filter: none !important; mix-blend-mode: normal !important; }
+html[data-deco="test"] .hol-corner, html[data-deco="test"] .hol-snow { display: none; }
+.hol-status > div { margin: 4px 0; }
+.hol-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.hol-card .row.wrap { gap: 4px; } .hol-card.st-live { box-shadow: 0 0 0 2px #1f9d55, var(--shadow); }
+.hol-thumb { position: relative; height: 120px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); margin-bottom: 8px; }
+.hol-thumb-bar { height: 26px; position: relative; } .hol-thumb .hol-garland { position: absolute; top: 18px; height: 14px; }
+.hol-thumb .hol-corner { position: absolute; width: 60px; height: 60px; }
+.hol-thumb-tiles { display: flex; gap: 8px; padding: 16px 12px 8px; } .hol-thumb-tiles span { width: 46px; height: 34px; border-radius: 8px; border: 1px solid rgba(0,0,0,.08); }
+.hol-thumb-btn { position: absolute; left: 12px; bottom: 10px; font-size: 11px; padding: 3px 10px; border-radius: 999px; }
+.pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.pal-item { display: flex; align-items: center; gap: 6px; } .pal-item input[type=color] { width: 36px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.frame iframe { width: 100%; height: 520px; border: 8px solid #111; border-radius: 26px; background: #fff; }
+.editor-split > * { min-width: 0; } .editor-split select, .editor-split input:not([type=checkbox]):not([type=radio]) { max-width: 100%; }

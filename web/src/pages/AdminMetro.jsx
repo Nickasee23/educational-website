@@ -10,12 +10,12 @@ export function AdminMetro() {
   const [tab, setTab] = useState('docs');
   const docs = useAsync(() => api('/api/metro/admin/documents?lite=1'), []);
   const docOpts = (docs.data?.items || []).map((d) => [d.id, d.code]);
-  const T = [['docs', 'Документы'], ['tickets', 'Билеты'], ['groups', 'Группы'], ['videos', 'Видео'], ['memos', 'Памятки']];
+  const T = [['docs', 'Документы'], ['tickets', 'Билеты'], ['groups', 'Группы'], ['videos', 'Видео'], ['memos', 'Памятки'], ['repeat', 'Повторение →']];
   const topicsLink = <a class="btn btn-ghost" href="#/admin/topics">Темы, подтемы и связи →</a>;
   return (
     <div class="container wide">
       <Header title="Метрополитен: материалы" back="/admin" right={topicsLink} />
-      <div class="tabs">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+      <div class="tabs">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => (k === 'repeat' ? navigate('/admin/metro/repeat') : setTab(k))}>{t}</button>)}</div>
       {tab === 'docs' && <CrudTable title="Документы" path="/api/metro/admin/documents" onSaved={docs.reload} newDefaults={{ status: 'draft' }}
         fields={[{ key: 'code', label: 'Обозначение', required: true }, { key: 'title', label: 'Название', required: true }, { key: 'topic', label: 'Тема' }, { key: 'equipment', label: 'Оборудование (через запятую)' }, { key: 'edition', label: 'Редакция / дата' }, { key: 'sort', label: 'Порядок', type: 'number' }, STATUS, { key: 'source_note', label: 'Происхождение, нечитаемые страницы', type: 'textarea', rows: 3 }]}
         extraActions={(it) => <><Btn kind="secondary" onClick={() => navigate(`/admin/metro/doc/${it.id}`)}>Комплект</Btn>{it.needs_review_note && <Badge tone="orange">пересмотреть</Badge>}</>} />}
@@ -173,7 +173,7 @@ export function topicFlat(all) {
 function lines(a) { return (a || []).join('\n'); }
 function unlines(s) { return s.split('\n').map((x) => x.trim()).filter(Boolean); }
 
-function QuestionEditor({ q, onChange, docOptions }) {
+export function QuestionEditor({ q, onChange, docOptions }) {
   const b = q.body || {};
   const setB = (patch) => onChange({ ...q, body: { ...b, ...patch } });
   const [prev, setPrev] = useState(null);

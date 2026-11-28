@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
+import { mountReview, mountReviewAdmin } from './review.js';
 import { cached, jsonEtag } from './cache.js';
 import { documentsBase, documentPage, docRoleMap, docAccessibleFor, groupsAll, STATUSES } from './content.js';
 import { crud } from './crud.js';
@@ -117,9 +118,10 @@ crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'e
     // права по ролям и пометка о новой редакции — одним пакетом (раньше — оператор на каждую роль)
     const stmts = [];
     if (Array.isArray(b.role_ids)) {
-      stmts.push(c.env.DB.prepare('DELETE FROM doc_role_access WHERE document_id=?').bind(r.id));
+      stmts.push(c.env.DB.prepare('DELETE FROM doc_role_access WHERE document_id=? AND role_id NOT IN (SELECT value FROM json_each(?))').bind(r.id, JSON.stringify(b.role_ids.map(Number))));
       stmts.push(c.env.DB.prepare('INSERT OR IGNORE INTO doc_role_access (document_id, role_id) SELECT ?, value FROM json_each(?)').bind(r.id, JSON.stringify(b.role_ids.map(Number))));
     }
+    if (b.new_edition) stmts.push(c.env.DB.prepare("UPDATE review_cards SET status='review', review_note=? WHERE doc_id=? AND status='published'").bind(`Вышла новая редакция документа (${b.edition || ''}) — сверьте карточку и вопросы`, r.id));
     if (b.new_edition) stmts.push(c.env.DB.prepare('UPDATE documents SET needs_review_note=? WHERE id=?').bind(`Загружена новая редакция (${b.edition || ''}). Пересмотрите лекцию, конспект, вопросы, памятки и билеты, ссылающиеся на документ.`, r.id));
     if (stmts.length) await c.env.DB.batch(stmts);
   } });
@@ -141,6 +143,8 @@ metroRoutes.put('/admin/documents/:id/materials/:kind', requirePerm(E), async (c
 });
 
 mountTopics(metroRoutes);
+mountReview(metroRoutes);
+mountReviewAdmin(metroRoutes, 'metro.edit');
 
 // Импорт пакета (формат описан в README, раздел «Формат импорта»)
 metroRoutes.post('/admin/import', requirePerm(E), async (c) => c.json(await importBundle(c.env, await c.req.json())));
@@ -153,10 +157,16 @@ export async function importBundle(env, bundle) {
     const r = await env.DB.prepare(`INSERT INTO documents (code, title, topic, edition, original_media_id, source_note, status, sort) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(code) DO UPDATE SET title=excluded.title, topic=excluded.topic, edition=excluded.edition,
         original_media_id=COALESCE(excluded.original_media_id, documents.original_media_id), source_note=excluded.source_note, status=excluded.status, sort=excluded.sort, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      RETURNING id`).bind(d.code, d.title, d.topic || null, d.edition || null, d.original_media_id || null, d.source_note || null, d.status || 'draft', d.sort ?? i).first();
+      WHERE documents.title IS NOT excluded.title OR documents.topic IS NOT excluded.topic OR documents.edition IS NOT excluded.edition
+        OR (excluded.original_media_id IS NOT NULL AND documents.original_media_id IS NOT excluded.original_media_id)
+        OR documents.source_note IS NOT excluded.source_note OR documents.status IS NOT excluded.status OR documents.sort IS NOT excluded.sort
+      RETURNING id`).bind(d.code, d.title, d.topic || null, d.edition || null, d.original_media_id || null, d.source_note || null, d.status || 'draft', d.sort ?? i).first()
+      // без изменений upsert ничего не пишет и не возвращает строку — id берём выборкой
+      || await env.DB.prepare('SELECT id FROM documents WHERE code=?').bind(d.code).first();
     docIdByCode[d.code] = r.id; report.documents++;
     for (const kind of ['lecture', 'summary']) if (typeof d[kind] === 'string') {
-      await env.DB.prepare(`INSERT INTO doc_materials (document_id, kind, content, status) VALUES (?,?,?,?) ON CONFLICT(document_id, kind) DO UPDATE SET content=excluded.content, status=excluded.status, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
+      await env.DB.prepare(`INSERT INTO doc_materials (document_id, kind, content, status) VALUES (?,?,?,?) ON CONFLICT(document_id, kind) DO UPDATE SET content=excluded.content, status=excluded.status, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE doc_materials.content IS NOT excluded.content OR doc_materials.status IS NOT excluded.status`)
         .bind(r.id, kind, d[kind], d.materials_status || d.status || 'draft').run();
       report.materials++;
     }
@@ -173,13 +183,15 @@ export async function importBundle(env, bundle) {
   for (const g of bundle.groups || []) {
     const ids = (g.codes || []).map((c) => docIdByCode[c]).filter(Boolean);
     const ex = await env.DB.prepare('SELECT id FROM doc_groups WHERE title=?').bind(g.title).first();
-    if (ex) await env.DB.prepare('UPDATE doc_groups SET doc_ids=? WHERE id=?').bind(JSON.stringify(ids), ex.id).run();
+    if (ex) await env.DB.prepare('UPDATE doc_groups SET doc_ids=?1 WHERE id=?2 AND doc_ids IS NOT ?1').bind(JSON.stringify(ids), ex.id).run();
     else await env.DB.prepare('INSERT INTO doc_groups (title, doc_ids) VALUES (?,?)').bind(g.title, JSON.stringify(ids)).run();
     report.groups++;
   }
   for (const t of bundle.tickets || []) {
-    const r = await env.DB.prepare(`INSERT INTO tickets (number, title, note, status) VALUES (?,?,?,?) ON CONFLICT(number) DO UPDATE SET title=excluded.title, note=excluded.note, status=excluded.status RETURNING id`)
-      .bind(t.number, t.title || `Билет №${t.number}`, t.note || null, t.status || 'published').first();
+    const r = await env.DB.prepare(`INSERT INTO tickets (number, title, note, status) VALUES (?,?,?,?) ON CONFLICT(number) DO UPDATE SET title=excluded.title, note=excluded.note, status=excluded.status
+      WHERE tickets.title IS NOT excluded.title OR tickets.note IS NOT excluded.note OR tickets.status IS NOT excluded.status RETURNING id`)
+      .bind(t.number, t.title || `Билет №${t.number}`, t.note || null, t.status || 'published').first()
+      || await env.DB.prepare('SELECT id FROM tickets WHERE number=?').bind(t.number).first();
     report.tickets++;
     for (const [j, q] of (t.questions || []).entries()) {
       const ext = q.key || `ticket${t.number}#${j + 1}`;
@@ -195,7 +207,9 @@ export async function importBundle(env, bundle) {
     const docId = m.doc_code ? docIdByCode[m.doc_code] || null : null;
     const ex = await env.DB.prepare('SELECT id FROM memos WHERE title=?').bind(m.title).first();
     const extra = [m.chapter || null, m.topic || null, m.sign || null, m.edition || null, Number(m.sort) || 0, nowIso()];
-    if (ex) await env.DB.prepare('UPDATE memos SET equipment=?, text=?, media_id=COALESCE(?, media_id), doc_id=?, source_ref=?, status=?, chapter=?, topic=?, sign=?, edition=?, sort=?, updated_at=? WHERE id=?')
+    if (ex) await env.DB.prepare(`UPDATE memos SET equipment=?1, text=?2, media_id=COALESCE(?3, media_id), doc_id=?4, source_ref=?5, status=?6, chapter=?7, topic=?8, sign=?9, edition=?10, sort=?11, updated_at=?12 WHERE id=?13
+      AND (equipment IS NOT ?1 OR text IS NOT ?2 OR (?3 IS NOT NULL AND media_id IS NOT ?3) OR doc_id IS NOT ?4 OR source_ref IS NOT ?5 OR status IS NOT ?6
+        OR chapter IS NOT ?7 OR topic IS NOT ?8 OR sign IS NOT ?9 OR edition IS NOT ?10 OR sort IS NOT ?11)`)
       .bind(m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ...extra, ex.id).run();
     else await env.DB.prepare('INSERT INTO memos (title, equipment, text, media_id, doc_id, source_ref, status, chapter, topic, sign, edition, sort, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .bind(m.title, m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ...extra).run();
@@ -205,7 +219,8 @@ export async function importBundle(env, bundle) {
     if (!v.title) continue;
     const ids = (v.doc_codes || []).map((c) => docIdByCode[c]).filter(Boolean);
     const ex = await env.DB.prepare("SELECT id FROM videos WHERE section='metro' AND title=?").bind(v.title).first();
-    if (ex) await env.DB.prepare('UPDATE videos SET topic=?, equipment=?, media_id=COALESCE(?, media_id), external_url=?, doc_ids=?, status=? WHERE id=?')
+    if (ex) await env.DB.prepare(`UPDATE videos SET topic=?1, equipment=?2, media_id=COALESCE(?3, media_id), external_url=?4, doc_ids=?5, status=?6 WHERE id=?7
+      AND (topic IS NOT ?1 OR equipment IS NOT ?2 OR (?3 IS NOT NULL AND media_id IS NOT ?3) OR external_url IS NOT ?4 OR doc_ids IS NOT ?5 OR status IS NOT ?6)`)
       .bind(v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published', ex.id).run();
     else await env.DB.prepare("INSERT INTO videos (section, title, topic, equipment, media_id, external_url, doc_ids, status) VALUES ('metro',?,?,?,?,?,?,?)")
       .bind(v.title, v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published').run();
@@ -221,12 +236,14 @@ export async function importBundle(env, bundle) {
       const parent = t.parent ? tid[t.parent] ?? (await env.DB.prepare("SELECT id FROM topics WHERE section='metro' AND title=?").bind(t.parent).first())?.id ?? null : null;
       const ex = await env.DB.prepare("SELECT id FROM topics WHERE section='metro' AND title=? AND parent_id IS ?").bind(t.title, parent).first();
       const id = ex ? ex.id : (await env.DB.prepare("INSERT INTO topics (section, parent_id, title, description, missing_sources, sort) VALUES ('metro',?,?,?,?,?) RETURNING id").bind(parent, t.title, t.description || null, t.missing_sources || null, t.sort ?? i).first()).id;
-      if (ex) await env.DB.prepare('UPDATE topics SET description=?, missing_sources=?, sort=? WHERE id=?').bind(t.description || null, t.missing_sources || null, t.sort ?? i, id).run();
+      if (ex) await env.DB.prepare('UPDATE topics SET description=?1, missing_sources=?2, sort=?3 WHERE id=?4 AND (description IS NOT ?1 OR missing_sources IS NOT ?2 OR sort IS NOT ?3)').bind(t.description || null, t.missing_sources || null, t.sort ?? i, id).run();
       tid[t.title] = id;
       const items = [...(t.codes || []).map((c) => ['document', docIdByCode[c]]), ...(t.videos || []).map((v) => ['video', vid[v]]), ...(t.memos || []).map((m) => ['memo', mem[m]])].filter((x) => x[1]);
+      // разница вместо «удалить всё и вставить заново»: пишутся только убранные и новые привязки
+      const js = JSON.stringify(items);
       await env.DB.batch([
-        env.DB.prepare('DELETE FROM topic_items WHERE topic_id=?').bind(id),
-        env.DB.prepare("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT ?, json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?)").bind(id, JSON.stringify(items)),
+        env.DB.prepare("DELETE FROM topic_items WHERE topic_id=?1 AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE json_extract(j.value,'$[0]')=topic_items.kind AND json_extract(j.value,'$[1]')=topic_items.item_id)").bind(id, js),
+        env.DB.prepare("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT ?, json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?)").bind(id, js),
       ]);
       report.topics = (report.topics || 0) + 1;
     }

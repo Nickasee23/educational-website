@@ -1,7 +1,8 @@
 import { createContext } from 'preact';
 import { useEffect, useState, useContext } from 'preact/hooks';
 import { api, setToken, getToken, setUnauthorizedHandler } from './api.js';
-import { Icon, Toasts, navigate, Loading, ErrorBox, applyTheme, Avatar } from './ui.jsx';
+import { Icon, Toasts, navigate, Loading, ErrorBox, Avatar } from './ui.jsx';
+import { HolidayLayer } from './lib/holiday.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home } from './pages/Home.jsx';
 
@@ -30,11 +31,14 @@ const core = () => import('./pages/AdminCore.jsx');
 const am = () => import('./pages/AdminMetro.jsx');
 const af = () => import('./pages/AdminFootball.jsx');
 const ac = () => import('./pages/AdminContent.jsx');
+const rep = () => import('./pages/Repeat.jsx');
+const arep = () => import('./pages/AdminRepeat.jsx');
+const ahol = () => import('./pages/AdminHolidays.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
   ['/', Home], ['/profile', L(prof, 'Profile')], ['/review', L(rev, 'ReviewPage')],
-  ['/metro', L(metro, 'MetroHome')], ['/metro/library', L(metro, 'Library')], ['/metro/doc/:id', L(metro, 'DocPage')], ['/metro/testing', L(metro, 'Testing')],
+  ['/metro', L(metro, 'MetroHome')], ['/metro/repeat', L(rep, 'RepeatPage')], ['/metro/library', L(metro, 'Library')], ['/metro/doc/:id', L(metro, 'DocPage')], ['/metro/testing', L(metro, 'Testing')],
   ['/metro/tickets', L(metro2, 'Tickets')], ['/metro/ticket/:id', L(metro2, 'TicketPage')], ['/metro/ticket/:id/:mode', L(metro2, 'TicketPage')],
   ['/metro/videos', L(metro2, 'MetroVideos')], ['/metro/video/:id', L(metro2, 'VideoPage')], ['/metro/memos', L(metro2, 'Memos')], ['/metro/memo/:id', L(metro2, 'MemoPage')],
   ['/attempt/:id', L(att, 'AttemptPage')],
@@ -42,7 +46,8 @@ const ROUTES = [
   ['/football/match/:id/lesson/:item', L(fb, 'LessonPage')], ['/football/match/:id/video/:item', L(fb, 'FbVideoPage')],
   ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
   ['/admin/metro', L(am, 'AdminMetro')], ['/admin/metro/doc/:id', L(am, 'AdminDoc')], ['/admin/questions/:section', L(am, 'AdminQuestions')], ['/admin/ai', L(ac, 'AdminAI')], ['/admin/results', L(am, 'AdminResults')],
-  ['/admin/topics', L(ac, 'AdminTopics')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
+  ['/admin/topics', L(ac, 'AdminTopics')], ['/admin/metro/repeat', L(arep, 'AdminRepeat')], ['/admin/metro/repeat/:id', L(arep, 'RepeatEditor')],
+  ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
   ['/admin/football', L(af, 'AdminFootball')], ['/admin/football/:tab', L(af, 'AdminFootball')],
 ];
 const PUBLIC = [['/login', Login], ['/forgot', Forgot], ['/reset/:token', Reset]];
@@ -79,21 +84,22 @@ export function App() {
     else setUser(null);
     return () => removeEventListener('hashchange', on);
   }, []);
-  useEffect(() => { if (settings) applyTheme(settings.site || {}); }, [settings]);
 
   if (user === undefined || !settings) return <Loading />;
-  const ctx = { user, setUser, settings, reloadSettings: loadSettings, query: route.query, logout: async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch {} setToken(null); setUser(null); navigate('/login'); } };
+  const ctx = { user, setUser, settings, setSettings, reloadSettings: loadSettings, query: route.query, logout: async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch {} setToken(null); setUser(null); navigate('/login'); } };
 
   const pub = match(PUBLIC, route.path);
   if (!user) {
     const [C, params] = pub || [Login, {}];
-    return <Ctx.Provider value={ctx}><C {...params} /><Toasts /></Ctx.Provider>;
+    return <Ctx.Provider value={ctx}><HolidayLayer settings={settings} path={route.path} authed={false} /><C {...params} /><Toasts /></Ctx.Provider>;
   }
-  if (pub && route.path !== '/login') { const [C, params] = pub; return <Ctx.Provider value={ctx}><C {...params} /><Toasts /></Ctx.Provider>; }
+  // ?preview=1 — владелец смотрит страницу входа (например, в предпросмотре праздничной темы), не выходя из учётной записи
+  if (pub && (route.path !== '/login' || route.query.preview)) { const [C, params] = pub; return <Ctx.Provider value={ctx}><HolidayLayer settings={settings} path={route.path} authed={false} /><C {...params} preview={!!route.query.preview} /><Toasts /></Ctx.Provider>; }
   const m = match(ROUTES, route.path === '/login' ? '/' : route.path);
   const [C, params] = m || [NotFound, {}];
   return (
     <Ctx.Provider value={ctx}>
+      <HolidayLayer settings={settings} path={route.path} authed />
       <TopBar />
       <main class="main"><C {...params} key={route.path} /></main>
       <Toasts />

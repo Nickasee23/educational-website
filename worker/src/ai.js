@@ -17,6 +17,7 @@ const TASKS = {
   questions: 'Составь {count} самостоятельных тестовых вопросов на русском по главе, уровень сложности: {difficulty}. Вопрос должен быть понятен без текста документа (не «какое число указано в пункте», не «что сказано в тексте»). Проверяй понимание: ситуация → действие, порог → значение, порядок шагов. Верни ТОЛЬКО JSON-массив: [{"type":"single","text":"...","options":["...","...","...","..."],"correct":0,"source_ref":"пункт","difficulty":"easy|medium|hard","explanation":"почему"}].',
   memos: 'Составь памятки-ситуации по главе: для каждой нештатной ситуации — карточка. Верни ТОЛЬКО JSON-массив: [{"title":"Ситуация: ...","sign":"признак","conditions":"условия","steps":["шаг 1","шаг 2"],"source_ref":"пункт"}]. Шаги строго по тексту.',
   ticket_ref: 'По главе составь эталонный ответ на экзаменационный вопрос билета (вопрос ниже в разделе ВОПРОС). Укажи документ, редакцию и пункты. Если в тексте нет ответа — так и напиши. Markdown.',
+  review_card: 'Составь карточку «Повторение дня» по фрагменту: одна небольшая тема (один термин, одно правило с условиями или один узел), чтение 1–3 минуты. Сохрани условия, без которых меняется смысл. Верни ТОЛЬКО JSON-объект: {"title":"…","topic":"…","body":"3–6 предложений","conditions":"условия применения или пусто","source_ref":"пункт/страница","questions":[{"type":"single","text":"…","options":["…","…","…"],"correct":0,"explanation":"почему верно, со ссылкой на пункт"}]} — ровно 6 вопросов, каждый проверяет факт, термин, назначение или условие из этого фрагмента.',
   links: 'Предложи связи главы с другими материалами: перечисли ключевые темы, оборудование и термины главы (по одному в строке, без пояснений). Это будет использовано для поиска связанных материалов.',
 };
 
@@ -74,6 +75,7 @@ function manualDraft(task, doc, ch) {
   const pick = (numbered.length ? numbered : paras).slice(0, 12);
   const src = `${doc.code}${doc.edition ? `, ред. ${doc.edition}` : ''}, «${ch.title}»`;
   if (task === 'questions') return { items: pick.slice(0, 5).map((p) => ({ type: 'single', text: `[Сформулируйте вопрос по фрагменту] ${p.slice(0, 160)}`, options: ['', '', '', ''], correct: 0, source_ref: src, difficulty: 'medium' })) };
+  if (task === 'review_card') return { card: { title: ch.title, topic: '', body: pick.slice(0, 3).join('\n\n').slice(0, 900), conditions: '', source_ref: src, questions: [] } };
   if (task === 'memos') return { items: [{ title: `Ситуация: ${ch.title}`, sign: '', conditions: '', steps: pick.slice(0, 6).map((p) => p.replace(/^[-•*]\s*/, '').slice(0, 200)), source_ref: src }] };
   return { content: `# ${ch.title}\n\n**Источник:** ${src}\n\n## Назначение\n\n_Опишите, зачем нужна глава._\n\n## Основные требования\n\n${pick.map((p) => `- ${p.replace(/^[-•*]\s*/, '').slice(0, 300)}`).join('\n')}\n\n## Главное запомнить\n\n- \n` };
 }
@@ -103,6 +105,13 @@ aiRoutes.post('/draft', async (c) => {
   } catch (e) {
     console.log('[ai] недоступен:', String(e?.message || e).slice(0, 200));
     return manual();
+  }
+  if (task === 'review_card') {
+    const m = String(typeof out === 'string' ? out : JSON.stringify(out)).match(/\{[\s\S]*\}/);
+    let card = null;
+    try { card = typeof out === 'object' && out ? out : JSON.parse(m ? m[0] : 'null'); } catch {}
+    if (!card) return c.json({ error: 'ИИ вернул неразборчивый ответ — нажмите «Сгенерировать заново»' }, 502);
+    return c.json({ mode: 'ai', task, chapter: ch.title, card, generated_at: nowIso() });
   }
   if (task === 'questions' || task === 'memos') {
     const m = String(typeof out === 'string' ? out : JSON.stringify(out)).match(/\[[\s\S]*\]/);

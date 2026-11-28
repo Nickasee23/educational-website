@@ -147,7 +147,7 @@ function attemptView(a) {
 // Сохранение ответов одним оператором (раньше — по оператору на каждый вопрос)
 const saveAnswersStmt = (env, attemptId, answers) => env.DB.prepare(`UPDATE attempt_items SET answer=x.a FROM
   (SELECT CAST(json_extract(value,'$.i') AS INTEGER) i, json_extract(value,'$.a') a FROM json_each(?)) x
-  WHERE attempt_items.attempt_id=? AND attempt_items.idx=x.i`)
+  WHERE attempt_items.attempt_id=? AND attempt_items.idx=x.i AND attempt_items.answer IS NOT x.a`)
   .bind(JSON.stringify(Object.entries(answers || {}).map(([i, v]) => ({ i: Number(i), a: JSON.stringify(v) }))), attemptId);
 
 
