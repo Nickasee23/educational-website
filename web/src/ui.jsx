@@ -179,7 +179,7 @@ export function VideoPlayer({ video }) {
   const [failed, setFailed] = useState(false);
   const ext = video.external_url || '';
   const diskLink = /disk\.yandex\./.test(ext) ? <a class="small" href={ext} target="_blank" rel="noopener">Открыть на Яндекс Диске ↗</a> : null;
-  if (video.media_id && !failed) return url ? <div><video class="video" src={url} controls preload="metadata" playsInline onError={() => setFailed(true)} />{diskLink}</div> : <div class="img-ph video" />;
+  if (video.media_id && !failed) return url ? <div><video class="video" src={url} controls preload="none" playsInline onError={() => setFailed(true)} />{diskLink}</div> : <div class="img-ph video" />;
   let embed = null, m;
   if ((m = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(ext))) embed = `https://www.youtube.com/embed/${m[1]}`;
   else if ((m = /rutube\.ru\/video\/(\w+)/.exec(ext))) embed = `https://rutube.ru/play/embed/${m[1]}`;

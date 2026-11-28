@@ -196,7 +196,7 @@ IMPORT_LOGIN=+79002042747 IMPORT_PASSWORD="$PW" node scripts/seed-design.mjs --a
 
 - R2 убран из `wrangler.toml` и кода. Всё на бесплатных Workers + D1 + KV + GitHub Pages.
 - Миграция `0003_media_without_r2.sql`: `media.r2_key` → `media.storage_key` со схемами `static:` (файл в сборке Pages), `kv:` (загрузки из админки, ≤ 24 МБ, фото сжимаются в браузере), `yadisk:` (видео с публичного Диска).
-- Видео: воркер берёт прямую ссылку у `cloud-api.yandex.net/.../public/resources/download` (кэш в KV 20 мин) и отвечает 302; браузер качает с Диска, `video/mp4`, 206/Range. Запасной режим `?proxy=1` / `VIDEO_MODE=proxy` — поток через воркер. 81 ролик с плеером, 1 `.flv` — только ссылка на Диск.
+- Видео: воркер берёт прямую ссылку у `cloud-api.yandex.net/.../public/resources/download` (кэш в KV 20 мин) и проксирует поток с Range (`VIDEO_MODE=proxy`). Проверено в headless Chrome на сайте Pages: метаданные 1280x720, перемотка на середину, воспроизведение идёт. Режим 302 (`redirect`) не годится: метаданные грузятся, но при перемотке хранилище Диска отвечает 403 (Referer/хотлинк). 81 ролик с плеером, 1 `.flv` — только ссылка на Диск.
 - Шрифт для PDF кэшируется в KV.
 - Прод: миграция применена, воркер задеплоен, seed с примерами футбола (пароли примеров — только в `site-project/secrets/seed-remote-samples.txt`), импорт 85 документов / 4548 вопросов / 20 билетов / 7 групп / 38 памяток / 82 видео, `seed-design` — 21 слот.
 - `web/public/static/` ≈ 369 МБ, 996 файлов, самый крупный ≈ 48 МБ (EL5M.pdf).

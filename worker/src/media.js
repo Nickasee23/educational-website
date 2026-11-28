@@ -85,9 +85,15 @@ async function yadiskHref(env, ref, fresh = false) {
   const publicKey = ref.slice(0, i), path = ref.slice(i + 1);
   const ck = `yd:${await hmac('yd', ref)}`;
   if (!fresh) { const hit = await env.KV.get(ck); if (hit) return hit; }
-  const r = await fetch(`https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=${encodeURIComponent(publicKey)}${path ? `&path=${encodeURIComponent(path)}` : ''}`);
-  const j = await r.json().catch(() => ({}));
-  if (!j.href) throw new Error(j.message || `Яндекс Диск: HTTP ${r.status}`);
+  let j = {}, status = 0;
+  for (let attempt = 0; attempt < 3 && !j.href; attempt++) { // API Диска иногда отвечает ошибкой на всплеск запросов — повторяем
+    if (attempt) await new Promise((r) => setTimeout(r, 400 * attempt));
+    const r = await fetch(`https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=${encodeURIComponent(publicKey)}${path ? `&path=${encodeURIComponent(path)}` : ''}`);
+    status = r.status;
+    j = await r.json().catch(() => ({}));
+    if (r.status === 404) break;
+  }
+  if (!j.href) throw new Error(j.message || `Яндекс Диск: HTTP ${status}`);
   await env.KV.put(ck, j.href, { expirationTtl: 1200 });
   return j.href;
 }
@@ -104,11 +110,12 @@ mediaRoutes.on(['GET', 'HEAD'], '/:id/raw', async (c) => {
   const st = storageOf(m);
   if (st.type === 'static') return c.redirect(`${staticBase(c.env)}/${st.ref}`, 302);
   if (st.type === 'yadisk') {
-    // По умолчанию — редирект: браузер сам качает с Диска (Range, перемотка), воркер не гоняет трафик.
-    // ?proxy=1 (или VIDEO_MODE=proxy) — поток через воркер с поддержкой Range.
+    // VIDEO_MODE=proxy (по умолчанию в wrangler.toml) — поток через воркер с Range: воспроизведение и перемотка работают.
+    // VIDEO_MODE=redirect — 302 на Диск (без трафика через воркер), но Chrome при перемотке получает 403 от хранилища Диска
+    // (защита от хотлинка по Referer / короткоживущая ссылка). ?proxy=1 принудительно включает поток.
     let href;
     try { href = await yadiskHref(c.env, st.ref, !!c.req.query('fresh')); } catch (e) { return c.text(`Видео недоступно: ${e.message}`, 502); }
-    if (!(c.req.query('proxy') || c.env.VIDEO_MODE === 'proxy')) return new Response(null, { status: 302, headers: { Location: href, 'Cache-Control': 'private, max-age=600' } });
+    if (!c.req.query('proxy') && (c.env.VIDEO_MODE || 'proxy') === 'redirect') return new Response(null, { status: 302, headers: { Location: href, 'Cache-Control': 'private, max-age=600', 'Referrer-Policy': 'no-referrer' } }); // Диск отвечает 403 на чужой Referer
     const fwd = new Headers();
     const rg = c.req.header('Range'); if (rg) fwd.set('Range', rg);
     let up = await fetch(href, { method: c.req.method, headers: fwd });
@@ -130,7 +137,8 @@ mediaRoutes.on(['GET', 'HEAD'], '/:id/raw', async (c) => {
   else {
     buf = await c.env.KV.get(st.ref, 'arrayBuffer');
     if (!buf) return c.text('Файл отсутствует в хранилище', 404);
-    c.executionCtx.waitUntil(cache.put(cacheKey, new Response(buf, { headers: { 'Cache-Control': 'public, max-age=86400' } })));
+    const copy = buf.slice(0); // отдельная копия для кэша: тело Response забирает свой буфер
+    c.executionCtx.waitUntil(cache.put(cacheKey, new Response(copy, { headers: { 'Cache-Control': 'public, max-age=86400' } })).catch(() => {}));
   }
   const h = new Headers();
   h.set('Content-Type', m.mime);
