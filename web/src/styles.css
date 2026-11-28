@@ -158,3 +158,9 @@ code, .mono { font-family: ui-monospace, Menlo, monospace; background: #eef1f5; 
 .tile-edit { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
 .phone { width: 340px; max-width: 100%; border: 10px solid #111; border-radius: 34px; padding: 12px; background: var(--bg); min-height: 300px; margin: 8px 0; }
 .mat-edit { margin-bottom: 18px; }
+
+.md-table { overflow-x: auto; margin: 12px 0; } .md-table table { border-collapse: collapse; font-size: 14px; min-width: 60%; }
+.md-table td { border: 1px solid var(--line, #dde3ea); padding: 6px 8px; vertical-align: top; } .md-table tr:first-child td { font-weight: 600; background: rgba(0,0,0,.03); }
+.md blockquote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--accent, #0a5bd8); background: rgba(10,91,216,.05); }
+.md-img { margin: 12px 0; } .md-img img { max-width: 100%; height: auto; border-radius: 6px; } .md-img figcaption { font-size: 13px; opacity: .7; }
+.credits-link { display: block; text-align: center; font-size: 12px; opacity: .6; margin: 24px 0 12px; }

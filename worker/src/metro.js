@@ -123,7 +123,7 @@ metroRoutes.put('/admin/documents/:id/materials/:kind', requirePerm(E), async (c
 metroRoutes.post('/admin/import', requirePerm(E), async (c) => c.json(await importBundle(c.env, await c.req.json())));
 
 export async function importBundle(env, bundle) {
-  const report = { documents: 0, materials: 0, questions: 0, drafts: [], tickets: 0, groups: 0, warnings: [] };
+  const report = { documents: 0, materials: 0, questions: 0, drafts: [], tickets: 0, groups: 0, memos: 0, videos: 0, warnings: [] };
   const docIdByCode = {};
   for (const [i, d] of (bundle.documents || []).entries()) {
     if (!d.code || !d.title) { report.warnings.push(`documents[${i}]: нужны code и title`); continue; }
@@ -165,6 +165,27 @@ export async function importBundle(env, bundle) {
       report.questions++;
       if (res.errors.length) report.drafts.push(`${ext}: ${res.errors.join('; ')}`);
     }
+  }
+  // памятки (JPEG) и видео: повторный импорт обновляет запись с тем же названием
+  for (const m of bundle.memos || []) {
+    if (!m.title) continue;
+    const docId = m.doc_code ? docIdByCode[m.doc_code] || null : null;
+    const ex = await env.DB.prepare('SELECT id FROM memos WHERE title=?').bind(m.title).first();
+    if (ex) await env.DB.prepare('UPDATE memos SET equipment=?, text=?, media_id=COALESCE(?, media_id), doc_id=?, source_ref=?, status=? WHERE id=?')
+      .bind(m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ex.id).run();
+    else await env.DB.prepare('INSERT INTO memos (title, equipment, text, media_id, doc_id, source_ref, status) VALUES (?,?,?,?,?,?,?)')
+      .bind(m.title, m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published').run();
+    report.memos++;
+  }
+  for (const v of bundle.videos || []) {
+    if (!v.title) continue;
+    const ids = (v.doc_codes || []).map((c) => docIdByCode[c]).filter(Boolean);
+    const ex = await env.DB.prepare("SELECT id FROM videos WHERE section='metro' AND title=?").bind(v.title).first();
+    if (ex) await env.DB.prepare('UPDATE videos SET topic=?, equipment=?, media_id=COALESCE(?, media_id), external_url=?, doc_ids=?, status=? WHERE id=?')
+      .bind(v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published', ex.id).run();
+    else await env.DB.prepare("INSERT INTO videos (section, title, topic, equipment, media_id, external_url, doc_ids, status) VALUES ('metro',?,?,?,?,?,?,?)")
+      .bind(v.title, v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published').run();
+    report.videos++;
   }
   return report;
 }

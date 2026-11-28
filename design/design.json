@@ -1,0 +1,25 @@
+{
+ "slots": {
+  "login_bg": "Yekaterinburg_Metro_July_2023_-_2.jpg",
+  "home_bg": "Станция_метро_Ботаническая_-_panoramio.jpg",
+  "metro_bg": "Chkalovskaya_Yekaterinburg_Metro_.jpg",
+  "metro_bg_mobile": "Uralskaya_Yekaterinburg_Metro_-2.jpg",
+  "football_bg": "Central_Stadium_Yekaterinburg_August_2022_-_2.jpg",
+  "football_bg_mobile": "Yekaterinburg_Stadium_May_2026_.jpg",
+  "admin_bg": "Kalinovskoe_Depot_August_2022_-_3.jpg",
+  "tile_home_metro": "Yekaterinburg_metro_Chkalovskaya_2014-05_1399226015.jpg",
+  "tile_home_football": "Central_Stadium_Yekaterinburg_August_2022_-_1.jpg",
+  "tile_home_admin": "Kalinovskoe_Depot_August_2022_-_2.jpg",
+  "tile_metro_library": "Yekaterinburg_-_Ploschad_1905_goda_station_18269_.jpg",
+  "tile_metro_testing": "Станция_метро_Проспект_Космонавтов_-_panoramio.jpg",
+  "tile_metro_tickets": "Метро_Екб._Площадь_1905_года_2019_01.jpg",
+  "tile_metro_videos": "Yekaterinburg_-_Uralmash_station.jpg",
+  "tile_metro_memos": "Views_of_Yekaterinburg_May_2022_-_4.jpg",
+  "tile_football_info": "Central_Stadium_Yekaterinburg_August_2022_-_3.jpg",
+  "tile_football_lessons": "Yekaterinburg_Stadium_in_2024_04.jpg",
+  "tile_football_videos": "Yekaterinburg_Stadium_in_2024_06.jpg",
+  "tile_football_tests": "Yekaterinburg_Stadium_in_2024_02.jpg",
+  "tile_football_faq": "Yekaterinburg_Stadium_May_2026_.jpg",
+  "tile_football_results": "Japan-Senegal_in_Yekaterinburg_FIFA_World_Cup_2018_18.jpg"
+ }
+}
