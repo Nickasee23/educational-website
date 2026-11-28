@@ -44,7 +44,7 @@ async function upload(path, { title, section = 'metro', filename } = {}) {
     } catch (e) { if (attempt === 3) { console.warn(`Не загружен ${path}:`, e.message); return null; } }
   }
 }
-const total = { documents: 0, materials: 0, questions: 0, tickets: 0, groups: 0, memos: 0, videos: 0, drafts: [], warnings: [] };
+const total = { documents: 0, materials: 0, questions: 0, tickets: 0, groups: 0, memos: 0, videos: 0, archived: 0, drafts: [], warnings: [] };
 async function send(bundle) {
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(`${API}/api/metro/admin/import`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(bundle) });
@@ -87,6 +87,7 @@ for (const name of names) {
   const slim = { code: doc.code, title: doc.title, topic: doc.topic, edition: doc.edition, status: doc.status, sort: doc.sort, source_note: doc.source_note, original_media_id: head.original_media_id };
   for (let i = 0; i < qs.length; i += CHUNK) await send({ documents: [{ ...slim, questions: qs.slice(i, i + CHUNK) }] });
   total.documents -= Math.ceil(qs.length / CHUNK); // считаем документ один раз
+  await send({ prune: [{ code: doc.code, keys: qs.map((q, j) => q.key || `${doc.code}#${j + 1}`) }] });
   console.log(`✓ ${doc.code}: вопросов ${qs.length}`);
 }
 // ---- группы
