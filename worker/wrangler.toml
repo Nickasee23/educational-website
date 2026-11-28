@@ -10,8 +10,9 @@ compatibility_flags = ["nodejs_compat"]
 FRONTEND_URL = "https://nickasee23.github.io/educational-website"
 # Откуда отдаются файлы static:... (сборка сайта на GitHub Pages)
 STATIC_BASE = "https://nickasee23.github.io/educational-website"
-# Видео с Яндекс Диска: redirect (браузер качает напрямую) или proxy (поток через воркер)
-VIDEO_MODE = "redirect"
+# Видео с Яндекс Диска: proxy (поток через воркер с Range — проверено: воспроизведение и перемотка в Chrome)
+# или redirect (302 на Диск: метаданные грузятся, но перемотка ломается — Диск отвечает 403 на повторные запросы)
+VIDEO_MODE = "proxy"
 # Через запятую; '*' — разрешить всем (только для разработки)
 ALLOWED_ORIGINS = "https://nickasee23.github.io,http://localhost:5173"
 # console | resend | brevo   (ключ — секрет EMAIL_API_KEY)
