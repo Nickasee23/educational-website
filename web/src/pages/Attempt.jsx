@@ -1,17 +1,33 @@
-import { RefSource } from './Metro.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
-import { Header, Card, Btn, useAsync, Loading, ErrorBox, Markdown, MediaImg, StatusBadge, fmtDate, toast, navigate, useMediaUrl, Badge } from '../ui.jsx';
+import { Header, Card, Btn, useAsync, Loading, ErrorBox, Markdown, MediaImg, StatusBadge, fmtDate, toast, navigate, useMediaUrl, Badge, RefSource, Icon } from '../ui.jsx';
+import { useApp } from '../app.jsx';
 
 /** Поле ответа для любого типа вопроса (используется и в предпросмотре конструктора) */
-export function QuestionInput({ type, body, value, onChange, disabled }) {
+/** Вариант ответа. Состояния различаются не только цветом, но и подписью/значком: выбран ✓, верно ✓, ошибка ✕. */
+function Opt({ kind, checked, disabled, onChange, text, correct, review }) {
+  let st = checked ? 'sel' : '', tag = checked ? 'Выбрано' : '';
+  if (review) {
+    if (correct && checked) { st = 'ok'; tag = 'Верно'; }
+    else if (correct) { st = 'miss'; tag = 'Правильный ответ'; }
+    else if (checked) { st = 'bad'; tag = 'Ошибка'; }
+  }
+  return (
+    <label class={`opt ${st}`}>
+      <input type={kind} disabled={disabled} checked={checked} onChange={onChange} />
+      <span class="grow">{text}</span>
+      {tag && <span class={`opt-tag opt-tag-${st}`}>{{ sel: '✓', ok: '✓', miss: '→', bad: '✕' }[st]} {tag}</span>}
+    </label>
+  );
+}
+export function QuestionInput({ type, body, value, onChange, disabled, review }) {
   const set = (v) => !disabled && onChange(v);
   switch (type) {
     case 'single':
-      return <div class="opts">{(body.options || []).map((o, i) => <label class={`opt ${value === i ? 'sel' : ''}`} key={i}><input type="radio" disabled={disabled} checked={value === i} onChange={() => set(i)} /> {o}</label>)}</div>;
+      return <div class="opts" role="radiogroup">{(body.options || []).map((o, i) => <Opt key={i} kind="radio" disabled={disabled} checked={value === i} onChange={() => set(i)} text={o} review={review} correct={review && Number(body.correct) === i} />)}</div>;
     case 'multi': {
       const v = value || [];
-      return <div class="opts"><div class="muted small">Выберите все верные варианты</div>{(body.options || []).map((o, i) => <label class={`opt ${v.includes(i) ? 'sel' : ''}`} key={i}><input type="checkbox" disabled={disabled} checked={v.includes(i)} onChange={(e) => set(e.target.checked ? [...v, i] : v.filter((x) => x !== i))} /> {o}</label>)}</div>;
+      return <div class="opts"><div class="muted small">Выберите все верные варианты</div>{(body.options || []).map((o, i) => <Opt key={i} kind="checkbox" disabled={disabled} checked={v.includes(i)} onChange={(e) => set(e.target.checked ? [...v, i] : v.filter((x) => x !== i))} text={o} review={review} correct={review && (body.correct || []).includes(i)} />)}</div>;
     }
     case 'text':
       return <input class="answer-input" disabled={disabled} value={value || ''} onInput={(e) => set(e.target.value)} placeholder="Ваш ответ" />;
@@ -81,49 +97,88 @@ function correctText(type, body) {
   }
 }
 
+const THEMES = { blue: 'Синий', light: 'Светлый', photo: 'Фотография' };
+const LS = (id) => `uc_att_${id}`;
+const fmtLeft = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
 export function AttemptPage({ id }) {
+  const { settings } = useApp();
   const r = useAsync(() => api(`/api/tests/attempts/${id}`), [id]);
   const [answers, setAnswers] = useState({});
   const [saved, setSaved] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [theme, setTheme] = useState(() => localStorage.getItem('uc_test_theme') || settings.site?.test_theme || 'blue');
   const dirty = useRef({});
   const timer = useRef();
+  const auto = useRef(false);
+  const skew = useRef(0);
   const [now, setNow] = useState(Date.now());
 
-  useEffect(() => { if (r.data) setAnswers(Object.fromEntries(r.data.items.map((i) => [i.idx, i.answer]))); }, [r.data]);
+  useEffect(() => {
+    if (!r.data) return;
+    if (r.data.attempt.server_now) skew.current = Date.parse(r.data.attempt.server_now) - Date.now(); // часы устройства могут спешить или отставать
+    const server = Object.fromEntries(r.data.items.map((i) => [i.idx, i.answer]));
+    // копия ответов в браузере: если сеть пропала, после перезагрузки страницы несохранённые ответы вернутся и отправятся
+    let local = {};
+    try { local = r.data.attempt.status === 'in_progress' ? JSON.parse(localStorage.getItem(LS(id)) || '{}') : {}; } catch {}
+    if (r.data.attempt.status !== 'in_progress') localStorage.removeItem(LS(id));
+    const merged = { ...server, ...local };
+    setAnswers(merged);
+    if (Object.keys(local).length) { dirty.current = { ...local }; flush(); }
+  }, [r.data]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const flush = async () => {
     const d = dirty.current; dirty.current = {};
     if (!Object.keys(d).length) return;
-    try { const x = await api(`/api/tests/attempts/${id}/answers`, { method: 'PUT', body: { answers: d } }); setSaved(x.saved_at); }
-    catch (e) { if (e.data?.finalized) { toast(e.message, 'err'); r.reload(); } else { dirty.current = { ...d, ...dirty.current }; } }
+    try {
+      const x = await api(`/api/tests/attempts/${id}/answers`, { method: 'PUT', body: { answers: d } });
+      setSaved(x.saved_at || new Date().toISOString());
+      if (!Object.keys(dirty.current).length) localStorage.removeItem(LS(id));
+      if (x.finalized) { toast('Время вышло — ответы сохранены, попытка завершена'); r.reload(); }
+    } catch (e) { if (e.data?.finalized) { toast(e.message, 'err'); localStorage.removeItem(LS(id)); r.reload(); } else { dirty.current = { ...d, ...dirty.current }; } }
   };
-  const change = (idx, v) => { setAnswers((a) => ({ ...a, [idx]: v })); dirty.current[idx] = v; clearTimeout(timer.current); timer.current = setTimeout(flush, 800); };
+  const change = (idx, v) => {
+    setAnswers((a) => ({ ...a, [idx]: v })); dirty.current[idx] = v;
+    try { const l = JSON.parse(localStorage.getItem(LS(id)) || '{}'); l[idx] = v; localStorage.setItem(LS(id), JSON.stringify(l)); } catch {}
+    clearTimeout(timer.current); timer.current = setTimeout(flush, 800);
+  };
 
-  if (r.loading && !r.data) return <Loading />;
-  if (r.error) return <div class="container"><ErrorBox error={r.error} /></div>;
-  const { attempt: a, result, items } = r.data;
-  const open = a.status === 'in_progress';
-  const left = a.deadline_at ? Math.max(0, Date.parse(a.deadline_at) - now) : null;
-  const answered = items.filter((i) => answers[i.idx] !== null && answers[i.idx] !== undefined && answers[i.idx] !== '').length;
-
-  const submit = async () => {
-    const empty = items.length - answered;
-    if (empty && !confirm(`Без ответа: ${empty}. Пустые ответы будут отмечены как пропущенные. Отправить?`)) return;
+  const data = r.data;
+  const a = data?.attempt;
+  const isOpen = a?.status === 'in_progress';
+  const left = a?.deadline_at ? Math.max(0, Date.parse(a.deadline_at) - (now + skew.current)) : null;
+  const doSubmit = async (force) => {
     setBusy(true); clearTimeout(timer.current);
-    try { await api(`/api/tests/attempts/${id}/submit`, { method: 'POST', body: { answers } }); dirty.current = {}; await r.reload(); window.scrollTo(0, 0); }
+    try { await api(`/api/tests/attempts/${id}/submit`, { method: 'POST', body: { answers } }); dirty.current = {}; localStorage.removeItem(LS(id)); await r.reload(); window.scrollTo(0, 0); if (force) toast('Время вышло — ответы сохранены, попытка завершена'); }
     catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
+  // по окончании времени — сохранить введённые ответы и завершить попытку автоматически
+  useEffect(() => { if (isOpen && left === 0 && !auto.current) { auto.current = true; doSubmit(true); } }, [isOpen, left]);
+
+  if (r.loading && !data) return <Loading />;
+  if (r.error) return <div class="container"><ErrorBox error={r.error} /></div>;
+  const { result, items } = data;
+  const open = isOpen;
+  const answered = items.filter((i) => answers[i.idx] !== null && answers[i.idx] !== undefined && answers[i.idx] !== '').length;
+  const submit = () => {
+    const empty = items.length - answered;
+    if (empty && !confirm(`Без ответа: ${empty}. Пустые ответы будут отмечены как пропущенные. Отправить?`)) return;
+    doSubmit(false);
+  };
+  const minutes = Math.round((a.time_limit_sec || items.length * 60) / 60);
+  const bg = settings.image_urls?.test_bg;
 
   return (
+    <div class={`test-theme test-${theme}`}>
+      {theme === 'photo' && <div class="test-photo-bg" style={bg ? { backgroundImage: `url(${bg})` } : null} />}
     <div class="container narrow">
-      <Header title={a.title} back />
+      <Header title={a.title} back right={<select class="theme-pick" value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('uc_test_theme', e.target.value); }} aria-label="Тема теста">{Object.entries(THEMES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>} />
       {open ? (
         <Card class="attempt-head">
-          <span>Вопросов: <b>{items.length}</b> · Отвечено: <b>{answered}</b> · Максимум: <b>{items.reduce((s, i) => s + i.max_points, 0)}</b> баллов · Порог: {a.pass_pct}%</span>
-          {left !== null && <span class={`timer ${left < 300000 ? 'timer-warn' : ''}`}>⏱ {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</span>}
+          <span>Вопросов: <b>{items.length}</b> · Отвечено: <b>{answered}</b> · Максимум: <b>{items.reduce((s, i) => s + i.max_points, 0)}</b> б. · Порог: {a.pass_pct}%</span>
+          {left !== null && <span class={`timer ${left < 120000 ? 'timer-warn' : ''}`} role="timer" aria-live="off"><Icon name="clock" size={18} /> Осталось {fmtLeft(left)}</span>}
           <span class="muted small">{saved ? `Сохранено ${fmtDate(saved, { timeStyle: 'medium' })}` : 'Ответы сохраняются автоматически'}</span>
-          {a.deadline_at && <div class="muted small">Тест закроется {fmtDate(a.deadline_at)} (Екатеринбург). Введённые ответы будут учтены, пустые — отмечены как пропущенные.</div>}
+          <div class="muted small">Время на попытку: {minutes} мин ({items.length} вопр. — {items.length} мин{a.section === 'football' && minutes < items.length ? '; ограничено временем закрытия теста' : ''}). Завершится {fmtDate(a.deadline_at)} (Екб). Введённые ответы будут учтены, пустые — отмечены как пропущенные.</div>
         </Card>
       ) : (
         <Card class={`result ${result.pending ? 'result-pending' : result.passed ? 'result-ok' : 'result-bad'}`}>
@@ -137,7 +192,8 @@ export function AttemptPage({ id }) {
           <div class="src">Вопрос {it.idx + 1} из {items.length} · {it.max_points} б.{it.source_ref ? ` · ${it.source_ref}` : ''}{it.document_id && <> · <a href={`#/metro/doc/${it.document_id}`}>к документу</a></>}</div>
           <h3>{it.body.text}</h3>
           {it.body.image_media_id && it.type !== 'point' && it.type !== 'case_map' && <MediaImg id={it.body.image_media_id} class="q-img" />}
-          <QuestionInput type={it.type} body={open ? it.body : { ...it.body, items: it.type === 'order' ? (it.body.items || []).map((t, i) => ({ id: i, text: t })) : it.body.items, blank_count: (it.body.blanks || []).length }} value={answers[it.idx]} onChange={(v) => change(it.idx, v)} disabled={!open} />
+          {it.body.image_media_id && it.body.image_caption && it.type !== 'point' && <div class="muted small">{it.body.image_caption}{it.body.image_page ? ` (стр. ${it.body.image_page})` : ''}</div>}
+          <QuestionInput type={it.type} review={!open} body={open ? it.body : { ...it.body, items: it.type === 'order' ? (it.body.items || []).map((t, i) => ({ id: i, text: t })) : it.body.items, blank_count: (it.body.blanks || []).length }} value={answers[it.idx]} onChange={(v) => change(it.idx, v)} disabled={!open} />
           {!open && (
             <div class="review-box">
               <div><b>Баллы:</b> {it.needs_review && it.manual_points === null ? <Badge tone="orange">ожидает проверки</Badge> : `${it.manual_points ?? it.auto_points ?? 0} из ${it.max_points}`} {it.skipped && <Badge>пропущен</Badge>}</div>
@@ -152,6 +208,7 @@ export function AttemptPage({ id }) {
       ))}
       {open && <div class="sticky-actions"><Btn disabled={busy} onClick={submit}>{busy ? 'Отправка…' : 'Завершить и отправить'}</Btn></div>}
       {!open && <div class="row"><Btn kind="secondary" onClick={() => navigate('/profile')}>К истории обучения</Btn></div>}
+    </div>
     </div>
   );
 }

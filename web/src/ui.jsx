@@ -10,6 +10,44 @@ export const fromEkbInput = (v) => (v ? new Date(Date.parse(v + ':00+05:00')).to
 
 export const navigate = (path) => { location.hash = '#' + path; };
 
+/** Как обращаться: «Как к вам обращаться» из личного кабинета, иначе имя из ФИО (Фамилия Имя Отчество → Имя). */
+export function callName(u) {
+  if (!u) return '';
+  if (u.first_name) return u.first_name;
+  const p = String(u.full_name || '').trim().split(/\s+/);
+  return p.length >= 2 ? p[1] : p[0] || '';
+}
+
+// ===== Оформление: настройки владельца → CSS-переменные =====
+export const FONTS = {
+  system: ["Как в библиотеке (системный)", "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"],
+  arial: ['Arial / Helvetica', "Arial, 'Helvetica Neue', Helvetica, sans-serif"],
+  serif: ['С засечками (Georgia)', "Georgia, 'PT Serif', 'Times New Roman', serif"],
+  rounded: ['Округлый', "'SF Pro Rounded', 'Nunito', 'Segoe UI', Roboto, sans-serif"],
+  mono: ['Моноширинный', "ui-monospace, Menlo, Consolas, monospace"],
+};
+export const THEME_DEFAULTS = { accent: '#0a5bd8', header_bg: '#0b1f3a', bg_color: '#eef2f7', text_color: '#14181f', button_color: '', button_text_color: '#ffffff', font: 'system', heading_scale: 1, glass: 0.55, dim: 0.35, test_theme: 'blue', tile_size: 'l', tile_layout: 'grid', login_bg_mode: 'color', login_bg_color: '#0b1f3a' };
+export function themeVars(site = {}) {
+  const t = { ...THEME_DEFAULTS, ...Object.fromEntries(Object.entries(site).filter(([, v]) => v !== '' && v != null)) };
+  return {
+    '--accent': t.accent, '--header': t.header_bg, '--bg': t.bg_color, '--text': t.text_color,
+    '--btn': t.button_color || t.accent, '--btn-text': t.button_text_color, '--font': (FONTS[t.font] || FONTS.system)[1],
+    '--h-scale': String(Number(t.heading_scale) || 1), '--glass': String(Math.min(Math.max(Number(t.glass), 0.05), 0.95)), '--dim': String(Math.min(Math.max(Number(t.dim), 0), 0.9)),
+  };
+}
+export function applyTheme(site) {
+  const el = document.documentElement;
+  for (const [k, v] of Object.entries(themeVars(site))) el.style.setProperty(k, v);
+  el.dataset.tiles = site.tile_size || 'l';
+}
+
+/** Аватар пользователя (или инициалы) */
+export function Avatar({ user, size = 40, id }) {
+  const url = useMediaUrl(id ?? user?.avatar_media_id);
+  const ini = String(user?.full_name || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+  return url ? <img class="avatar" src={url} alt="" style={{ width: `${size}px`, height: `${size}px` }} /> : <span class="avatar avatar-ini" style={{ width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.4)}px` }}>{ini}</span>;
+}
+
 export function useAsync(fn, deps = []) {
   const [state, set] = useState({ loading: true, data: null, error: null });
   const run = useCallback(() => {
@@ -59,29 +97,57 @@ const P = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4-4',
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16',
   plus: 'M12 5v14M5 12h14',
+  volume: 'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11',
+  pause: 'M8 5v14M16 5v14',
+  folder: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  download: 'M12 4v12m-5-5 5 5 5-5M4 20h16',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2',
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  phone: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm3 15h2',
+  monitor: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  shuffle: 'M4 7h3l10 10h3M4 17h3l3-3m4-4 3-3h3M17 4l3 3-3 3M17 14l3 3-3 3',
 };
 export function Icon({ name, size = 24, stroke = 'currentColor' }) {
   return (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={stroke} stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={P[name] || P.info} /></svg>);
 }
 export const ICONS = Object.keys(P);
 
-export function Tiles({ tiles, onOpen }) {
+/** Плитки раздела: крупные «стеклянные» (iOS Materials). Размер, раскладка, порядок, иконка, обложка и подпись — из оформления. */
+export function Tiles({ tiles, onOpen, layout = 'grid', size = 'l' }) {
+  const list = tiles.filter((t) => t.visible !== false);
   return (
-    <div class="tiles">
-      {tiles.filter((t) => t.visible !== false).map((t) => (
-        <button class="tile" onClick={() => onOpen(t)} key={t.id}>
-          <span class="tile-icon" style={t.image_url ? { backgroundImage: `url(${t.image_url})` } : null}>{!t.image_url && <Icon name={t.icon} size={34} stroke="#fff" />}</span>
-          <span class="tile-title">{t.title}</span>
+    <div class={`tiles tiles-${layout} tiles-${size} tiles-n${Math.min(list.length, 4)}`}>
+      {list.map((t) => (
+        <button class="tile glass" onClick={() => onOpen(t)} key={t.id}>
+          <span class="tile-icon" style={t.image_url ? { backgroundImage: `url(${t.image_url})` } : null}>{!t.image_url && <Icon name={t.icon} size={size === 's' ? 26 : 34} />}</span>
+          <span class="tile-text"><span class="tile-title">{t.title}</span>{t.caption && <span class="tile-cap">{t.caption}</span>}</span>
         </button>
       ))}
     </div>
   );
 }
 
-export function Bg({ url, mobileUrl }) {
-  if (!url && !mobileUrl) return <div class="page-bg page-bg-default" />;
-  return (<picture class="page-bg">{mobileUrl && <source media="(max-width: 700px)" srcSet={mobileUrl} />}<img src={url || mobileUrl} alt="" /></picture>);
+/** Обложка (видео, урок): одинаковые пропорции 16:9, при отсутствии — пиктограмма */
+export function Cover({ id, icon = 'play', title }) {
+  const url = useMediaUrl(id);
+  return <div class="cover">{url ? <img src={url} alt="" loading="lazy" decoding="async" /> : <span class="cover-ph"><Icon name={icon} size={40} /></span>}{title && <span class="sr-only">{title}</span>}</div>;
 }
+
+/** Панель выбранных фильтров с кнопкой «Сбросить» */
+export function ActiveFilters({ items, onReset }) {
+  const act = items.filter((x) => x.value);
+  if (!act.length) return null;
+  return <div class="chips">{act.map((x) => <span class="chip" key={x.label}>{x.label}: <b>{x.text || x.value}</b>{x.clear && <button aria-label="Убрать" onClick={x.clear}>✕</button>}</span>)}<button class="btn btn-ghost" onClick={onReset}>Сбросить</button></div>;
+}
+
+/** Фон раздела: фото владельца с затемнением (настройка «Затемнение»), без фото — спокойный цвет */
+export function SectionBg({ url, mobileUrl }) {
+  if (!url && !mobileUrl) return <div class="page-bg page-bg-plain" />;
+  return (<div class="page-bg"><picture>{mobileUrl && <source media="(max-width: 700px)" srcSet={mobileUrl} />}<img src={url || mobileUrl} alt="" decoding="async" /></picture><div class="page-bg-dim" /></div>);
+}
+export const Bg = SectionBg;
 
 export function Header({ title, back, right }) {
   return (
@@ -139,7 +205,30 @@ export function toast(text, tone = 'ok') {
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<i>$2</i>').replace(/\[(.+?)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-export function mdToHtml(md = '') {
+/** Якорь заголовка: одинаковые заголовки получают суффикс */
+export function slug(t, used) {
+  let b = String(t).toLowerCase().replace(/[*_`]/g, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'h';
+  if (used) { const n = used.get(b) || 0; used.set(b, n + 1); if (n) b = `${b}-${n}`; }
+  return b;
+}
+/** Оглавление из заголовков Markdown (## и ###) — ссылки на якоря в тексте */
+export function headingsOf(md = '') {
+  const used = new Map(), out = [];
+  for (const line of String(md).split(/\r?\n/)) { const m = /^(#{1,4})\s+(.*)/.exec(line); if (m) { const id = slug(m[2], used); if (m[1].length >= 2 && m[1].length <= 3) out.push({ level: m[1].length, id: `h-${id}`, title: m[2].replace(/[*_`]/g, '') }); } }
+  return out;
+}
+export function Toc({ md, title = 'Содержание' }) {
+  const hs = headingsOf(md);
+  if (hs.length < 3) return null;
+  const go = (e, id) => { e.preventDefault(); const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  return (
+    <details class="toc card" open={hs.length < 25}>
+      <summary>{title} <span class="muted small">({hs.length})</span></summary>
+      <ol>{hs.map((h) => <li key={h.id} class={`toc-l${h.level}`}><a href={`#${h.id}`} onClick={(e) => go(e, h.id)}>{h.title}</a></li>)}</ol>
+    </details>
+  );
+}
+export function mdToHtml(md = '', used = new Map()) {
   const out = []; let list = null; let table = null;
   const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
   const closeTable = () => { if (table) { out.push('</tbody></table></div>'); table = null; } };
@@ -154,7 +243,7 @@ export function mdToHtml(md = '') {
     }
     closeTable();
     if ((m = /^>\s?(.*)/.exec(line))) { close(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
-    else if ((m = /^(#{1,4})\s+(.*)/.exec(line))) { close(); const l = Math.min(m[1].length + 1, 5); out.push(`<h${l}>${inline(m[2])}</h${l}>`); }
+    else if ((m = /^(#{1,4})\s+(.*)/.exec(line))) { close(); const l = Math.min(m[1].length + 1, 5); out.push(`<h${l} id="h-${slug(m[2], used)}">${inline(m[2])}</h${l}>`); }
     else if ((m = /^\s*[-*•]\s+(.*)/.exec(line))) { if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${inline(m[1])}</li>`); }
     else if ((m = /^\s*\d+[.)]\s+(.*)/.exec(line))) { if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${inline(m[1])}</li>`); }
     else if (!line.trim()) close();
@@ -173,7 +262,8 @@ export function Markdown({ text }) {
     else buf.push(line);
   }
   if (buf.length) parts.push(buf.join('\n'));
-  return <div class="md">{parts.map((p, i) => (typeof p === 'string' ? <div key={i} dangerouslySetInnerHTML={{ __html: mdToHtml(p) }} /> : <figure key={i} class="md-img"><MediaImg id={p.id} alt={p.alt} />{p.alt && <figcaption>{p.alt}</figcaption>}</figure>))}</div>;
+  const used = new Map(); // общий счётчик якорей на весь текст — совпадает с оглавлением
+  return <div class="md">{parts.map((p, i) => (typeof p === 'string' ? <div key={i} dangerouslySetInnerHTML={{ __html: mdToHtml(p, used) }} /> : <figure key={i} class="md-img"><MediaImg id={p.id} alt={p.alt} />{p.alt && <figcaption>{p.alt}</figcaption>}</figure>))}</div>;
 }
 
 export function useMediaUrl(id) {
@@ -183,7 +273,7 @@ export function useMediaUrl(id) {
 }
 export function MediaImg({ id, alt = '', ...p }) {
   const url = useMediaUrl(id);
-  return url ? <img src={url} alt={alt} loading="lazy" {...p} /> : <div class="img-ph" />;
+  return url ? <img src={url} alt={alt} loading="lazy" decoding="async" {...p} /> : <div class="img-ph" />;
 }
 
 /** Видео: файл с Яндекс Диска через воркер (редирект на прямую ссылку, перемотка) или внешняя ссылка (YouTube / VK / Rutube — встраиваются, прочие — кнопкой) */
@@ -264,3 +354,10 @@ export function FileUpload({ section, accept, onDone, label = 'Загрузит�
 
 export const DIFF = { easy: 'Лёгкий', medium: 'Средний', hard: 'Сложный' };
 export const ROLE_FB = { volunteer: 'Волонтёр', teamlead: 'Тимлидер', supervisor: 'Супервайзер', manager: 'Руководитель', admin: 'Администратор' };
+
+/** Источник эталона (владелец / ИИ) */
+export function RefSource({ body }) {
+  if (!body?.reference_source) return null;
+  const cls = body.reference_source === 'ai' ? 'badge badge-orange' : 'badge badge-blue';
+  return <><span class={cls}>{body.reference_source_label || body.reference_source}</span>{body.reference_note && <div class="muted small">{body.reference_note}</div>}</>;
+}

@@ -3,7 +3,9 @@
 // Формат body (JSON в question_versions.body) по типам:
 //  single   {text, options:[str], correct:int}
 //  multi    {text, options:[str], correct:[int], partial?:bool}
-//  text     {text, accepted:[str], case_sensitive?:bool}          слово / пропуск
+//  text     {text, accepted:[str], case_sensitive?:bool, fuzzy?:bool, ignore_spaces?:bool}  слово / пропуск
+//           норма сравнения: регистр, ё/е, лишние пробелы, кавычки, тире и точки не учитываются;
+//           fuzzy — допускается одна опечатка в ответах от 5 букв; ignore_spaces — пробелы не учитываются вовсе
 //  blanks   {text:"... ___ ... ___", blanks:[[str],[str]]}          несколько пропусков
 //  fragment {text, passage, accepted:[str]}                         найти фрагмент в тексте
 //  number   {text, unit?, value?, tolerance?, min?, max?}
@@ -33,8 +35,46 @@ export const norm = (s) =>
     .toLowerCase()
     .replace(/ё/g, 'е')
     .replace(/[\s\u00a0]+/g, ' ')
-    .replace(/[.,;:!?«»"'()]/g, '')
+    .replace(/[‐‑‒–—―-]+/g, ' ')
+    .replace(/[.,;:!?«»„“”"'()]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
+
+/** Расстояние Левенштейна (для допуска одной опечатки). */
+export function lev(a, b) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+/** Совпадает ли текстовый ответ с одним из допустимых по правилам вопроса. */
+export function textMatches(body, answer) {
+  const acc = body.accepted || [];
+  if (body.case_sensitive) return acc.some((x) => String(x).trim() === String(answer).trim());
+  const k = (v) => (body.ignore_spaces ? norm(v).replace(/ /g, '') : norm(v));
+  const a = k(answer);
+  return acc.some((x) => { const e = k(x); return e === a || (body.fuzzy && e.length >= 5 && lev(e, a) <= 1); });
+}
+
+/** Типы, которые проверяются без человека. Только их можно публиковать в футбольных тестах. */
+export const AUTO_TYPES = new Set(['single', 'multi', 'text', 'blanks', 'fragment', 'number', 'slider', 'order', 'point']);
+
+/** Правило времени: N выданных вопросов = N минут на всю попытку; для футбола — не позже закрытия теста. */
+export function attemptDeadline(n, closesAt = null, now = Date.now()) {
+  let t = now + Math.max(1, n) * 60_000;
+  if (closesAt) t = Math.min(t, Date.parse(closesAt));
+  return new Date(t).toISOString();
+}
+
+/** Проверка ключа на примерах ответов (для редактора): [{answer, ok, points}] */
+export function checkKey(type, body, examples, max = 1) {
+  return (examples || []).map((answer) => { const g = grade(type, body, answer, max); return { answer, points: g.auto, ok: g.auto >= max && max > 0, review: g.review, skipped: !!g.skipped }; });
+}
 
 const toNum = (v) => {
   if (v === null || v === undefined || v === '') return NaN;
@@ -74,17 +114,13 @@ export function grade(type, body, answer, max) {
     }
     case 'text':
     case 'fragment': {
-      const acc = body.accepted || [];
-      const ok = body.case_sensitive
-        ? acc.some((x) => String(x).trim() === String(answer).trim())
-        : acc.some((x) => norm(x) === norm(answer));
-      return { auto: ok ? max : 0, review: false };
+      return { auto: textMatches(body, answer) ? max : 0, review: false };
     }
     case 'blanks': {
       const blanks = body.blanks || [];
       if (!blanks.length) return { auto: 0, review: false };
       let ok = 0;
-      blanks.forEach((acc, i) => { if ((acc || []).some((x) => norm(x) === norm(answer[i]))) ok++; });
+      blanks.forEach((acc, i) => { if (textMatches({ ...body, accepted: acc || [], case_sensitive: false }, answer[i])) ok++; });
       return { auto: round((max * ok) / blanks.length), review: false };
     }
     case 'number': {
@@ -123,7 +159,7 @@ export function grade(type, body, answer, max) {
 /** Что показываем ученику до сдачи: без ключей, критериев и эталонов. */
 export function publicBody(type, body, seed = 1) {
   const b = { ...body };
-  for (const k of ['correct', 'accepted', 'tolerance', 'zone', 'criteria', 'reference', 'explanation', 'point_points', 'range', 'case_sensitive', 'partial']) delete b[k];
+  for (const k of ['correct', 'accepted', 'tolerance', 'zone', 'criteria', 'reference', 'explanation', 'point_points', 'range', 'case_sensitive', 'partial', 'fuzzy', 'ignore_spaces', 'verified', 'reference_source']) delete b[k];
   if (type === 'number') { delete b.value; delete b.min; delete b.max; }
   if (type === 'slider') delete b.value;
   if (type === 'blanks') { b.blank_count = (body.blanks || []).length; delete b.blanks; }

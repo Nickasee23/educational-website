@@ -5,6 +5,7 @@ import { documentsBase, documentPage, docRoleMap, docAccessibleFor, groupsAll, S
 import { crud } from './crud.js';
 import { saveQuestion, loadQuestions } from './questions.js';
 import { J, nowIso } from './util.js';
+import { mountTopics, topicsTree, relationsOf } from './topics.js';
 
 export const metroRoutes = new Hono();
 metroRoutes.use('*', requireAuth());
@@ -22,10 +23,13 @@ const has = (q, ...fields) => !q || fields.some((f) => norm(f).includes(q));
 metroRoutes.get('/documents', async (c) => {
   const u = c.get('user');
   const q = norm(c.req.query('q')), topic = c.req.query('topic');
-  const base = await documentsBase(c, modeOf(c));
-  const out = base.items.filter((d) => docAccessibleFor(u, base.roleMap, d.id) && (!topic || d.topic === topic) && has(q, d.title, d.code));
+  const [base, tree] = await Promise.all([documentsBase(c, modeOf(c)), topicsTree(c)]);
+  const tOf = {};
+  for (const t of tree) for (const id of t.items.document || []) (tOf[id] ||= []).push(t.id);
+  const out = base.items.filter((d) => docAccessibleFor(u, base.roleMap, d.id) && (!topic || d.topic === topic) && has(q, d.title, d.code)).map((d) => ({ ...d, topic_ids: tOf[d.id] || [] }));
   const topics = [...new Set(out.map((d) => d.topic).filter(Boolean))].sort();
-  return jsonEtag(c, { items: out, topics });
+  const equipment = [...new Set(out.map((d) => d.equipment).filter(Boolean))].sort();
+  return jsonEtag(c, { items: out, topics, equipment, tree: tree.map(({ items, ...t }) => t) });
 });
 
 metroRoutes.get('/documents/:id', async (c) => {
@@ -35,7 +39,8 @@ metroRoutes.get('/documents/:id', async (c) => {
   const page = await documentPage(c, id, edit);
   if (!page || (page.document.status !== 'published' && !edit)) return c.json({ error: 'Документ не найден или снят с публикации' }, 404);
   if (!docAccessibleFor(u, await docRoleMap(c), id)) return c.json({ error: 'Нет доступа к документу' }, 403);
-  return jsonEtag(c, page, { maxAge: 30 });
+  const relations = await cached(c, `rel:document:${id}`, () => relationsOf(c.env, 'document', id));
+  return jsonEtag(c, { ...page, relations: relations.filter((r) => r.status === 'published' || edit) }, { maxAge: 30 });
 });
 
 metroRoutes.get('/groups', async (c) => jsonEtag(c, { items: await groupsAll(c) }, { maxAge: 30 }));
@@ -63,15 +68,38 @@ metroRoutes.get('/tickets/:id/study', async (c) => {
 
 metroRoutes.get('/videos', async (c) => {
   const q = norm(c.req.query('q')), mode = modeOf(c);
-  const all = await cached(c, `videos:${mode}`, async () => (await c.env.DB.prepare(`SELECT * FROM videos WHERE section='metro' AND status ${STATUSES[mode]} ORDER BY topic, title`).all()).results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) })));
-  return jsonEtag(c, { items: all.filter((v) => has(q, v.title, v.topic, v.equipment)) }, { maxAge: 30 });
+  const [all, tree] = await Promise.all([
+    cached(c, `videos:${mode}`, async () => (await c.env.DB.prepare(`SELECT id, title, topic, subtopic, equipment, cover_media_id, doc_ids, status FROM videos WHERE section='metro' AND status ${STATUSES[mode]} ORDER BY topic, title`).all()).results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) }))),
+    topicsTree(c),
+  ]);
+  const tOf = {};
+  for (const t of tree) for (const id of t.items.video || []) (tOf[id] ||= []).push(t.id);
+  return jsonEtag(c, { items: all.filter((v) => has(q, v.title, v.topic, v.equipment, v.subtopic)).map((v) => ({ ...v, topic_ids: tOf[v.id] || [] })) }, { maxAge: 30 });
 });
 
-const memosAll = (c, mode) => cached(c, `memos:${mode}`, async () => (await c.env.DB.prepare(`SELECT m.*, d.code doc_code FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${STATUSES[mode]} ORDER BY m.id`).all()).results);
+// Страница просмотра: видео, описание, материалы темы (документы и другие видео), ручные связи
+metroRoutes.get('/videos/:id', async (c) => {
+  const id = Number(c.req.param('id')), mode = modeOf(c);
+  const data = await cached(c, `video:${id}:${mode}`, async () => {
+    const v = await c.env.DB.prepare(`SELECT id, title, topic, subtopic, equipment, media_id, external_url, cover_media_id, description, doc_ids FROM videos WHERE id=? AND section='metro' AND status ${STATUSES[mode]}`).bind(id).first();
+    if (!v) return null;
+    const docIds = J(v.doc_ids, []);
+    const [dr, vr] = await c.env.DB.batch([
+      c.env.DB.prepare("SELECT id, code, title FROM documents WHERE status='published' AND id IN (SELECT value FROM json_each(?)) ORDER BY sort, code").bind(JSON.stringify(docIds)),
+      c.env.DB.prepare("SELECT id, title, cover_media_id, topic FROM videos WHERE section='metro' AND status='published' AND id<>? AND topic IS ? ORDER BY title LIMIT 12").bind(id, v.topic),
+    ]);
+    return { video: { ...v, doc_ids: docIds }, documents: dr.results, same_topic: vr.results, relations: (await relationsOf(c.env, 'video', id)).filter((r) => r.status === 'published') };
+  });
+  if (!data) return c.json({ error: 'Видео не найдено' }, 404);
+  return jsonEtag(c, data, { maxAge: 30 });
+});
+
+const memosAll = (c, mode) => cached(c, `memos:${mode}`, async () => (await c.env.DB.prepare(`SELECT m.id, m.title, m.equipment, m.text, m.media_id, m.doc_id, m.source_ref, m.status, m.chapter, m.topic, m.sign, m.edition, m.sort, m.updated_at, d.code doc_code
+  FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${STATUSES[mode]} ORDER BY d.code, m.sort, m.id`).all()).results);
 metroRoutes.get('/memos', async (c) => {
   const q = norm(c.req.query('q'));
   // в списке текст памятки не нужен (только название/оборудование/документ) — по нему лишь ищем; сам текст отдаёт /memos/:id
-  const items = (await memosAll(c, modeOf(c))).filter((m) => has(q, m.title, m.equipment, m.text, m.doc_code)).map(({ text, ...m }) => m);
+  const items = (await memosAll(c, modeOf(c))).filter((m) => has(q, m.title, m.equipment, m.text, m.doc_code, m.chapter, m.topic, m.sign)).map(({ text, ...m }) => ({ ...m, excerpt: String(text || '').replace(/[#*>\-|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) }));
   return jsonEtag(c, { items }, { maxAge: 30 });
 });
 
@@ -84,23 +112,22 @@ metroRoutes.get('/memos/:id', async (c) => {
 
 // ===== Администрирование метро =====
 const E = 'metro.edit';
-crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'edition', 'original_media_id', 'source_note', 'status', 'sort', 'needs_review_note'], { perm: E, order: 'sort, code', search: ['code', 'title', 'topic'], lite: 'code, title',
+crud(metroRoutes, '/admin/documents', 'documents', ['code', 'title', 'topic', 'equipment', 'edition', 'original_media_id', 'source_note', 'status', 'sort', 'needs_review_note'], { perm: E, order: 'sort, code', search: ['code', 'title', 'topic'], lite: 'code, title', touch: true,
   after: async (c, r, b) => {
-    await c.env.DB.prepare('UPDATE documents SET updated_at=? WHERE id=?').bind(nowIso(), r.id).run();
+    // права по ролям и пометка о новой редакции — одним пакетом (раньше — оператор на каждую роль)
+    const stmts = [];
     if (Array.isArray(b.role_ids)) {
-      await c.env.DB.prepare('DELETE FROM doc_role_access WHERE document_id=?').bind(r.id).run();
-      for (const rid of b.role_ids) await c.env.DB.prepare('INSERT INTO doc_role_access (document_id, role_id) VALUES (?,?)').bind(r.id, rid).run();
+      stmts.push(c.env.DB.prepare('DELETE FROM doc_role_access WHERE document_id=?').bind(r.id));
+      stmts.push(c.env.DB.prepare('INSERT OR IGNORE INTO doc_role_access (document_id, role_id) SELECT ?, value FROM json_each(?)').bind(r.id, JSON.stringify(b.role_ids.map(Number))));
     }
-    // новая редакция оригинала → отметить связанные материалы для пересмотра
-    if (b.new_edition) {
-      const note = `Загружена новая редакция (${b.edition || ''}). Пересмотрите лекцию, конспект, вопросы, памятки и билеты, ссылающиеся на документ.`;
-      await c.env.DB.prepare('UPDATE documents SET needs_review_note=? WHERE id=?').bind(note, r.id).run();
-    }
+    if (b.new_edition) stmts.push(c.env.DB.prepare('UPDATE documents SET needs_review_note=? WHERE id=?').bind(`Загружена новая редакция (${b.edition || ''}). Пересмотрите лекцию, конспект, вопросы, памятки и билеты, ссылающиеся на документ.`, r.id));
+    if (stmts.length) await c.env.DB.batch(stmts);
   } });
 crud(metroRoutes, '/admin/groups', 'doc_groups', ['title', 'doc_ids'], { perm: E, jsonFields: ['doc_ids'], order: 'title', search: ['title'] });
 crud(metroRoutes, '/admin/tickets', 'tickets', ['number', 'title', 'note', 'status'], { perm: E, order: 'number', search: ['title', 'number'], lite: 'number, title' });
-crud(metroRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'equipment', 'media_id', 'external_url', 'doc_ids', 'status'], { perm: E, jsonFields: ['doc_ids'], where: "section='metro'", defaults: { section: 'metro' }, order: 'topic, title', search: ['title', 'topic', 'equipment'] });
-crud(metroRoutes, '/admin/memos', 'memos', ['title', 'equipment', 'text', 'media_id', 'doc_id', 'source_ref', 'status'], { perm: E, order: 'title', search: ['title', 'equipment'] });
+crud(metroRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'subtopic', 'description', 'equipment', 'media_id', 'cover_media_id', 'external_url', 'doc_ids', 'status'], { perm: E, jsonFields: ['doc_ids'], where: "section='metro'", defaults: { section: 'metro' }, order: 'topic, title', search: ['title', 'topic', 'equipment'] });
+crud(metroRoutes, '/admin/memos', 'memos', ['title', 'equipment', 'text', 'media_id', 'doc_id', 'source_ref', 'chapter', 'topic', 'sign', 'edition', 'sort', 'status'], { perm: E, order: 'doc_id, sort, title', search: ['title', 'equipment', 'chapter', 'topic'], touch: true,
+  listCols: 'id, title, equipment, media_id, doc_id, source_ref, chapter, topic, sign, edition, sort, status, updated_at' });
 
 metroRoutes.put('/admin/documents/:id/materials/:kind', requirePerm(E), async (c) => {
   const id = Number(c.req.param('id')), kind = c.req.param('kind');
@@ -112,6 +139,8 @@ metroRoutes.put('/admin/documents/:id/materials/:kind', requirePerm(E), async (c
     .bind(id, kind, content || '', status || 'draft', nowIso()).run();
   return c.json({ ok: true });
 });
+
+mountTopics(metroRoutes);
 
 // Импорт пакета (формат описан в README, раздел «Формат импорта»)
 metroRoutes.post('/admin/import', requirePerm(E), async (c) => c.json(await importBundle(c.env, await c.req.json())));
@@ -165,10 +194,11 @@ export async function importBundle(env, bundle) {
     if (!m.title) continue;
     const docId = m.doc_code ? docIdByCode[m.doc_code] || null : null;
     const ex = await env.DB.prepare('SELECT id FROM memos WHERE title=?').bind(m.title).first();
-    if (ex) await env.DB.prepare('UPDATE memos SET equipment=?, text=?, media_id=COALESCE(?, media_id), doc_id=?, source_ref=?, status=? WHERE id=?')
-      .bind(m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ex.id).run();
-    else await env.DB.prepare('INSERT INTO memos (title, equipment, text, media_id, doc_id, source_ref, status) VALUES (?,?,?,?,?,?,?)')
-      .bind(m.title, m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published').run();
+    const extra = [m.chapter || null, m.topic || null, m.sign || null, m.edition || null, Number(m.sort) || 0, nowIso()];
+    if (ex) await env.DB.prepare('UPDATE memos SET equipment=?, text=?, media_id=COALESCE(?, media_id), doc_id=?, source_ref=?, status=?, chapter=?, topic=?, sign=?, edition=?, sort=?, updated_at=? WHERE id=?')
+      .bind(m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ...extra, ex.id).run();
+    else await env.DB.prepare('INSERT INTO memos (title, equipment, text, media_id, doc_id, source_ref, status, chapter, topic, sign, edition, sort, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(m.title, m.equipment || null, m.text || null, m.media_id || null, docId, m.source_ref || null, m.status || 'published', ...extra).run();
     report.memos++;
   }
   for (const v of bundle.videos || []) {
@@ -180,6 +210,26 @@ export async function importBundle(env, bundle) {
     else await env.DB.prepare("INSERT INTO videos (section, title, topic, equipment, media_id, external_url, doc_ids, status) VALUES ('metro',?,?,?,?,?,?,?)")
       .bind(v.title, v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published').run();
     report.videos++;
+  }
+  // темы: [{title, parent, description, missing_sources, sort, codes:[код документа], videos:[название видео], memos:[название памятки]}]
+  if (Array.isArray(bundle.topics)) {
+    const { results: vids } = await env.DB.prepare("SELECT id, title FROM videos WHERE section='metro'").all();
+    const { results: mems } = await env.DB.prepare('SELECT id, title FROM memos').all();
+    const vid = Object.fromEntries(vids.map((v) => [v.title, v.id])), mem = Object.fromEntries(mems.map((m) => [m.title, m.id]));
+    const tid = {};
+    for (const [i, t] of bundle.topics.entries()) {
+      const parent = t.parent ? tid[t.parent] ?? (await env.DB.prepare("SELECT id FROM topics WHERE section='metro' AND title=?").bind(t.parent).first())?.id ?? null : null;
+      const ex = await env.DB.prepare("SELECT id FROM topics WHERE section='metro' AND title=? AND parent_id IS ?").bind(t.title, parent).first();
+      const id = ex ? ex.id : (await env.DB.prepare("INSERT INTO topics (section, parent_id, title, description, missing_sources, sort) VALUES ('metro',?,?,?,?,?) RETURNING id").bind(parent, t.title, t.description || null, t.missing_sources || null, t.sort ?? i).first()).id;
+      if (ex) await env.DB.prepare('UPDATE topics SET description=?, missing_sources=?, sort=? WHERE id=?').bind(t.description || null, t.missing_sources || null, t.sort ?? i, id).run();
+      tid[t.title] = id;
+      const items = [...(t.codes || []).map((c) => ['document', docIdByCode[c]]), ...(t.videos || []).map((v) => ['video', vid[v]]), ...(t.memos || []).map((m) => ['memo', mem[m]])].filter((x) => x[1]);
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM topic_items WHERE topic_id=?').bind(id),
+        env.DB.prepare("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT ?, json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?)").bind(id, JSON.stringify(items)),
+      ]);
+      report.topics = (report.topics || 0) + 1;
+    }
   }
   // снять с публикации вопросы документа, которых больше нет в пакете (ключи изменились или вопрос удалён)
   for (const p of bundle.prune || []) {

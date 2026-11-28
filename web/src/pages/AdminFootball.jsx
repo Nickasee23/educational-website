@@ -3,9 +3,11 @@ import { api, downloadBlob } from '../api.js';
 import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, StatusBadge, toast, navigate, fmtDate, toEkbInput, fromEkbInput, ROLE_FB, DIFF } from '../ui.jsx';
 import { CrudTable, FormFields } from './AdminCore.jsx';
 import { QuestionBuilder } from './AdminMetro.jsx';
-import { PositionSummary } from './Football.jsx';
+import { ReportView } from './Football.jsx';
 
 const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
+const AUD = (mOpts, pOpts) => ({ key: 'audience', label: 'Адресаты: матчи и позиции', type: 'audience', mOpts, pOpts });
+const AUD_COL = [{ label: 'Адресаты', render: (it) => <span class="small">{(it.audience || []).map((a) => `${a.match_title}: ${a.position_title}`).join('; ') || <span class="error-text">нет — черновик</span>}</span> }];
 const STATUS = { key: 'status', label: 'Статус', type: 'status' };
 
 export function AdminFootball({ tab = 'matches' }) {
@@ -23,13 +25,15 @@ export function AdminFootball({ tab = 'matches' }) {
         <ImportMatches onDone={matches.reload} /></>}
       {tab === 'positions' && <CrudTable title="Справочник позиций" path="/api/football/admin/positions" onSaved={positions.reload} fields={[{ key: 'title', label: 'Позиция' }, { key: 'sort', label: 'Порядок', type: 'number' }]} />}
       {tab === 'assignments' && <Assignments mOpts={mOpts} pOpts={pOpts} />}
-      {tab === 'announcements' && <CrudTable title="Публикации «Информация» (без матча или аудитории — остаётся черновиком)" path="/api/football/admin/announcements" newDefaults={{ status: 'draft', media_ids: [], links: [], position_ids: [] }}
-        fields={[{ key: 'title', label: 'Заголовок' }, { key: 'match_id', label: 'Матч', type: 'select', options: mOpts }, { key: 'all_positions', label: 'Все позиции этого матча', type: 'checkbox' },
-          { key: 'position_ids', label: 'Позиции (если не «все»)', type: 'multiselect', options: pOpts, list: false }, { key: 'body', label: 'Текст', type: 'markdown' },
+      {tab === 'announcements' && <CrudTable title="Публикации «Информация» (без адресатов — остаётся черновиком)" path="/api/football/admin/announcements" newDefaults={{ status: 'draft', media_ids: [], links: [], audience: [] }} extraCols={AUD_COL}
+        fields={[{ key: 'title', label: 'Заголовок' }, AUD(mOpts, pOpts), { key: 'body', label: 'Текст', type: 'markdown' },
           { key: 'media_ids_one', label: 'Файл (схема, ДРО…)', type: 'media', section: 'football' }, { key: 'links_text', label: 'Ссылки (по одной на строку)', type: 'textarea', rows: 2 }, STATUS, SAMPLE]}
         transform={(x) => ({ ...x, media_ids: x.media_ids_one ? [...new Set([...(x.media_ids || []), x.media_ids_one])] : x.media_ids || [], links: x.links_text !== undefined ? x.links_text.split('\n').map((s) => s.trim()).filter(Boolean) : x.links })} />}
-      {tab === 'lessons' && <CrudTable title="Уроки" path="/api/football/admin/lessons" newDefaults={{ status: 'published' }} fields={[{ key: 'title', label: 'Название' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'goal', label: 'Цель' }, { key: 'body', label: 'Текст', type: 'markdown' }, STATUS, SAMPLE]} />}
-      {tab === 'videos' && <CrudTable title="Видеотека футбола" path="/api/football/admin/videos" newDefaults={{ status: 'published' }} fields={[{ key: 'title', label: 'Название' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'media_id', label: 'Файл видео', type: 'media', section: 'football', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс)' }, STATUS, SAMPLE]} />}
+      {tab === 'lessons' && <CrudTable title="Уроки (открываются отдельной страницей)" path="/api/football/admin/lessons" newDefaults={{ status: 'published', audience: [], media_ids: [] }} extraCols={AUD_COL} loadFull
+        fields={[{ key: 'title', label: 'Название' }, AUD(mOpts, pOpts), { key: 'goal', label: 'Цель' }, { key: 'body', label: 'Текст', type: 'markdown', rows: 14 }, { key: 'media_ids', label: 'Изображения к уроку', type: 'images', section: 'football' }, { key: 'video_id', label: 'Видео к уроку (id из видеотеки)', type: 'number', list: false }, STATUS, SAMPLE]} />}
+      {tab === 'videos' && <CrudTable title="Видеотека футбола" path="/api/football/admin/videos" newDefaults={{ status: 'published', audience: [] }} extraCols={AUD_COL}
+        fields={[{ key: 'title', label: 'Название' }, AUD(mOpts, pOpts), { key: 'topic', label: 'Тема' }, { key: 'subtopic', label: 'Подтема', list: false }, { key: 'cover_media_id', label: 'Обложка (16:9; без обложки — пиктограмма)', type: 'image', section: 'football' }, { key: 'description', label: 'Описание', type: 'textarea', rows: 3 },
+          { key: 'media_id', label: 'Файл видео', type: 'media', section: 'football', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс)' }, STATUS, SAMPLE]} />}
       {tab === 'faq' && <CrudTable title="Вопросы и ответы" path="/api/football/admin/faq" fields={[{ key: 'question', label: 'Вопрос' }, { key: 'answer', label: 'Ответ', type: 'textarea' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'sort', label: 'Порядок', type: 'number' }, SAMPLE]} />}
       {tab === 'questions' && <QuestionBuilder section="football" />}
       {tab === 'tests' && <Tests mOpts={mOpts} pOpts={pOpts} />}
@@ -101,13 +105,14 @@ function Tests({ mOpts, pOpts }) {
   const setC = (patch) => setEdit({ ...edit, config: { ...cfg, ...patch } });
   return (
     <div>
-      <div class="row"><h3 class="grow">Тесты (ровно 20 вопросов в попытке)</h3><Btn onClick={() => setEdit({ title: '', status: 'draft', config: { count: 20, pass_pct: 70, level: 'easy', difficulty: 'easy', position_ids: [] } })}>Создать тест</Btn></div>
+      <div class="row"><h3 class="grow">Тесты</h3>{r.data?.pool && <span class="muted small">Автопроверяемых вопросов в банке: {r.data.pool.total} (лёгких {r.data.pool.easy || 0}, средних {r.data.pool.medium || 0}, сложных {r.data.pool.hard || 0})</span>}<Btn onClick={() => setEdit({ title: '', status: 'draft', config: { count: 20, pass_pct: 70, level: 'easy', difficulty: 'easy', position_ids: [] } })}>Создать тест</Btn></div>
       {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
       {r.data?.items.map((t) => (
         <Card key={t.id}>
           <div class="row wrap"><b class="grow">{t.title}</b> {t.is_sample ? <Badge tone="orange">Пример</Badge> : null} <StatusBadge status={t.status} />
-            <span class={t.pool_size < 20 ? 'error-text' : 'muted'}>банк: {t.pool_size}{t.pool_size < 20 ? ` (не хватает ${20 - t.pool_size})` : ''}</span></div>
-          <div class="muted small">{mOpts.find((m) => m[0] === t.config.match_id)?.[1]} · позиции: {(t.config.position_ids || []).map((p) => pOpts.find((x) => x[0] === p)?.[1]).join(', ')} · уровень: {DIFF[t.config.level]} · порог {t.config.pass_pct}% · {t.config.manual ? 'ручной старт' : `окно ${fmtDate(t.config.opens_at)} – ${fmtDate(t.config.closes_at)}`}</div>
+            <span class="muted">v{t.version || 1}</span>
+            <span class={t.pool_size < (t.config.count || 20) ? 'error-text' : 'muted'}>банк: {t.pool_size}{t.pool_size < (t.config.count || 20) ? ` (не хватает ${(t.config.count || 20) - t.pool_size})` : ''}</span></div>
+          <div class="muted small">{mOpts.find((m) => m[0] === t.config.match_id)?.[1]} · позиции: {(t.config.position_ids || []).map((p) => pOpts.find((x) => x[0] === p)?.[1]).join(', ')} · {t.config.count || 20} вопр. / {t.config.count || 20} мин · уровень: {DIFF[t.config.difficulty || t.config.level] || 'любой'} · порог {t.config.pass_pct}% · {t.config.manual ? 'ручной старт' : `окно ${fmtDate(t.config.opens_at)} – ${fmtDate(t.config.closes_at)}`}</div>
           <div class="row wrap">
             <Btn kind="ghost" onClick={() => setEdit(structuredClone(t))}>Изменить</Btn>
             <Btn kind="ghost" onClick={() => manual(t, 'open')}>Открыть вручную</Btn><Btn kind="ghost" onClick={() => manual(t, 'close')}>Закрыть</Btn>
@@ -117,12 +122,18 @@ function Tests({ mOpts, pOpts }) {
           </div>
         </Card>))}
       {r.data && !r.data.items.length && <Empty>Тестов пока нет</Empty>}
-      {sum && <Modal title={`Сводка: ${sum.test.title}`} onClose={() => setSum(null)} wide>{sum.positions.map((p) => <PositionSummary key={p.position.id} p={p} passPct={sum.test.pass_pct} />)}</Modal>}
+      {sum && <Modal title={`Сводка: ${sum.test.title}`} onClose={() => setSum(null)} wide><ReportView s={sum} /></Modal>}
       {edit && <Modal title={edit.id ? 'Тест' : 'Новый тест'} onClose={() => setEdit(null)} wide>
         <FormFields value={edit} onChange={setEdit} fields={[{ key: 'title', label: 'Название' }, { key: 'status', label: 'Статус', type: 'select', options: [['draft', 'Черновик'], ['published', 'Опубликован'], ['closed', 'Закрыт']] }, SAMPLE]} />
         <FormFields value={cfg} onChange={(c) => setEdit({ ...edit, config: c })} fields={[{ key: 'match_id', label: 'Матч', type: 'select', options: mOpts }, { key: 'position_ids', label: 'Позиции', type: 'multiselect', options: pOpts },
           { key: 'pass_pct', label: 'Проходной порог, %', type: 'number' }]} />
-        <Field label="Уровень (берутся вопросы этой сложности)"><select value={cfg.level} onChange={(e) => setC({ level: e.target.value, difficulty: e.target.value })}>{Object.entries(DIFF).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <div class="row wrap">
+          <Field label="Вопросов в попытке" hint={`= ${cfg.count || 20} мин на попытку`}><input type="number" min="1" max="100" value={cfg.count ?? 20} onInput={(e) => setC({ count: Number(e.target.value) })} style="width:110px" /></Field>
+          <Field label="Сложность вопросов"><select value={cfg.difficulty || ''} onChange={(e) => setC({ level: e.target.value, difficulty: e.target.value })}><option value="">Любая</option>{Object.entries(DIFF).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+          <Field label="Оформление теста"><select value={cfg.theme || ''} onChange={(e) => setC({ theme: e.target.value })}><option value="">Как на сайте</option><option value="blue">Синий</option><option value="light">Светлый</option><option value="photo">Фотография</option></select></Field>
+        </div>
+        <Field label="Вес вопроса по сложности (баллы)" hint="Пусто — по баллам самого вопроса"><div class="row">{Object.entries(DIFF).map(([k, v]) => <label key={k} class="row small">{v}<input type="number" min="0" step="0.5" style="width:80px" value={cfg.weights?.[k] ?? ''} onInput={(e) => setC({ weights: { ...(cfg.weights || {}), [k]: e.target.value === '' ? undefined : Number(e.target.value) } })} /></label>)}</div></Field>
+        <p class="muted small">Ключи ответов и допустимые варианты (список, диапазон, правило, регистр, пробелы, опечатки) редактируются в «Банке вопросов»; там же можно проверить ключ на примерах. В тест попадают только автопроверяемые вопросы — результат участник видит сразу. Любое изменение настроек увеличивает версию теста (она указывается в отчёте).</p>
         <Field label="Старт"><select value={cfg.manual ? 'manual' : 'auto'} onChange={(e) => setC({ manual: e.target.value === 'manual' })}><option value="auto">Автоматически по окну (Екатеринбург)</option><option value="manual">Вручную — кнопкой «Открыть»</option></select></Field>
         {!cfg.manual && <FormFields value={cfg} onChange={(c) => setEdit({ ...edit, config: c })} fields={[{ key: 'opens_at', label: 'Открытие', type: 'datetime' }, { key: 'closes_at', label: 'Закрытие', type: 'datetime' }]} />}
         <p class="muted small">Правило на границе закрытия: введённые ответы сохраняются, пустые отмечаются пропущенными. Повторная попытка: участник получает сначала вопросы, которых ещё не видел.</p>

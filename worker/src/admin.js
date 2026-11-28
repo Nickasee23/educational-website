@@ -27,32 +27,46 @@ export const PERMISSIONS = {
 
 // ===== публичные настройки (нужны до входа: название, фон экрана входа) =====
 export const settingsPublic = new Hono();
-settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', () => readSettings(c)), { maxAge: 30 }));
+// Источники фото (photo_credits) обычным пользователям не показываются: они есть только в админке (GET /api/admin/settings) и в данных.
+settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; return s; }), { maxAge: 30 }));
 
+export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library'];
 export async function readSettings(c) {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all();
   const s = Object.fromEntries(results.map((r) => [r.key, J(r.value, {})]));
   delete s.email;
-  const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image)].filter((x) => Number(x) > 0).map(Number);
+  if (!Array.isArray(s.metro_blocks)) s.metro_blocks = [];
+  const blocks = s.metro_blocks.filter((b) => b && b.enabled !== false);
+  const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image), ...s.metro_blocks.map((b) => b.media_id)].filter((x) => Number(x) > 0).map(Number);
   const rows = new Map();
   if (ids.length) {
-    const { results: ms } = await c.env.DB.prepare(`SELECT * FROM media WHERE id IN (${[...new Set(ids)].join(',')})`).all();
+    const { results: ms } = await c.env.DB.prepare('SELECT id, storage_key, visibility FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...new Set(ids)])).all();
     for (const m of ms) rows.set(m.id, await mediaHref(c, m));
   }
   const url = (id) => rows.get(Number(id)) || null;
   s.image_urls = Object.fromEntries(Object.entries(s.images || {}).map(([k, v]) => [k, url(v)]));
-  for (const group of Object.values(s.tiles || {})) for (const t of group) t.image_url = url(t.image);
+  for (const group of Object.values(s.tiles || {})) if (Array.isArray(group)) for (const t of group) t.image_url = url(t.image);
+  s.metro_blocks = s.metro_blocks.map((b) => ({ ...b, media_url: url(b.media_id) }));
+  s.metro_blocks_active = blocks.length;
+  delete s.photo_library;
   return s;
 }
+
+// Полные настройки для админки (включая источники фото и библиотеку фото)
+
 
 export const adminRoutes = new Hono();
 adminRoutes.use('*', requireAuth());
 
+adminRoutes.get('/settings', requirePerm('admin.design'), async (c) => {
+  const [s, raw] = await Promise.all([readSettings(c), c.env.DB.prepare("SELECT value FROM settings WHERE key='photo_library'").first()]);
+  return c.json({ ...s, photo_library: J(raw?.value, []) });
+});
 adminRoutes.put('/settings/:key', requirePerm('admin.design'), async (c) => {
   const key = c.req.param('key');
-  if (!['site', 'images', 'tiles'].includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
+  if (!SETTING_KEYS.includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
   const value = await c.req.json();
-  if (key === 'images' || key === 'tiles') await makeReferencedPublic(c.env, value);
+  if (key === 'images' || key === 'tiles' || key === 'metro_blocks') await makeReferencedPublic(c.env, value);
   await c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, JSON.stringify(value)).run();
   return c.json(await readSettings(c)); // свежие данные в ответ владельцу; версия контента поднимется после ответа (cache.js)
 });
@@ -62,19 +76,20 @@ adminRoutes.post('/cache/bump', requirePerm('admin.design', 'admin.users', 'metr
 async function makeReferencedPublic(env, value) {
   // изображения оформления видны до входа, поэтому делаем их публичными
   const ids = [];
-  for (const v of Object.values(value || {})) {
-    if (Number.isInteger(v)) ids.push(v);
-    else if (Array.isArray(v)) v.forEach((t) => Number.isInteger(t?.image) && ids.push(t.image));
-  }
-  for (const id of ids) await env.DB.prepare("UPDATE media SET visibility='public' WHERE id=? AND kind='image'").bind(id).run();
+  const walk = (v) => { if (Number.isInteger(v)) ids.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { for (const k of ['image', 'media_id']) if (Number.isInteger(v[k])) ids.push(v[k]); if (!('image' in v) && !('media_id' in v)) Object.values(v).forEach(walk); } };
+  walk(value);
+  // одним оператором (раньше — по оператору на картинку). Видео/аудио оформления тоже публичные: они видны до входа и на главной.
+  if (ids.length) await env.DB.prepare("UPDATE media SET visibility='public' WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('image','video','file') AND IFNULL(section,'') NOT IN ('avatar')").bind(JSON.stringify(ids)).run();
 }
 
 // ===== роли и права =====
 adminRoutes.get('/roles', async (c) => {
-  const { results: roles } = await c.env.DB.prepare('SELECT * FROM roles ORDER BY section, id').all();
-  const { results: perms } = await c.env.DB.prepare('SELECT * FROM role_permissions').all();
-  for (const r of roles) r.perms = perms.filter((p) => p.role_id === r.id).map((p) => p.perm);
-  return c.json({ roles, permissions: PERMISSIONS });
+  // общий справочник — в кэше, пересчитывается при изменении (одним пакетом)
+  const roles = await cached(c, 'roles', async () => {
+    const [rr, pr] = await c.env.DB.batch([c.env.DB.prepare('SELECT id, section, code, title, system FROM roles ORDER BY section, id'), c.env.DB.prepare('SELECT role_id, perm FROM role_permissions')]);
+    return rr.results.map((r) => ({ ...r, perms: pr.results.filter((p) => p.role_id === r.id).map((p) => p.perm) }));
+  });
+  return jsonEtag(c, { roles, permissions: PERMISSIONS }, { maxAge: 30 });
 });
 adminRoutes.post('/roles', requirePerm('admin.users'), async (c) => {
   const { section, title, perms = [] } = await c.req.json();
@@ -123,12 +138,16 @@ adminRoutes.get('/users', requirePerm('admin.users', 'football.assign'), async (
 
 adminRoutes.get('/users/:id', requirePerm('admin.users'), async (c) => {
   const id = Number(c.req.param('id'));
-  const u = await c.env.DB.prepare('SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at FROM users WHERE id=?').bind(id).first();
+  // карточка, роли, назначения и попытки — одним пакетом (раньше — 4 обращения к D1)
+  const [ur, rr, ar, tr] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, first_name, position, org, city, about, avatar_media_id, created_at FROM users WHERE id=?').bind(id),
+    c.env.DB.prepare('SELECT ur.role_id, ur.expires_at, r.title, r.section FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?').bind(id),
+    c.env.DB.prepare('SELECT a.id, a.match_id, a.position_id, a.role, a.starts_at, a.ends_at, m.title match_title, p.title position_title FROM assignments a JOIN matches m ON m.id=a.match_id JOIN positions p ON p.id=a.position_id WHERE a.user_id=? ORDER BY a.starts_at DESC').bind(id),
+    c.env.DB.prepare('SELECT id, title, section, status, score, max_score, started_at, submitted_at FROM attempts WHERE user_id=? ORDER BY id DESC LIMIT 200').bind(id),
+  ]);
+  const u = ur.results[0];
   if (!u) return c.json({ error: 'Не найден' }, 404);
-  u.roles = (await c.env.DB.prepare('SELECT ur.role_id, ur.expires_at, r.title, r.section FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?').bind(id).all()).results;
-  u.assignments = (await c.env.DB.prepare('SELECT a.*, m.title match_title, p.title position_title FROM assignments a JOIN matches m ON m.id=a.match_id JOIN positions p ON p.id=a.position_id WHERE a.user_id=? ORDER BY a.starts_at DESC').bind(id).all()).results;
-  u.attempts = (await c.env.DB.prepare('SELECT id, title, section, status, score, max_score, started_at, submitted_at FROM attempts WHERE user_id=? ORDER BY id DESC LIMIT 200').bind(id).all()).results;
-  return c.json({ user: u });
+  return c.json({ user: { ...u, roles: rr.results, assignments: ar.results, attempts: tr.results } });
 });
 
 async function validateUser(env, body, id = null) {
@@ -182,6 +201,26 @@ adminRoutes.post('/users/:id/reset-password', requirePerm('admin.users'), async 
   await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=1, updated_at=? WHERE id=?').bind(await hashPassword(password), nowIso(), id).run();
   await audit(c, 'user.reset_password', { id });
   return c.json({ initial_password: password });
+});
+
+// Удаление учётной записи (только главный администратор; себя и других главных администраторов удалить нельзя).
+adminRoutes.delete('/users/:id', requirePerm('admin.users'), async (c) => {
+  const me = c.get('user');
+  const id = Number(c.req.param('id'));
+  if (!me.is_owner) return c.json({ error: 'Удалять учётные записи может только главный администратор' }, 403);
+  const t = await c.env.DB.prepare('SELECT id, is_owner, full_name, login FROM users WHERE id=?').bind(id).first();
+  if (!t) return c.json({ ok: true });
+  if (t.is_owner || t.id === me.id) return c.json({ error: 'Эту учётную запись удалить нельзя' }, 400);
+  const { results: av } = await c.env.DB.prepare("SELECT storage_key FROM media WHERE section='avatar' AND created_by=?").bind(id).all();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM media WHERE section='avatar' AND created_by=?").bind(id),
+    c.env.DB.prepare('UPDATE media SET created_by=NULL WHERE created_by=?').bind(id),
+    c.env.DB.prepare('UPDATE attempt_items SET reviewed_by=NULL WHERE reviewed_by=?').bind(id),
+    c.env.DB.prepare('DELETE FROM users WHERE id=?').bind(id),
+    c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(me.id, 'user.delete', JSON.stringify({ id, login: t.login, at: nowIso() })),
+  ]);
+  for (const a of av) await c.env.KV.delete(String(a.storage_key).replace(/^kv:/, ''));
+  return c.json({ ok: true });
 });
 
 async function setUserRoles(env, userId, roles) {

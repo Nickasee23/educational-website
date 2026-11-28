@@ -1,76 +1,130 @@
-import { useState } from 'preact/hooks';
+import { useState, useMemo, useEffect } from 'preact/hooks';
 import { api, mediaUrl } from '../api.js';
 import { useApp, can } from '../app.jsx';
-import { Tiles, Bg, navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, StatusBadge, VideoPlayer, MediaImg, Icon, toast } from '../ui.jsx';
+import { Tiles, navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, StatusBadge, VideoPlayer, Icon, toast, Toc, ActiveFilters, DIFF, SectionBg } from '../ui.jsx';
 
+// ===== Главная метро: крупные стеклянные плитки + блоки владельца (видео, аудио, факт) =====
 export function MetroHome() {
   const { settings } = useApp();
+  const site = settings.site || {};
+  const blocks = (settings.metro_blocks || []).filter((b) => b.enabled !== false);
   return (
-    <div class="section-page">
-      <Bg url={settings.image_urls?.metro_bg} mobileUrl={settings.image_urls?.metro_bg_mobile} />
+    <div class="section-page metro-home">
+      <SectionBg url={settings.image_urls?.metro_bg} mobileUrl={settings.image_urls?.metro_bg_mobile} />
       <div class="container">
         <Header title="Метрополитен" back="/" />
-        <Tiles tiles={settings.tiles?.metro || []} onOpen={(t) => navigate('/metro/' + t.id)} />
+        <Tiles tiles={settings.tiles?.metro || []} layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} onOpen={(t) => navigate('/metro/' + t.id)} />
+        {blocks.length > 0 && <div class="blocks">{blocks.map((b) => <MetroBlock key={b.id} b={b} />)}</div>}
       </div>
     </div>
   );
 }
-
-export function Library() {
-  const [q, setQ] = useState(''), [topic, setTopic] = useState('');
-  const r = useAsync(() => api(`/api/metro/documents?q=${encodeURIComponent(q)}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}`), [q, topic]);
+export function MetroBlock({ b }) {
+  const icon = { video: 'play', audio: 'volume', fact: 'bulb' }[b.kind] || 'info';
   return (
-    <div class="container">
+    <div class="block glass">
+      <div class="block-head"><Icon name={icon} size={20} /><span class="block-topic">{b.topic || { video: 'Видео', audio: 'Аудио', fact: 'Факт' }[b.kind]}</span></div>
+      {b.kind === 'video' && (b.media_url ? <video class="video" src={b.media_url} controls preload="none" playsInline /> : b.url ? <VideoPlayer video={{ external_url: b.url }} /> : null)}
+      {b.kind === 'audio' && (b.media_url || b.url) && <audio class="block-audio" src={b.media_url || b.url} controls preload="none" />}
+      {b.caption && <div class="block-caption">{b.caption}</div>}
+      {b.text && <Markdown text={b.text} />}
+      {b.source && <div class="block-src">Источник: {b.source}</div>}
+    </div>
+  );
+}
+
+// ===== Библиотека: ровная колонка кодов, на узком экране — карточка (код над названием); фильтры и «Сбросить» =====
+const TYPES = [['lecture', 'Лекция'], ['summary', 'Конспект'], ['questions', 'Есть вопросы'], ['original', 'Есть оригинал']];
+export function Library() {
+  const { query } = useApp();
+  const [q, setQ] = useState(query.q || ''), [topic, setTopic] = useState(query.topic || ''), [sub, setSub] = useState(query.sub || ''), [type, setType] = useState(query.type || ''), [eq, setEq] = useState(query.eq || '');
+  const r = useAsync(() => api('/api/metro/documents'), []);
+  const tree = r.data?.tree || [];
+  const roots = tree.filter((t) => !t.parent_id), subs = tree.filter((t) => topic && t.parent_id === Number(topic));
+  const items = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (r.data?.items || []).filter((d) => {
+      if (s && !`${d.code} ${d.title} ${d.topic || ''}`.toLowerCase().includes(s)) return false;
+      if (sub) { if (!d.topic_ids.includes(Number(sub))) return false; }
+      else if (topic) { const ids = [Number(topic), ...tree.filter((t) => t.parent_id === Number(topic)).map((t) => t.id)]; if (!d.topic_ids.some((x) => ids.includes(x)) && d.topic !== tree.find((t) => t.id === Number(topic))?.title) return false; }
+      if (eq && d.equipment !== eq) return false;
+      if (type === 'lecture' && !String(d.materials || '').includes('lecture')) return false;
+      if (type === 'summary' && !String(d.materials || '').includes('summary')) return false;
+      if (type === 'questions' && !d.question_count) return false;
+      if (type === 'original' && !d.original_media_id) return false;
+      return true;
+    });
+  }, [r.data, q, topic, sub, type, eq]);
+  const reset = () => { setQ(''); setTopic(''); setSub(''); setType(''); setEq(''); };
+  const tTitle = (id) => tree.find((t) => t.id === Number(id))?.title;
+  const legacyTopics = !roots.length ? (r.data?.topics || []) : [];
+  return (
+    <div class="container wide">
       <Header title="Библиотека инструкций" back="/metro" />
       <div class="filters">
         <div class="search"><Icon name="search" size={18} /><input placeholder="Поиск по названию или обозначению" value={q} onInput={(e) => setQ(e.target.value)} /></div>
-        <select value={topic} onChange={(e) => setTopic(e.target.value)}><option value="">Все темы</option>{(r.data?.topics || []).map((t) => <option key={t}>{t}</option>)}</select>
+        {roots.length > 0 ? <select value={topic} onChange={(e) => { setTopic(e.target.value); setSub(''); }} aria-label="Тема"><option value="">Все темы</option>{roots.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
+          : <select value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Тема"><option value="">Все темы</option>{legacyTopics.map((t) => <option key={t}>{t}</option>)}</select>}
+        {subs.length > 0 && <select value={sub} onChange={(e) => setSub(e.target.value)} aria-label="Подтема"><option value="">Все подтемы</option>{subs.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>}
+        <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Тип материала"><option value="">Любой тип</option>{TYPES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+        {(r.data?.equipment || []).length > 0 && <select value={eq} onChange={(e) => setEq(e.target.value)} aria-label="Оборудование"><option value="">Любое оборудование</option>{r.data.equipment.map((x) => <option key={x}>{x}</option>)}</select>}
       </div>
+      <ActiveFilters onReset={reset} items={[
+        { label: 'Поиск', value: q, clear: () => setQ('') }, { label: 'Тема', value: topic, text: tTitle(topic) || topic, clear: () => { setTopic(''); setSub(''); } },
+        { label: 'Подтема', value: sub, text: tTitle(sub), clear: () => setSub('') }, { label: 'Тип', value: type, text: TYPES.find((x) => x[0] === type)?.[1], clear: () => setType('') }, { label: 'Оборудование', value: eq, clear: () => setEq('') }]} />
       {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
-      <div class="list">
-        {r.data?.items.map((d) => (
-          <a class="list-item" href={`#/metro/doc/${d.id}`} key={d.id}>
-            <span class="code">{d.code}</span>
-            <span class="grow"><b>{d.title}</b><br /><span class="muted">{[d.topic, d.edition].filter(Boolean).join(' · ')}</span></span>
-            <span class="muted small">{d.question_count} вопр.</span>
+      {r.data && <p class="muted small">Найдено: {items.length}</p>}
+      <div class="doc-table" role="list">
+        {items.map((d) => (
+          <a class="doc-row" role="listitem" href={`#/metro/doc/${d.id}`} key={d.id}>
+            <span class="doc-code">{d.code}</span>
+            <span class="doc-main"><b>{d.title}</b><span class="muted small">{[d.topic, d.equipment, d.edition].filter(Boolean).join(' · ')}</span></span>
+            <span class="doc-meta">{String(d.materials || '').includes('lecture') && <Badge tone="blue">лекция</Badge>}{String(d.materials || '').includes('summary') && <Badge tone="gray">конспект</Badge>}<span class="muted small nowrap">{d.question_count} вопр.</span></span>
           </a>
         ))}
-        {r.data && !r.data.items.length && <Empty>Документы не найдены</Empty>}
+        {r.data && !items.length && <Empty>Документы не найдены. <button class="btn btn-ghost" onClick={reset}>Сбросить фильтры</button></Empty>}
       </div>
     </div>
   );
 }
 
+const KIND_RU = { document: 'Документ', video: 'Видео', memo: 'Памятка', ticket: 'Билет', lesson: 'Урок' };
+const relHref = (r) => ({ document: `#/metro/doc/${r.item_id}`, video: `#/metro/video/${r.item_id}`, memo: `#/metro/memo/${r.item_id}`, ticket: `#/metro/ticket/${r.item_id}` }[r.kind] || '#/metro');
+
 export function DocPage({ id }) {
-  const { user } = useApp();
+  const { user, query } = useApp();
   const r = useAsync(() => api(`/api/metro/documents/${id}`), [id]);
-  const [tab, setTab] = useState('lecture');
+  const [tab, setTab] = useState(query.tab || 'lecture');
+  // переход к пункту лекции (?h=якорь): заголовок остаётся виден под верхней панелью (scroll-margin-top в стилях)
+  useEffect(() => { if (r.data && query.h) setTimeout(() => document.getElementById(query.h.startsWith('h-') ? query.h : `h-${query.h}`)?.scrollIntoView({ block: 'start' }), 60); }, [r.data]);
   if (r.loading) return <Loading />;
   if (r.error) return <div class="container"><Header title="Документ" back="/metro/library" /><ErrorBox error={r.error} /></div>;
-  const { document: d, lecture, summary, videos, memos, groups, question_count } = r.data;
+  const { document: d, lecture, summary, videos, memos, groups, question_count, relations = [] } = r.data;
   const start = async (kind, extra = {}) => { try { const a = await api('/api/tests/start', { method: 'POST', body: { kind, ...extra } }); navigate(`/attempt/${a.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
-  const open = async (dl) => { try { const u = await mediaUrl(d.original_media_id); window.open(dl ? u + '&download=1' : u, '_blank'); } catch (e) { toast(e.message, 'err'); } };
+  const open = async (dl) => { try { const u = await mediaUrl(d.original_media_id); window.open(dl ? u + (u.includes('?') ? '&' : '?') + 'download=1' : u, '_blank'); } catch (e) { toast(e.message, 'err'); } };
+  const text = tab === 'lecture' ? lecture?.content : summary?.content;
+  const n = Math.min(20, question_count);
   return (
     <div class="container">
       <Header title={d.code} back="/metro/library" right={can(user, 'metro.edit') && <a class="btn btn-ghost" href={`#/admin/metro/doc/${d.id}`}>Редактировать</a>} />
       <Card>
         <h2 class="doc-title">{d.title}</h2>
-        <p class="muted">{[d.topic, d.edition].filter(Boolean).join(' · ')} {d.status !== 'published' && <StatusBadge status={d.status} />}</p>
+        <p class="muted">{[d.topic, d.equipment, d.edition].filter(Boolean).join(' · ')} {d.status !== 'published' && <StatusBadge status={d.status} />}</p>
         {d.source_note && <p class="small muted">{d.source_note}</p>}
-        <div class="row">
-          {d.original_media_id ? <><Btn kind="secondary" onClick={() => open(false)}>Оригинал (просмотр)</Btn><Btn kind="ghost" onClick={() => open(true)}>Скачать</Btn></> : <Badge>Оригинал ещё не загружен</Badge>}
-          <Btn onClick={() => start('doc', { doc_id: d.id, count: 20 })} disabled={!question_count}>Короткий тест ({Math.min(20, question_count)})</Btn>
+        <div class="row wrap">
+          {d.original_media_id ? <><Btn kind="secondary" onClick={() => open(false)}>Оригинал (просмотр)</Btn><Btn kind="ghost" onClick={() => open(true)}><Icon name="download" size={18} /> Скачать оригинал</Btn></> : <Badge>Оригинал ещё не загружен</Badge>}
+          <Btn onClick={() => start('doc', { doc_id: d.id, count: 20 })} disabled={!question_count}>Короткий тест ({n} вопр. · {n} мин)</Btn>
         </div>
       </Card>
-      <div class="tabs">
-        {[['lecture', 'Лекция'], ['summary', 'Конспект']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}
-      </div>
-      <Card>{tab === 'lecture' ? (lecture?.content ? <Markdown text={lecture.content} /> : <Empty>Лекция готовится</Empty>) : summary?.content ? <Markdown text={summary.content} /> : <Empty>Конспект готовится</Empty>}</Card>
-      {(videos.length > 0 || memos.length > 0 || groups.length > 0) && <h3>Связанные материалы</h3>}
-      <div class="row wrap">
-        {groups.map((g) => <Btn kind="secondary" key={g.id} onClick={() => start('group', { group_id: g.id, count: 30 })}>Групповой тест: {g.title}</Btn>)}
-        {memos.map((m) => <a class="btn btn-secondary" key={m.id} href={`#/metro/memo/${m.id}`}>📄 {m.title}</a>)}
-        {videos.map((v) => <a class="btn btn-ghost" key={v.id} href={`#/metro/videos/${encodeURIComponent(v.title)}`}>▶ {v.title}</a>)}
+      <div class="tabs">{[['lecture', 'Лекция'], ['summary', 'Конспект']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+      {text && <Toc md={text} />}
+      <Card class="reading">{text ? <Markdown text={text} /> : <Empty>{tab === 'lecture' ? 'Лекция готовится' : 'Конспект готовится'}</Empty>}</Card>
+      {(videos.length > 0 || memos.length > 0 || groups.length > 0 || relations.length > 0) && <h3>Связанные материалы</h3>}
+      <div class="related">
+        {relations.map((x) => <a class="rel" key={`r${x.id}`} href={relHref(x)}><span class="badge badge-blue">{KIND_RU[x.kind]}</span> {x.title}</a>)}
+        {memos.map((m) => <a class="rel" key={`m${m.id}`} href={`#/metro/memo/${m.id}`}><span class="badge badge-gray">Памятка</span> {m.title}</a>)}
+        {videos.map((v) => <a class="rel" key={`v${v.id}`} href={`#/metro/video/${v.id}`}><span class="badge badge-gray">Видео</span> {v.title}</a>)}
+        {groups.map((g) => <button class="rel" key={`g${g.id}`} onClick={() => start('group', { group_id: g.id, count: 30 })}><span class="badge badge-green">Тест</span> Групповой тест: {g.title}</button>)}
       </div>
     </div>
   );
@@ -79,135 +133,35 @@ export function DocPage({ id }) {
 export function Testing() {
   const docs = useAsync(() => api('/api/metro/documents'), []);
   const groups = useAsync(() => api('/api/metro/groups'), []);
-  const [sel, setSel] = useState([]), [count, setCount] = useState(20), [diff, setDiff] = useState('');
+  const [sel, setSel] = useState([]), [count, setCount] = useState(20), [diff, setDiff] = useState(''), [q, setQ] = useState('');
   const start = async (body) => { try { const a = await api('/api/tests/start', { method: 'POST', body: { count, difficulty: diff || undefined, ...body } }); navigate(`/attempt/${a.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
+  const list = (docs.data?.items || []).filter((d) => !q || `${d.code} ${d.title}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <div class="container">
       <Header title="Тестирование по материалам" back="/metro" />
       <Card>
-        <p class="muted">Тесты метро открыты круглосуточно и без таймера. Ответы сохраняются автоматически — можно закрыть страницу и вернуться.</p>
+        <p class="muted">Время на попытку: <b>сколько вопросов — столько минут</b> (например, 20 вопросов — 20 минут). Оставшееся время видно во время теста; ответы сохраняются автоматически и переживают перезагрузку страницы. Когда время выходит, сохранённые ответы засчитываются и попытка завершается.</p>
         <div class="row wrap">
           <Field label="Число вопросов"><input type="number" min="1" max="300" value={count} onInput={(e) => setCount(e.target.value)} style="width:110px" /></Field>
-          <Field label="Сложность"><select value={diff} onChange={(e) => setDiff(e.target.value)}><option value="">Любая</option><option value="easy">Лёгкие</option><option value="medium">Средние</option><option value="hard">Сложные</option></select></Field>
+          <Field label="Сложность"><select value={diff} onChange={(e) => setDiff(e.target.value)}><option value="">Любая</option>{Object.entries(DIFF).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+          <div class="duration"><Icon name="clock" size={18} /> {Number(count) || 0} мин</div>
         </div>
         <Btn onClick={() => start({ kind: 'all' })}>Итоговый тест по всем материалам</Btn>
       </Card>
       {groups.data?.items.length > 0 && <><h3>Группы документов</h3><div class="row wrap">{groups.data.items.map((g) => <Btn kind="secondary" key={g.id} onClick={() => start({ kind: 'group', group_id: g.id })}>{g.title}</Btn>)}</div></>}
       <h3>Выбрать документы</h3>
+      <div class="search"><Icon name="search" size={18} /><input placeholder="Найти документ" value={q} onInput={(e) => setQ(e.target.value)} /></div>
       {docs.loading ? <Loading /> : <ErrorBox error={docs.error} />}
-      <div class="list">
-        {docs.data?.items.map((d) => (
-          <label class="list-item" key={d.id}>
-            <input type="checkbox" checked={sel.includes(d.id)} onChange={(e) => setSel(e.target.checked ? [...sel, d.id] : sel.filter((x) => x !== d.id))} />
-            <span class="code">{d.code}</span><span class="grow">{d.title}</span><span class="muted small">{d.question_count} вопр.</span>
-            <Btn kind="ghost" onClick={(e) => { e.preventDefault(); start({ kind: 'doc', doc_id: d.id }); }}>Тест</Btn>
+      <div class="doc-table">
+        {list.map((d) => (
+          <label class="doc-row" key={d.id}>
+            <span class="doc-code"><input type="checkbox" checked={sel.includes(d.id)} onChange={(e) => setSel(e.target.checked ? [...sel, d.id] : sel.filter((x) => x !== d.id))} /> {d.code}</span>
+            <span class="doc-main">{d.title}</span>
+            <span class="doc-meta"><span class="muted small nowrap">{d.question_count} вопр.</span><Btn kind="ghost" disabled={!d.question_count} onClick={(e) => { e.preventDefault(); start({ kind: 'doc', doc_id: d.id }); }}>Тест</Btn></span>
           </label>
         ))}
       </div>
-      <div class="sticky-actions"><Btn disabled={!sel.length} onClick={() => start({ kind: 'docs', doc_ids: sel })}>Тест по выбранным ({sel.length})</Btn></div>
+      <div class="sticky-actions"><Btn disabled={!sel.length} onClick={() => start({ kind: 'docs', doc_ids: sel })}>Тест по выбранным ({sel.length}) · {Number(count) || 0} мин</Btn></div>
     </div>
   );
-}
-
-export function Tickets() {
-  const r = useAsync(() => api('/api/metro/tickets'), []);
-  const start = async (body) => { try { const a = await api('/api/tests/start', { method: 'POST', body }); navigate(`/attempt/${a.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
-  return (
-    <div class="container">
-      <Header title="Подготовка к экзамену" back="/metro" right={<Btn onClick={() => start({ kind: 'random_ticket' })}>🎲 Случайный билет</Btn>} />
-      <p class="muted">«Изучить» — вопросы с эталонами и ссылками на пункты. «Проверить себя» — тест по билету. «Сдать» — эталон скрыт до отправки, развёрнутые ответы оценивает проверяющий.</p>
-      {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
-      <div class="ticket-grid">
-        {r.data?.items.map((t) => (
-          <Card key={t.id} class="ticket">
-            <b>{t.title}</b><span class="muted small">{t.question_count} вопросов</span>
-            <div class="row wrap">
-              <a class="btn btn-secondary" href={`#/metro/ticket/${t.id}`}>Изучить</a>
-              <Btn kind="ghost" onClick={() => start({ kind: 'ticket', ticket_id: t.id, mode: 'check' })}>Проверить себя</Btn>
-              <Btn kind="ghost" onClick={() => start({ kind: 'ticket', ticket_id: t.id, mode: 'exam' })}>Сдать</Btn>
-            </div>
-          </Card>
-        ))}
-      </div>
-      {r.data && !r.data.items.length && <Empty>Билеты ещё не загружены</Empty>}
-    </div>
-  );
-}
-
-export function TicketPage({ id }) {
-  const r = useAsync(() => api(`/api/metro/tickets/${id}/study`), [id]);
-  if (r.loading) return <Loading />;
-  if (r.error) return <div class="container"><ErrorBox error={r.error} /></div>;
-  return (
-    <div class="container">
-      <Header title={r.data.ticket.title} back="/metro/tickets" />
-      {r.data.ticket.note && <p class="muted small">{r.data.ticket.note}</p>}
-      {r.data.questions.map((q, i) => (
-        <Card key={q.id}>
-          <div class="src">{q.source_ref}{q.document_id && <> · <a href={`#/metro/doc/${q.document_id}`}>открыть документ</a></>}</div>
-          <h3>{i + 1}. {q.body.text}</h3>
-          {q.body.reference ? <div class="reference"><b>Эталон:</b> <RefSource body={q.body} /><Markdown text={q.body.reference} /></div> : <Empty>Эталон не заполнен</Empty>}
-          {q.body.image_media_id && <MediaImg id={q.body.image_media_id} class="q-img" />}
-        </Card>
-      ))}
-    </div>
-  );
-}
-
-export function MetroVideos({ q: q0 }) {
-  const [q, setQ] = useState(q0 || '');
-  const r = useAsync(() => api(`/api/metro/videos?q=${encodeURIComponent(q)}`), [q]);
-  return (
-    <div class="container">
-      <Header title="Видеотека" back="/metro" />
-      <div class="search"><Icon name="search" size={18} /><input placeholder="Название, тема, оборудование" value={q} onInput={(e) => setQ(e.target.value)} /></div>
-      {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
-      <div class="video-grid">{r.data?.items.map((v) => <Card key={v.id}><VideoPlayer video={v} /><b>{v.title}</b><div class="muted small">{[v.topic, v.equipment].filter(Boolean).join(' · ')}</div></Card>)}</div>
-      {r.data && !r.data.items.length && <Empty>Видео пока нет</Empty>}
-    </div>
-  );
-}
-
-export function Memos() {
-  const [q, setQ] = useState('');
-  const r = useAsync(() => api(`/api/metro/memos?q=${encodeURIComponent(q)}`), [q]);
-  return (
-    <div class="container">
-      <Header title="Памятки" back="/metro" />
-      <p class="muted small no-print">Короткие памятки по основным инструкциям: правила, сигналы, цифры, порядок действий. Откройте памятку и нажмите «Печать».</p>
-      <div class="search no-print"><Icon name="search" size={18} /><input placeholder="Документ, тема или слово" value={q} onInput={(e) => setQ(e.target.value)} /></div>
-      {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
-      <div class="memo-list">{r.data?.items.map((m) => (
-        <a class="card memo-card" key={m.id} href={`#/metro/memo/${m.id}`}>
-          <b>📄 {m.title}</b><div class="muted small">{[m.equipment, m.doc_code].filter(Boolean).join(' · ')}</div>
-        </a>))}</div>
-      {r.data && !r.data.items.length && <Empty>Памятки пока не добавлены</Empty>}
-    </div>
-  );
-}
-
-export function MemoPage({ id }) {
-  const r = useAsync(() => api(`/api/metro/memos/${id}`), [id]);
-  if (r.loading) return <Loading />;
-  if (r.error) return <div class="container"><Header title="Памятка" back="/metro/memos" /><ErrorBox error={r.error} /></div>;
-  const m = r.data.memo;
-  return (
-    <div class="container memo-page">
-      <Header title="Памятка" back="/metro/memos" right={<Btn kind="secondary" onClick={() => window.print()}>🖨 Печать</Btn>} />
-      <Card class="memo-print">
-        <h2>{m.title}</h2>
-        <div class="muted small">{[m.equipment, m.source_ref].filter(Boolean).join(' · ')}</div>
-        {m.media_id && <MediaImg id={m.media_id} class="memo-img" />}
-        {m.text && <Markdown text={m.text} />}
-        {m.doc_id && <p class="small no-print"><a href={`#/metro/doc/${m.doc_id}`}>Открыть документ: {m.doc_code}</a></p>}
-        <p class="small print-only">Источник: {m.doc_title || m.doc_code || m.source_ref}</p>
-      </Card>
-    </div>
-  );
-}
-
-export function RefSource({ body }) {
-  if (!body?.reference_source) return null;
-  const cls = body.reference_source === 'ai' ? 'badge badge-orange' : 'badge badge-blue';
-  return <><span class={cls}>{body.reference_source_label || body.reference_source}</span>{body.reference_note && <div class="muted small">{body.reference_note}</div>}</>;
 }

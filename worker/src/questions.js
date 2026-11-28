@@ -1,13 +1,14 @@
 import { Hono } from 'hono';
 import { requireAuth, can } from './auth.js';
-import { validateQuestion, QUESTION_TYPES } from './grading.js';
+import { validateQuestion, QUESTION_TYPES, AUTO_TYPES, checkKey } from './grading.js';
 import { J } from './util.js';
 
 const editPerm = (section) => (section === 'football' ? 'football.edit' : 'metro.edit');
 
 export async function loadQuestions(env, where, binds, { limit = null, offset = 0 } = {}) {
   const { results } = await env.DB.prepare(
-    `SELECT q.*, v.type, v.body, v.max_points, v.source_ref, v.version, d.code doc_code, d.title doc_title
+    `SELECT q.id, q.section, q.document_id, q.ticket_id, q.topic, q.difficulty, q.status, q.is_sample, q.ai_generated, q.ext_key, q.created_at,
+       v.type, v.body, v.max_points, v.source_ref, v.version, d.code doc_code, d.title doc_title
      FROM questions q JOIN question_versions v ON v.id=q.current_version_id LEFT JOIN documents d ON d.id=q.document_id
      WHERE ${where} ORDER BY q.id${limit ? ' LIMIT ? OFFSET ?' : ''}`).bind(...binds, ...(limit ? [limit, offset] : [])).all();
   return results.map((r) => ({ ...r, body: J(r.body, {}) }));
@@ -16,6 +17,8 @@ export async function loadQuestions(env, where, binds, { limit = null, offset = 
 /** Создать или обновить вопрос. Если изменилась суть — новая версия (старые попытки не меняются). */
 export async function saveQuestion(env, q, existingId = null) {
   const errors = validateQuestion(q.type, q.body || {});
+  // футбол: публикуются только автопроверяемые вопросы (результат участнику — сразу, без ручной проверки)
+  if (q.section === 'football' && !AUTO_TYPES.has(q.type)) errors.push('В футбольных тестах публикуются только автопроверяемые вопросы (развёрнутый ответ превратите в серию проверяемых)');
   let status = q.status || 'draft';
   if (errors.length && status === 'published') status = 'draft';
   const body = JSON.stringify(q.body || {});
@@ -26,16 +29,19 @@ export async function saveQuestion(env, q, existingId = null) {
       'INSERT INTO questions (section, document_id, ticket_id, topic, difficulty, status, is_sample, ai_generated, ext_key) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id')
       .bind(q.section || 'metro', q.document_id || null, q.ticket_id || null, q.topic || null, q.difficulty || 'medium', status, q.is_sample ? 1 : 0, q.ai_generated ? 1 : 0, q.ext_key || null).first();
     id = r.id;
-  } else {
-    await env.DB.prepare('UPDATE questions SET section=?, document_id=?, ticket_id=?, topic=?, difficulty=?, status=? WHERE id=?')
-      .bind(q.section || 'metro', q.document_id || null, q.ticket_id || null, q.topic || null, q.difficulty || 'medium', status, id).run();
   }
-  const cur = await env.DB.prepare('SELECT v.* FROM questions q LEFT JOIN question_versions v ON v.id=q.current_version_id WHERE q.id=?').bind(id).first();
+  // обновление карточки и чтение текущей версии — одним пакетом
+  const curStmt = env.DB.prepare('SELECT v.id, v.version, v.type, v.body, v.max_points, v.source_ref FROM questions q LEFT JOIN question_versions v ON v.id=q.current_version_id WHERE q.id=?').bind(id);
+  const res = existingId ? await env.DB.batch([
+    env.DB.prepare('UPDATE questions SET section=?, document_id=?, ticket_id=?, topic=?, difficulty=?, status=? WHERE id=?')
+      .bind(q.section || 'metro', q.document_id || null, q.ticket_id || null, q.topic || null, q.difficulty || 'medium', status, id), curStmt]) : [null, { results: [null] }];
+  const cur = res[1].results[0];
   if (!cur?.id || cur.type !== q.type || cur.body !== body || Number(cur.max_points) !== max || (cur.source_ref || '') !== (q.source_ref || '')) {
-    const version = (cur?.version || 0) + 1;
-    const v = await env.DB.prepare('INSERT INTO question_versions (question_id, version, type, body, max_points, source_ref) VALUES (?,?,?,?,?,?) RETURNING id')
-      .bind(id, version, q.type, body, max, q.source_ref || null).first();
-    await env.DB.prepare('UPDATE questions SET current_version_id=? WHERE id=?').bind(v.id, id).run();
+    // новая версия и ссылка на неё — одним пакетом; старые попытки ссылаются на прежние версии (история сохраняется)
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO question_versions (question_id, version, type, body, max_points, source_ref) VALUES (?,?,?,?,?,?)').bind(id, (cur?.version || 0) + 1, q.type, body, max, q.source_ref || null),
+      env.DB.prepare('UPDATE questions SET current_version_id=(SELECT MAX(id) FROM question_versions WHERE question_id=?1) WHERE id=?1').bind(id),
+    ]);
   }
   return { id, status, errors };
 }
@@ -43,7 +49,15 @@ export async function saveQuestion(env, q, existingId = null) {
 export const questionRoutes = new Hono();
 questionRoutes.use('*', requireAuth());
 
-questionRoutes.get('/types', (c) => c.json({ types: QUESTION_TYPES }));
+questionRoutes.get('/types', (c) => c.json({ types: QUESTION_TYPES, auto: [...AUTO_TYPES] }));
+
+// Проверка ключа на примерах ответов (ничего не сохраняет): {type, body, examples:[ответ…], max_points}
+questionRoutes.post('/check-key', async (c) => {
+  const b = await c.req.json();
+  if (!can(c.get('user'), 'metro.edit') && !can(c.get('user'), 'football.edit')) return c.json({ error: 'Недостаточно прав' }, 403);
+  const errors = validateQuestion(b.type, b.body || {});
+  return c.json({ errors, auto: AUTO_TYPES.has(b.type), results: checkKey(b.type, b.body || {}, (b.examples || []).slice(0, 50), Number(b.max_points) || 1) });
+});
 
 questionRoutes.get('/', async (c) => {
   const section = c.req.query('section') || 'metro';
@@ -82,8 +96,10 @@ questionRoutes.delete('/:id', async (c) => {
     await c.env.DB.prepare("UPDATE questions SET status='unpublished' WHERE id=?").bind(id).run();
     return c.json({ ok: true, note: 'Вопрос уже использовался в попытках — снят с публикации, история сохранена' });
   }
-  await c.env.DB.prepare('UPDATE questions SET current_version_id=NULL WHERE id=?').bind(id).run();
-  await c.env.DB.prepare('DELETE FROM question_versions WHERE question_id=?').bind(id).run();
-  await c.env.DB.prepare('DELETE FROM questions WHERE id=?').bind(id).run();
+  await c.env.DB.batch([ // одним пакетом
+    c.env.DB.prepare('UPDATE questions SET current_version_id=NULL WHERE id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM question_versions WHERE question_id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM questions WHERE id=?').bind(id),
+  ]);
   return c.json({ ok: true });
 });

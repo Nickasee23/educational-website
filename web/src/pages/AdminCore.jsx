@@ -12,6 +12,7 @@ export function AdminHome() {
     ['football', 'Футбол: матчи и тесты', 'ball', can(user, 'football.edit') || can(user, 'football.assign')],
     ['results', 'Результаты и отчёты', 'chart', can(user, 'metro.results') || can(user, 'football.results')],
     ['media', 'Медиатека', 'image', can(user, 'admin.media')],
+    ['topics', 'Темы, связи и покрытие', 'folder', can(user, 'metro.edit')],
     ['design', 'Оформление', 'image', can(user, 'admin.design')],
     ['ai', 'ИИ-помощник', 'spark', can(user, 'ai.use')],
   ].filter((x) => x[3]).map(([id, title, icon]) => ({ id, title, icon, visible: true }));
@@ -20,7 +21,7 @@ export function AdminHome() {
 }
 
 /** Универсальная таблица + форма для справочников. fields: [{key,label,type,options,required,list}] */
-export function CrudTable({ path, fields, title, extraActions, onSaved, transform = (x) => x, newDefaults = {}, readOnly }) {
+export function CrudTable({ path, fields, title, extraActions, onSaved, transform = (x) => x, newDefaults = {}, readOnly, extraCols = [], loadFull }) {
   const [offset, setOffset] = useState(0);
   const [q, setQ] = useState('');
   const sep = path.includes('?') ? '&' : '?';
@@ -34,7 +35,7 @@ export function CrudTable({ path, fields, title, extraActions, onSaved, transfor
     } catch (e) { toast(e.message, 'err'); }
   };
   const del = async (it) => { if (!confirm('Удалить?')) return; try { await api(`${path}/${it.id}`, { method: 'DELETE' }); r.reload(); } catch (e) { toast(e.message, 'err'); } };
-  const listFields = fields.filter((f) => f.list !== false && !['textarea', 'markdown', 'image', 'media'].includes(f.type));
+  const listFields = fields.filter((f) => f.list !== false && !['textarea', 'markdown', 'image', 'media', 'audience', 'images'].includes(f.type));
   return (
     <div>
       <div class="row"><h3 class="grow">{title}</h3>{!readOnly && <Btn onClick={() => setEdit({ ...newDefaults })}><Icon name="plus" size={16} /> Добавить</Btn>}</div>
@@ -42,11 +43,11 @@ export function CrudTable({ path, fields, title, extraActions, onSaved, transfor
       {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
       {r.data && (r.data.items.length ? (
         <div class="table-wrap"><table class="table">
-          <thead><tr>{listFields.map((f) => <th key={f.key}>{f.label}</th>)}<th /></tr></thead>
+          <thead><tr>{listFields.map((f) => <th key={f.key}>{f.label}</th>)}{extraCols.map((x) => <th key={x.label}>{x.label}</th>)}<th /></tr></thead>
           <tbody>{r.data.items.map((it) => (
             <tr key={it.id}>
-              {listFields.map((f) => <td key={f.key}>{cell(f, it[f.key])}</td>)}
-              <td class="nowrap">{extraActions?.(it, r.reload)}{!readOnly && <><Btn kind="ghost" onClick={() => setEdit({ ...it })}>Изменить</Btn><Btn kind="ghost" onClick={() => del(it)}>✕</Btn></>}</td>
+              {listFields.map((f) => <td key={f.key}>{cell(f, it[f.key])}</td>)}{extraCols.map((x) => <td key={x.label}>{x.render(it)}</td>)}
+              <td class="nowrap">{extraActions?.(it, r.reload)}{!readOnly && <><Btn kind="ghost" onClick={async () => { if (!loadFull) return setEdit({ ...it }); try { setEdit((await api(`${path}/${it.id}`)).item); } catch (e) { toast(e.message, 'err'); } }}>Изменить</Btn><Btn kind="ghost" onClick={() => del(it)}>✕</Btn></>}</td>
             </tr>))}</tbody>
         </table></div>) : <Empty>Пусто</Empty>)}
       <Pager data={r.data} onOffset={setOffset} />
@@ -84,11 +85,40 @@ export function FormFields({ fields, value, onChange }) {
       case 'select': input = <select value={v ?? ''} onChange={(e) => set(f.key, e.target.value === '' ? null : isNaN(e.target.value) ? e.target.value : Number(e.target.value))}><option value="">—</option>{f.options.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>; break;
       case 'multiselect': input = <div class="checks">{f.options.map(([k, t]) => <label key={k}><input type="checkbox" checked={(v || []).includes(k)} onChange={(e) => set(f.key, e.target.checked ? [...(v || []), k] : (v || []).filter((x) => x !== k))} /> {t}</label>)}</div>; break;
       case 'image': return <ImagePicker key={f.key} label={f.label} section={f.section || 'design'} value={v} onChange={(id) => set(f.key, id)} />;
+      case 'images': return <Field key={f.key} label={f.label} hint={f.hint}><div class="row wrap">{(v || []).map((id) => <span class="thumb" key={id}><MediaImg id={id} /><button type="button" class="icon-btn" aria-label="Убрать" onClick={() => set(f.key, (v || []).filter((x) => x !== id))}>✕</button></span>)}
+        <ImagePicker label="Добавить изображение" section={f.section || 'design'} value={null} onChange={(id) => id && set(f.key, [...(v || []), id])} /></div></Field>;
+      case 'audience': return <AudienceField key={f.key} label={f.label} value={v || []} onChange={(x) => set(f.key, x)} mOpts={f.mOpts || []} pOpts={f.pOpts || []} />;
       case 'media': input = <div class="row">{v ? <Badge tone="blue">файл #{v}</Badge> : <span class="muted">нет файла</span>}<FileUpload section={f.section} accept={f.accept} onDone={(m) => set(f.key, m.id)} />{String(f.accept || '').startsWith('video') && <YadiskButton section={f.section} onDone={(m) => set(f.key, m.id)} />}{v && <Btn kind="ghost" type="button" onClick={() => set(f.key, null)}>Убрать</Btn>}</div>; break;
       default: input = <input value={v ?? ''} onInput={(e) => set(f.key, e.target.value)} required={f.required} />;
     }
     return <Field key={f.key} label={f.label} hint={f.hint}>{input}</Field>;
   });
+}
+
+/** Адресаты футбольной публикации: строки «матч × позиция» (или «все позиции матча»); каждую строку можно удалить отдельно */
+export function AudienceField({ label, value, onChange, mOpts, pOpts }) {
+  const [m, setM] = useState(''), [p, setP] = useState('0');
+  const name = (opts, id) => opts.find((o) => String(o[0]) === String(id))?.[1] || `#${id}`;
+  const add = () => { if (!m) return; const row = { match_id: Number(m), position_id: Number(p) || 0 }; if (value.some((x) => x.match_id === row.match_id && (x.position_id || 0) === row.position_id)) return; onChange([...value, row]); };
+  const addAllMatches = () => onChange([...value, ...mOpts.filter(([id]) => !value.some((x) => x.match_id === id && !x.position_id)).map(([id]) => ({ match_id: id, position_id: 0 }))]);
+  return (
+    <div class="field">
+      <span class="field-label">{label}</span>
+      <div class="aud-list">
+        {value.length ? value.map((x, i) => (
+          <span class="chip" key={`${x.match_id}:${x.position_id}`}>{name(mOpts, x.match_id)} — <b>{x.position_id ? name(pOpts, x.position_id) : 'все позиции'}</b>
+            <button type="button" aria-label="Удалить адресата" onClick={() => onChange(value.filter((_, j) => j !== i))}>✕</button></span>))
+          : <span class="muted small">Адресатов нет — материал останется черновиком</span>}
+      </div>
+      <div class="row wrap">
+        <select value={m} onChange={(e) => setM(e.target.value)}><option value="">Матч…</option>{mOpts.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+        <select value={p} onChange={(e) => setP(e.target.value)}><option value="0">Все позиции</option>{pOpts.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+        <Btn kind="secondary" type="button" onClick={add} disabled={!m}>Добавить</Btn>
+        <Btn kind="ghost" type="button" onClick={addAllMatches}>Все матчи</Btn>
+      </div>
+      <span class="field-hint">Материал виден участнику, только если его матч и позиция совпадают с одним активным назначением.</span>
+    </div>
+  );
 }
 
 // ===== Пользователи =====
@@ -122,6 +152,7 @@ export function AdminUsers() {
           <tr key={u.id}><td>{u.full_name} {u.is_owner ? <Badge tone="blue">владелец</Badge> : null}</td><td>{u.login}</td><td>{u.phone || '—'}</td>
             <td class="small">{u.roles.map((x) => x.title).join(', ') || '—'}</td><td>{u.active ? 'активен' : <Badge tone="red">отключён</Badge>}</td>
             <td class="nowrap">{can(user, 'admin.users') && <><Btn kind="ghost" onClick={() => openEdit(u)}>Изменить</Btn>
+              {user.is_owner && !u.is_owner && u.id !== user.id && <Btn kind="ghost" onClick={async () => { if (!confirm(`Удалить учётную запись «${u.full_name}» вместе с её попытками? Это необратимо.`)) return; try { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); toast('Удалено'); r.reload(); } catch (e) { toast(e.message, 'err'); } }}>Удалить</Btn>}
               <Btn kind="ghost" onClick={async () => { if (!confirm('Выдать новый временный пароль?')) return; try { const x = await api(`/api/admin/users/${u.id}/reset-password`, { method: 'POST' }); setShown({ name: u.full_name, login: u.login, password: x.initial_password }); } catch (e) { toast(e.message, 'err'); } }}>Новый пароль</Btn></>}</td></tr>))}</tbody>
       </table></div>
       <Pager data={r.data} onOffset={setOffset} />
@@ -136,6 +167,8 @@ export function AdminUsers() {
               ]} />
               {edit.id && <Field label="Активен"><input type="checkbox" checked={edit.active !== 0 && edit.active !== false} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /></Field>}
               {!edit.id && <p class="muted small">Начальный пароль будет сгенерирован и показан один раз — передайте его сотруднику лично.</p>}
+              {edit.id && (edit.position || edit.org || edit.city || edit.about || edit.first_name) && <Card><b>Заполнено в личном кабинете</b>
+                <div class="small">{[edit.first_name && `Обращение: ${edit.first_name}`, edit.position && `Кто: ${edit.position}`, edit.org, edit.city].filter(Boolean).join(' · ')}</div>{edit.about && <div class="muted small">{edit.about}</div>}</Card>}
             </div>
             <div>
               <b>Разделы и роли</b>
@@ -205,50 +238,3 @@ export function AdminMedia() {
   );
 }
 
-// ===== Оформление: тексты, цвета, все изображения, плитки =====
-export function AdminDesign() {
-  const { settings, reloadSettings } = useApp();
-  const [site, setSite] = useState(settings.site || {});
-  const [images, setImages] = useState(settings.images || {});
-  const [tiles, setTiles] = useState(settings.tiles || {});
-  const [preview, setPreview] = useState('metro');
-  const save = async (key, value) => { try { await api(`/api/admin/settings/${key}`, { method: 'PUT', body: value }); await reloadSettings(); toast('Сохранено'); } catch (e) { toast(e.message, 'err'); } };
-  const SLOTS = { login_bg: 'Фон экрана входа', home_bg: 'Фон главной (выбор раздела)', metro_bg: 'Фон «Метрополитен» (компьютер)', metro_bg_mobile: 'Фон «Метрополитен» (телефон)', football_bg: 'Фон «Футбол» (компьютер)', football_bg_mobile: 'Фон «Футбол» (телефон)', admin_bg: 'Фон администрирования', logo: 'Логотип в шапке' };
-  const SECT = { home: 'Главная', metro: 'Метрополитен', football: 'Футбол' };
-  const upd = (sec, i, patch) => setTiles({ ...tiles, [sec]: tiles[sec].map((t, j) => (j === i ? { ...t, ...patch } : t)) });
-  const move = (sec, i, d) => { const a = [...tiles[sec]]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; setTiles({ ...tiles, [sec]: a }); };
-  return (
-    <div class="container">
-      <Header title="Оформление" back="/admin" />
-      <Card>
-        <h3>Название и цвета</h3>
-        <FormFields value={site} onChange={setSite} fields={[{ key: 'title', label: 'Название сайта' }, { key: 'subtitle', label: 'Подзаголовок' }]} />
-        <div class="row"><Field label="Акцентный цвет"><input type="color" value={site.accent || '#0a5bd8'} onInput={(e) => setSite({ ...site, accent: e.target.value })} /></Field>
-          <Field label="Цвет шапки"><input type="color" value={site.header_bg || '#0b1f3a'} onInput={(e) => setSite({ ...site, header_bg: e.target.value })} /></Field></div>
-        <Btn onClick={() => save('site', site)}>Сохранить</Btn>
-      </Card>
-      <Card>
-        <h3>Изображения</h3>
-        <p class="muted small">Рекомендуется 2560×1440 (компьютер) и 1080×1920 (телефон), JPEG/WebP. Изображение не растягивается — обрезается по краям.</p>
-        <div class="grid2">{Object.entries(SLOTS).map(([k, t]) => <ImagePicker key={k} label={t} value={images[k]} onChange={(id) => setImages({ ...images, [k]: id })} />)}</div>
-        <Btn onClick={() => save('images', images)}>Сохранить изображения</Btn>
-      </Card>
-      <Card>
-        <h3>Плитки разделов</h3>
-        <div class="tabs">{Object.keys(SECT).map((s) => <button key={s} class={preview === s ? 'active' : ''} onClick={() => setPreview(s)}>{SECT[s]}</button>)}</div>
-        <div class="grid2">
-          <div>{(tiles[preview] || []).map((t, i) => (
-            <div class="tile-edit" key={t.id}>
-              <div class="row"><input value={t.title} onInput={(e) => upd(preview, i, { title: e.target.value })} class="grow" />
-                <select value={t.icon} onChange={(e) => upd(preview, i, { icon: e.target.value })}>{ICONS.map((x) => <option key={x}>{x}</option>)}</select>
-                <label><input type="checkbox" checked={t.visible !== false} onChange={(e) => upd(preview, i, { visible: e.target.checked })} /> видна</label>
-                <button class="icon-btn" onClick={() => move(preview, i, -1)}>↑</button><button class="icon-btn" onClick={() => move(preview, i, 1)}>↓</button></div>
-              <ImagePicker label="Картинка плитки (вместо иконки)" value={t.image} onChange={(id) => upd(preview, i, { image: id })} />
-            </div>))}</div>
-          <div><div class="muted small">Предпросмотр на телефоне</div><div class="phone"><Tiles tiles={(tiles[preview] || []).map((t) => ({ ...t, image_url: t.image ? settings.tiles?.[preview]?.find((x) => x.image === t.image)?.image_url : null }))} onOpen={() => {}} /></div></div>
-        </div>
-        <Btn onClick={() => save('tiles', tiles)}>Сохранить плитки</Btn>
-      </Card>
-    </div>
-  );
-}

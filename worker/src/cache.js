@@ -95,4 +95,20 @@ export async function bumpOnWrite(c, next) {
   await bumpVersion(c.env);
 }
 
+/** Middleware: ETag для любых GET-ответов JSON без собственного ETag. Повторный запрос с If-None-Match → 304 без тела.
+ *  Ответ остаётся приватным и всегда перепроверяется (no-cache): данные пользователя не кэшируются чужими. */
+export async function etagAll(c, next) {
+  await next();
+  if (c.req.method !== 'GET' || c.res.status !== 200 || c.res.headers.get('ETag')) return;
+  if (!String(c.res.headers.get('Content-Type') || '').includes('application/json')) return;
+  const text = await c.res.clone().text();
+  if (text.length < 200) return;
+  const etag = await etagOf(text);
+  const h = new Headers(c.res.headers);
+  h.set('ETag', etag); h.set('Cache-Control', 'private, no-cache'); h.set('Vary', 'Authorization, Origin');
+  const inm = c.req.header('If-None-Match');
+  if (inm && inm.split(',').map((s) => s.trim()).includes(etag)) { h.delete('Content-Type'); h.delete('Content-Length'); c.res = new Response(null, { status: 304, headers: h }); return; }
+  c.res = new Response(text, { status: 200, headers: h });
+}
+
 export { J };

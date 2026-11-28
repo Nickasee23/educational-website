@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
 import { crud } from './crud.js';
 import { J, nowIso, normPhone } from './util.js';
-import { testWindow } from './grading.js';
+import { testWindow, AUTO_TYPES } from './grading.js';
 
 export const isFootballStaff = (u) => can(u, 'football.edit') || can(u, 'football.results') || can(u, 'football.assign');
 
@@ -12,13 +12,11 @@ export async function activeAssignments(env, userId, at = nowIso()) {
   return results;
 }
 
-/** Видно ли объявление/схему этому назначению. */
-export async function announcementVisible(env, ann, asg) {
-  if (ann.status !== 'published' || ann.match_id !== asg.match_id) return false;
-  if (ann.all_positions) return true;
-  const r = await env.DB.prepare('SELECT 1 FROM announcement_positions WHERE announcement_id=? AND position_id=?').bind(ann.id, asg.position_id).first();
-  return !!r;
-}
+// ===== Аудитория публикаций: пары «матч × позиция» (position_id = 0 — все позиции матча) =====
+// Материал виден, только если матч и позиция совпадают с одним активным назначением человека.
+export const AUD_KINDS = ['announcement', 'lesson', 'video'];
+/** SQL-условие «элемент виден назначению (match, position)» */
+const audSql = (kind, alias) => `EXISTS (SELECT 1 FROM fb_audience f WHERE f.kind='${kind}' AND f.item_id=${alias}.id AND f.match_id=?1 AND (f.position_id=0 OR f.position_id=?2))`;
 
 export const footballRoutes = new Hono();
 footballRoutes.use('*', requireAuth());
@@ -27,24 +25,31 @@ footballRoutes.use('*', requireAuth());
 footballRoutes.get('/my', async (c) => {
   const u = c.get('user');
   const now = nowIso();
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.*, m.title match_title, m.teams, m.starts_at match_starts_at, m.venue, m.is_sample, m.hero_media_id, p.title position_title
-     FROM assignments a JOIN matches m ON m.id=a.match_id JOIN positions p ON p.id=a.position_id WHERE a.user_id=? ORDER BY m.starts_at DESC`).bind(u.id).all();
-  for (const a of results) a.state = a.starts_at > now ? 'upcoming' : a.ends_at <= now ? 'finished' : 'active';
-  let matches = [];
-  if (isFootballStaff(u)) matches = (await c.env.DB.prepare('SELECT * FROM matches ORDER BY starts_at DESC').all()).results;
-  return c.json({ assignments: results, staff_matches: matches, staff: isFootballStaff(u) });
+  const staff = isFootballStaff(u);
+  const [ar, mr] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT a.id, a.match_id, a.position_id, a.role, a.starts_at, a.ends_at, m.title match_title, m.teams, m.starts_at match_starts_at, m.venue, m.is_sample, m.hero_media_id, p.title position_title
+       FROM assignments a JOIN matches m ON m.id=a.match_id JOIN positions p ON p.id=a.position_id WHERE a.user_id=? ORDER BY m.starts_at DESC`).bind(u.id),
+    c.env.DB.prepare(staff ? 'SELECT id, title, teams, starts_at, venue, hero_media_id, is_sample FROM matches ORDER BY starts_at DESC' : 'SELECT 1 WHERE 0'),
+  ]);
+  for (const a of ar.results) a.state = a.starts_at > now ? 'upcoming' : a.ends_at <= now ? 'finished' : 'active';
+  return c.json({ assignments: ar.results, staff_matches: staff ? mr.results : [], staff });
 });
 
 /** Контекст доступа к матчу: назначение (активное) или сотрудник. */
 async function matchContext(c, matchId, positionId) {
   const u = c.get('user');
-  const match = await c.env.DB.prepare('SELECT * FROM matches WHERE id=?').bind(matchId).first();
+  const staff = isFootballStaff(u);
+  const [mr, ar] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, title, teams, starts_at, venue, hero_media_id, is_sample FROM matches WHERE id=?').bind(matchId),
+    c.env.DB.prepare('SELECT id, match_id, position_id, role, starts_at, ends_at FROM assignments WHERE user_id=? AND match_id=?').bind(u.id, matchId),
+  ]);
+  const match = mr.results[0];
   if (!match) return { error: 'Матч не найден', status: 404 };
-  if (isFootballStaff(u)) return { match, staff: true, asg: positionId ? { match_id: matchId, position_id: positionId, role: 'admin' } : null };
+  if (staff) return { match, staff: true, asg: positionId ? { match_id: matchId, position_id: positionId, role: 'admin' } : null };
   const now = nowIso();
-  const { results } = await c.env.DB.prepare('SELECT * FROM assignments WHERE user_id=? AND match_id=?').bind(u.id, matchId).all();
-  const asg = results.find((a) => !positionId || a.position_id === positionId) || results[0];
+  const list = ar.results;
+  const asg = list.find((a) => (!positionId || a.position_id === positionId) && a.starts_at <= now && a.ends_at > now) || list.find((a) => !positionId || a.position_id === positionId) || list[0];
   if (!asg) return { error: 'Вы не назначены на этот матч', status: 403 };
   if (asg.starts_at > now) return { error: `Материалы откроются ${asg.starts_at}`, opens_at: asg.starts_at, status: 403 };
   if (asg.ends_at <= now) return { error: 'Назначение завершено. Ваши результаты сохранены в профиле.', status: 403, finished: true };
@@ -56,56 +61,109 @@ footballRoutes.get('/matches/:id', async (c) => {
   const ctx = await matchContext(c, matchId, Number(c.req.query('position_id')) || null);
   if (ctx.error) return c.json({ error: ctx.error, opens_at: ctx.opens_at }, ctx.status);
   const { match, asg, staff } = ctx;
-  // всё одним пакетом: 1 обращение к D1 вместо 6+ и без запроса на каждое объявление
-  const [posR, annR, lesR, vidR, faqR, tstR, apR] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT * FROM positions WHERE id=?').bind(asg?.position_id ?? null),
-    c.env.DB.prepare("SELECT * FROM announcements WHERE match_id=? AND status='published' ORDER BY id DESC").bind(matchId),
-    c.env.DB.prepare("SELECT * FROM lessons WHERE (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId),
-    c.env.DB.prepare("SELECT * FROM videos WHERE section='football' AND (match_id=? OR match_id IS NULL) AND status='published' ORDER BY id").bind(matchId),
-    c.env.DB.prepare('SELECT * FROM faq WHERE match_id=? OR match_id IS NULL ORDER BY sort, id').bind(matchId),
-    c.env.DB.prepare("SELECT * FROM tests WHERE section='football' AND status IN ('published','closed') ORDER BY id DESC"),
-    c.env.DB.prepare('SELECT announcement_id FROM announcement_positions WHERE position_id=? AND announcement_id IN (SELECT id FROM announcements WHERE match_id=?)').bind(asg?.position_id ?? null, matchId),
+  const all = staff && !asg; // сотрудник без выбранной позиции видит всё по матчу
+  const pos = asg?.position_id ?? 0;
+  const anyAud = (kind, a) => `EXISTS (SELECT 1 FROM fb_audience f WHERE f.kind='${kind}' AND f.item_id=${a}.id AND f.match_id=?1 AND ?2=?2)`;
+  const cond = (kind, a) => (all ? anyAud(kind, a) : audSql(kind, a));
+  // всё одним пакетом (1 обращение к D1); тела уроков не передаются — урок открывается своей страницей
+  const [posR, annR, lesR, vidR, faqR, tstR] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, title FROM positions WHERE id=?').bind(pos),
+    c.env.DB.prepare(`SELECT a.id, a.title, a.body, a.media_ids, a.links, a.created_at, IFNULL(a.updated_at, a.created_at) updated_at FROM announcements a
+      WHERE a.status='published' AND ${cond('announcement', 'a')} ORDER BY IFNULL(a.updated_at, a.created_at) DESC`).bind(matchId, pos),
+    c.env.DB.prepare(`SELECT l.id, l.title, l.goal, l.video_id, l.updated_at FROM lessons l WHERE l.status='published' AND ${cond('lesson', 'l')} ORDER BY l.id`).bind(matchId, pos),
+    c.env.DB.prepare(`SELECT v.id, v.title, v.topic, v.subtopic, v.cover_media_id, v.description FROM videos v WHERE v.section='football' AND v.status='published' AND ${cond('video', 'v')} ORDER BY v.topic, v.title`).bind(matchId, pos),
+    c.env.DB.prepare('SELECT id, question, answer FROM faq WHERE match_id=?1 OR match_id IS NULL ORDER BY sort, id').bind(matchId),
+    c.env.DB.prepare("SELECT id, title, status, is_sample, config, version FROM tests WHERE section='football' AND status IN ('published','closed') AND json_extract(config,'$.match_id')=? ORDER BY id DESC").bind(matchId),
   ]);
   const position = asg ? posR.results[0] || null : null;
-  const forMe = new Set(apR.results.map((r) => r.announcement_id));
-  const visible = [];
-  for (const a of annR.results) if ((staff && !asg) || (asg && a.match_id === asg.match_id && (a.all_positions || forMe.has(a.id)))) visible.push({ ...a, media_ids: J(a.media_ids, []), links: J(a.links, []) });
-  const lessons = lesR.results, videos = vidR.results, faq = faqR.results, tests = tstR.results;
-  const myTests = tests.map((t) => ({ ...t, config: J(t.config, {}) }))
-    .filter((t) => t.config.match_id === matchId && (!asg || staff || (t.config.position_ids || []).includes(asg.position_id)))
-    .map((t) => ({ id: t.id, title: t.title, status: t.status, is_sample: t.is_sample, level: t.config.level, pass_pct: t.config.pass_pct, window: t.status === 'closed' ? { open: false, reason: 'Тест закрыт' } : testWindow(t.config), opens_at: t.config.opens_at, closes_at: t.config.closes_at, manual: !!t.config.manual }));
+  const announcements = annR.results.map((a) => ({ ...a, media_ids: J(a.media_ids, []), links: J(a.links, []) }));
+  const tests = tstR.results.map((t) => ({ ...t, config: J(t.config, {}) }))
+    .filter((t) => !asg || staff || (t.config.position_ids || []).includes(asg.position_id))
+    .map((t) => ({ id: t.id, title: t.title, status: t.status, is_sample: t.is_sample, version: t.version, level: t.config.difficulty || t.config.level, count: testCount(t.config), minutes: testCount(t.config), pass_pct: t.config.pass_pct, theme: t.config.theme || null, window: t.status === 'closed' ? { open: false, reason: 'Тест закрыт' } : testWindow(t.config), opens_at: t.config.opens_at, closes_at: t.config.closes_at, manual: !!t.config.manual }));
   const supervisor = staff || asg?.role === 'supervisor' || asg?.role === 'manager';
-  return c.json({ match, assignment: asg, position, announcements: visible, lessons, videos, faq, tests: myTests, supervisor, staff });
+  return c.json({ match, assignment: asg, position, announcements, lessons: lesR.results, videos: vidR.results, faq: faqR.results, tests, supervisor, staff });
+});
+
+// Страница урока и страница видео — с той же проверкой аудитории
+async function audienceItem(c, kind, table, cols) {
+  const matchId = Number(c.req.param('id')), itemId = Number(c.req.param('item'));
+  const ctx = await matchContext(c, matchId, Number(c.req.query('position_id')) || null);
+  if (ctx.error) return { err: c.json({ error: ctx.error }, ctx.status) };
+  const pos = ctx.asg?.position_id ?? 0;
+  const all = ctx.staff && !ctx.asg;
+  const r = await c.env.DB.prepare(`SELECT ${cols} FROM ${table} t WHERE t.id=?3 AND t.status='published' AND ${all ? `EXISTS (SELECT 1 FROM fb_audience f WHERE f.kind='${kind}' AND f.item_id=t.id AND f.match_id=?1 AND ?2=?2)` : audSql(kind, 't')}`).bind(matchId, pos, itemId).first();
+  if (!r) return { err: c.json({ error: 'Материал недоступен для вашего назначения' }, 404) };
+  return { item: r, ctx };
+}
+footballRoutes.get('/matches/:id/lessons/:item', async (c) => {
+  const { item, err } = await audienceItem(c, 'lesson', 'lessons', 't.id, t.title, t.goal, t.body, t.video_id, t.media_ids, t.updated_at');
+  if (err) return err;
+  let video = null;
+  if (item.video_id) video = await c.env.DB.prepare("SELECT id, title, media_id, external_url, cover_media_id, description FROM videos WHERE id=? AND status='published'").bind(item.video_id).first();
+  return c.json({ lesson: { ...item, media_ids: J(item.media_ids, []) }, video });
+});
+footballRoutes.get('/matches/:id/videos/:item', async (c) => {
+  const { item, err } = await audienceItem(c, 'video', 'videos', 't.id, t.title, t.topic, t.subtopic, t.media_id, t.external_url, t.cover_media_id, t.description');
+  if (err) return err;
+  return c.json({ video: item });
 });
 
 // ===== Администрирование футбола =====
 const E = 'football.edit';
 crud(footballRoutes, '/admin/matches', 'matches', ['title', 'teams', 'starts_at', 'venue', 'hero_media_id', 'is_sample'], { perm: [E, 'football.assign'], order: 'starts_at DESC', search: ['title', 'teams'], lite: 'title, starts_at' });
 crud(footballRoutes, '/admin/positions', 'positions', ['title', 'sort'], { perm: [E, 'football.assign'], order: 'sort, title', search: ['title'] });
-crud(footballRoutes, '/admin/lessons', 'lessons', ['match_id', 'title', 'goal', 'body', 'video_id', 'status', 'is_sample'], { perm: E, search: ['title'] });
 crud(footballRoutes, '/admin/faq', 'faq', ['match_id', 'question', 'answer', 'sort', 'is_sample'], { perm: E, order: 'sort, id', search: ['question'] });
-crud(footballRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'media_id', 'external_url', 'match_id', 'status', 'is_sample'], { perm: E, where: "section='football'", defaults: { section: 'football' }, order: 'title', search: ['title'] });
-crud(footballRoutes, '/admin/announcements', 'announcements', ['match_id', 'title', 'body', 'all_positions', 'media_ids', 'links', 'status', 'is_sample'], {
-  perm: E, jsonFields: ['media_ids', 'links'],
-  enrich: async (env, items) => {
-    const { results } = await env.DB.prepare('SELECT * FROM announcement_positions WHERE announcement_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(items.map((i) => i.id))).all();
-    for (const it of items) { it.position_ids = results.filter((r) => r.announcement_id === it.id).map((r) => r.position_id); it.links_text = (it.links || []).map((l) => l.url || l).join('\n'); }
-  },
-  after: async (c, r, b) => {
-    if (Array.isArray(b.position_ids)) {
-      await c.env.DB.prepare('DELETE FROM announcement_positions WHERE announcement_id=?').bind(r.id).run();
-      for (const p of b.position_ids) await c.env.DB.prepare('INSERT INTO announcement_positions VALUES (?,?)').bind(r.id, p).run();
-    }
-    // Без матча или аудитории — только черновик
-    const n = await c.env.DB.prepare('SELECT COUNT(*) n FROM announcement_positions WHERE announcement_id=?').bind(r.id).first();
-    if (r.status === 'published' && (!r.match_id || (!r.all_positions && !n.n))) await c.env.DB.prepare("UPDATE announcements SET status='draft' WHERE id=?").bind(r.id).run();
-    // Файлы объявлений — закрытые
-    for (const id of J(r.media_ids, [])) await c.env.DB.prepare("UPDATE media SET section='football', visibility='private' WHERE id=?").bind(id).run();
-  },
+
+/** Аудитория элементов списка — одной выборкой */
+async function enrichAudience(env, kind, items) {
+  if (!items.length) return;
+  const { results } = await env.DB.prepare(`SELECT f.item_id, f.match_id, f.position_id, m.title match_title, m.starts_at, p.title position_title FROM fb_audience f
+    JOIN matches m ON m.id=f.match_id LEFT JOIN positions p ON p.id=f.position_id WHERE f.kind=? AND f.item_id IN (SELECT value FROM json_each(?)) ORDER BY m.starts_at, p.sort`)
+    .bind(kind, JSON.stringify(items.map((i) => i.id))).all();
+  for (const it of items) it.audience = results.filter((r) => r.item_id === it.id).map(({ item_id, ...r }) => ({ ...r, position_title: r.position_id ? r.position_title : 'Все позиции' }));
+}
+/** Записать аудиторию (если передана) и не оставлять опубликованным без адресатов. Всё одним пакетом. */
+async function saveAudience(c, kind, table, r, b) {
+  const stmts = [];
+  if (Array.isArray(b.audience)) {
+    const rows = [...new Map(b.audience.filter((a) => Number(a.match_id)).map((a) => [`${Number(a.match_id)}:${Number(a.position_id) || 0}`, a])).values()];
+    stmts.push(c.env.DB.prepare('DELETE FROM fb_audience WHERE kind=? AND item_id=?').bind(kind, r.id));
+    if (rows.length) stmts.push(c.env.DB.prepare(`INSERT OR IGNORE INTO fb_audience (kind, item_id, match_id, position_id)
+      SELECT ?, ?, json_extract(value,'$.m'), json_extract(value,'$.p') FROM json_each(?)`).bind(kind, r.id, JSON.stringify(rows.map((a) => ({ m: Number(a.match_id), p: Number(a.position_id) || 0 })))));
+  }
+  stmts.push(c.env.DB.prepare(`UPDATE ${table} SET status='draft' WHERE id=? AND status='published' AND NOT EXISTS (SELECT 1 FROM fb_audience WHERE kind=? AND item_id=?)`).bind(r.id, kind, r.id));
+  const media = [...J(r.media_ids, []), r.cover_media_id, r.media_id].filter(Boolean);
+  if (media.length) stmts.push(c.env.DB.prepare("UPDATE media SET section='football', visibility='private' WHERE id IN (SELECT value FROM json_each(?)) AND IFNULL(section,'')<>'design'").bind(JSON.stringify(media)));
+  await c.env.DB.batch(stmts);
+}
+const audOpts = (kind, table, extra = {}) => ({
+  perm: E, ...extra,
+  enrich: (env, items) => enrichAudience(env, kind, items),
+  enrichOne: (env, item) => enrichAudience(env, kind, [item]),
+  after: (c, r, b) => saveAudience(c, kind, table, r, b),
+  touch: table !== 'videos',
 });
-footballRoutes.get('/admin/announcements/:id/positions', requirePerm(E), async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT position_id FROM announcement_positions WHERE announcement_id=?').bind(Number(c.req.param('id'))).all();
-  return c.json({ position_ids: results.map((r) => r.position_id) });
+crud(footballRoutes, '/admin/lessons', 'lessons', ['title', 'goal', 'body', 'video_id', 'media_ids', 'status', 'is_sample'], audOpts('lesson', 'lessons', { search: ['title'], jsonFields: ['media_ids'], listCols: 'id, title, goal, video_id, status, is_sample, updated_at' }));
+crud(footballRoutes, '/admin/videos', 'videos', ['section', 'title', 'topic', 'subtopic', 'description', 'cover_media_id', 'media_id', 'external_url', 'status', 'is_sample'], audOpts('video', 'videos', { where: "section='football'", defaults: { section: 'football' }, order: 'title', search: ['title', 'topic'] }));
+crud(footballRoutes, '/admin/announcements', 'announcements', ['title', 'body', 'media_ids', 'links', 'status', 'is_sample'], audOpts('announcement', 'announcements', { jsonFields: ['media_ids', 'links'], search: ['title'] }));
+
+// Все адресаты элемента и удаление одной строки адресации
+footballRoutes.get('/admin/audience/:kind/:id', requirePerm(E), async (c) => {
+  const it = { id: Number(c.req.param('id')) };
+  if (!AUD_KINDS.includes(c.req.param('kind'))) return c.json({ error: 'kind' }, 400);
+  await enrichAudience(c.env, c.req.param('kind'), [it]);
+  return c.json({ audience: it.audience });
+});
+footballRoutes.delete('/admin/audience/:kind/:id', requirePerm(E), async (c) => {
+  const kind = c.req.param('kind'), id = Number(c.req.param('id'));
+  const m = Number(c.req.query('match_id')), p = Number(c.req.query('position_id')) || 0;
+  const table = { announcement: 'announcements', lesson: 'lessons', video: 'videos' }[kind];
+  if (!table) return c.json({ error: 'kind' }, 400);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM fb_audience WHERE kind=? AND item_id=? AND match_id=? AND position_id=?').bind(kind, id, m, p),
+    c.env.DB.prepare(`UPDATE ${table} SET status='draft' WHERE id=? AND status='published' AND NOT EXISTS (SELECT 1 FROM fb_audience WHERE kind=? AND item_id=?)`).bind(id, kind, id),
+  ]);
+  return c.json({ ok: true });
 });
 
 // Импорт календаря: строки «Название; Команды; ДД.ММ.ГГГГ; ЧЧ:ММ; Место» (время по Екатеринбургу). dry_run=true — предпросмотр.
@@ -154,40 +212,54 @@ footballRoutes.delete('/admin/assignments/:id', requirePerm('football.assign'), 
   return c.json({ ok: true });
 });
 
-// Тесты футбола: config {match_id, position_ids, level, pass_pct, count=20, manual, manual_open, opens_at, closes_at, difficulty}
+// Тесты футбола: config {match_id, position_ids, difficulty, count (по умолчанию 20), pass_pct, weights {easy,medium,hard},
+//   manual, manual_open, opens_at, closes_at, theme}. Любое изменение настроек увеличивает версию теста (она пишется в попытку и в отчёт).
+export const testCount = (cfg) => Math.min(Math.max(Number(cfg?.count) || 20, 1), 100);
 footballRoutes.get('/admin/tests', requirePerm(E, 'football.results'), async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT * FROM tests WHERE section='football' ORDER BY id DESC").all();
-  for (const t of results) {
-    t.config = J(t.config, {});
-    const pool = await footballPool(c.env, t.config);
-    t.pool_size = pool.length;
-  }
-  return c.json({ items: results });
+  // банк по уровням — одним запросом (раньше — запрос на каждый тест)
+  const [tr, pr] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id, section, kind, title, config, status, is_sample, version, created_at FROM tests WHERE section='football' ORDER BY id DESC"),
+    poolCountStmt(c.env),
+  ]);
+  const by = Object.fromEntries(pr.results.map((r) => [r.difficulty, r.n]));
+  const total = pr.results.reduce((s, r) => s + r.n, 0);
+  const items = tr.results.map((t) => { const config = J(t.config, {}); const d = config.difficulty || config.level; return { ...t, config, pool_size: d ? by[d] || 0 : total }; });
+  return c.json({ items, pool: { ...by, total } });
 });
+const poolCountStmt = (env) => env.DB.prepare(`SELECT q.difficulty, COUNT(*) n FROM questions q JOIN question_versions v ON v.id=q.current_version_id
+  WHERE q.section='football' AND q.status='published' AND v.type IN (SELECT value FROM json_each(?)) GROUP BY q.difficulty`).bind(JSON.stringify([...AUTO_TYPES]));
+function cleanCfg(cfg = {}) {
+  const out = { ...cfg, count: testCount(cfg), pass_pct: Math.min(Math.max(Number(cfg.pass_pct) || 70, 1), 100) };
+  if (cfg.weights) out.weights = Object.fromEntries(['easy', 'medium', 'hard'].filter((k) => Number(cfg.weights[k]) > 0).map((k) => [k, Number(cfg.weights[k])]));
+  return out;
+}
 footballRoutes.post('/admin/tests', requirePerm(E), async (c) => {
   const b = await c.req.json();
   const r = await c.env.DB.prepare("INSERT INTO tests (section, kind, title, config, status, is_sample) VALUES ('football','football',?,?,?,?) RETURNING *")
-    .bind(b.title, JSON.stringify({ count: 20, pass_pct: 70, ...b.config }), b.status || 'draft', b.is_sample ? 1 : 0).first();
+    .bind(b.title, JSON.stringify(cleanCfg(b.config)), 'draft', b.is_sample ? 1 : 0).first();
   return c.json({ item: r });
 });
 footballRoutes.put('/admin/tests/:id', requirePerm(E), async (c) => {
   const b = await c.req.json();
   const id = Number(c.req.param('id'));
+  const cfg = cleanCfg(b.config || {});
   if (b.status === 'published') {
-    const pool = await footballPool(c.env, b.config || {});
-    if (pool.length < 20) return c.json({ error: `В банке ${pool.length} подходящих вопросов, не хватает ${20 - pool.length} до 20. Тест не может быть открыт.` }, 400);
+    const pool = await footballPool(c.env, cfg);
+    if (pool.length < cfg.count) return c.json({ error: `В банке ${pool.length} подходящих автопроверяемых вопросов, не хватает ${cfg.count - pool.length} до ${cfg.count}. Тест не может быть открыт.` }, 400);
   }
-  await c.env.DB.prepare('UPDATE tests SET title=?, config=?, status=? WHERE id=?').bind(b.title, JSON.stringify(b.config || {}), b.status || 'draft', id).run();
+  await c.env.DB.prepare('UPDATE tests SET title=?1, config=?2, status=?3, version=version+(CASE WHEN config<>?2 THEN 1 ELSE 0 END) WHERE id=?4')
+    .bind(b.title, JSON.stringify(cfg), b.status || 'draft', id).run();
   return c.json({ ok: true });
 });
 footballRoutes.post('/admin/tests/:id/manual', requirePerm(E), async (c) => {
   const { action, closes_at } = await c.req.json(); // open | close
   const id = Number(c.req.param('id'));
-  const t = await c.env.DB.prepare('SELECT * FROM tests WHERE id=?').bind(id).first();
+  const t = await c.env.DB.prepare('SELECT id, config FROM tests WHERE id=?').bind(id).first();
+  if (!t) return c.json({ error: 'Тест не найден' }, 404);
   const cfg = J(t.config, {});
   if (action === 'open') {
     const pool = await footballPool(c.env, cfg);
-    if (pool.length < 20) return c.json({ error: `Не хватает ${20 - pool.length} вопросов до 20` }, 400);
+    if (pool.length < testCount(cfg)) return c.json({ error: `Не хватает ${testCount(cfg) - pool.length} автопроверяемых вопросов до ${testCount(cfg)}` }, 400);
     Object.assign(cfg, { manual: true, manual_open: true, closes_at: closes_at || cfg.closes_at });
     await c.env.DB.prepare("UPDATE tests SET config=?, status='published' WHERE id=?").bind(JSON.stringify(cfg), id).run();
   } else {
@@ -197,11 +269,12 @@ footballRoutes.post('/admin/tests/:id/manual', requirePerm(E), async (c) => {
   return c.json({ ok: true, config: cfg });
 });
 
-/** Банк вопросов теста: опубликованные футбольные вопросы нужного уровня (topic=позиция или пусто). */
+/** Банк вопросов теста: опубликованные футбольные вопросы нужного уровня, только автопроверяемые типы
+ *  (кейсы с ручной проверкой в футбольный тест не попадают: результат должен быть доступен сразу). */
 export async function footballPool(env, cfg) {
-  const w = ["q.section='football'", "q.status='published'"], b = [];
+  const w = ["q.section='football'", "q.status='published'", 'v.type IN (SELECT value FROM json_each(?))'], b = [JSON.stringify([...AUTO_TYPES])];
   if (cfg.difficulty || cfg.level) { w.push('q.difficulty=?'); b.push(cfg.difficulty || cfg.level); }
-  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q WHERE ${w.join(' AND ')}`).bind(...b).all();
+  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q JOIN question_versions v ON v.id=q.current_version_id WHERE ${w.join(' AND ')}`).bind(...b).all();
   return results.map((r) => r.id);
 }
 

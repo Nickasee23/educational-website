@@ -14,6 +14,8 @@ export async function canAccessMedia(env, user, m, pre = {}) {
   if (!m) return false;
   if (m.visibility === 'public') return true;
   if (!user) return false;
+  // аватар видят сам человек и администраторы пользователей
+  if (m.section === 'avatar') return m.created_by === user.id || can(user, 'admin.users');
   if (can(user, 'admin.media') || can(user, 'metro.edit') && m.section === 'metro' || can(user, 'football.edit') && m.section === 'football') return true;
   if (m.section === 'metro' || !m.section) {
     if (!user.sections.has('metro')) return false;
@@ -23,26 +25,28 @@ export async function canAccessMedia(env, user, m, pre = {}) {
   }
   if (m.section === 'football') {
     if (isFootballStaff(user)) return true;
-    const asg = await activeAssignments(env, user.id);
+    const asg = pre.asg || (await activeAssignments(env, user.id));
     if (!asg.length) return false;
+    // где используется файл — одним пакетом (раньше — до 4 запросов и ещё по запросу на каждое объявление)
+    const like = `%${m.id}%`;
+    const [an, le, vi, mt] = await env.DB.batch([
+      env.DB.prepare("SELECT id, media_ids FROM announcements WHERE status='published' AND media_ids LIKE ?").bind(like),
+      env.DB.prepare("SELECT id, media_ids FROM lessons WHERE status='published' AND media_ids LIKE ?").bind(like),
+      env.DB.prepare("SELECT id FROM videos WHERE section='football' AND (media_id=?1 OR cover_media_id=?1)").bind(m.id),
+      env.DB.prepare('SELECT id FROM matches WHERE hero_media_id=?').bind(m.id),
+    ]);
+    const items = [
+      ...an.results.filter((r) => J(r.media_ids, []).includes(m.id)).map((r) => ['announcement', r.id]),
+      ...le.results.filter((r) => J(r.media_ids, []).includes(m.id)).map((r) => ['lesson', r.id]),
+      ...vi.results.map((r) => ['video', r.id]),
+    ];
     const matchIds = asg.map((a) => a.match_id);
-    const posKeys = new Set(asg.map((a) => `${a.match_id}:${a.position_id}`));
-    // объявления: проверяем аудиторию (матч + позиция или «все позиции матча»)
-    const { results: anns } = await env.DB.prepare(`SELECT a.id, a.match_id, a.all_positions, a.media_ids FROM announcements a WHERE a.status='published' AND a.media_ids LIKE ?`).bind(`%${m.id}%`).all()
-      .then((r) => ({ results: r.results.filter((a) => J(a.media_ids, []).includes(m.id)) }));
-    for (const a of anns) {
-      if (!matchIds.includes(a.match_id)) continue;
-      if (a.all_positions) return true;
-      const { results: ps } = await env.DB.prepare('SELECT position_id FROM announcement_positions WHERE announcement_id=?').bind(a.id).all();
-      if (ps.some((p) => posKeys.has(`${a.match_id}:${p.position_id}`))) return true;
-    }
-    if (anns.length) return false;
-    // видео / фото матча / изображения вопросов — любому с активным назначением на соответствующий матч
-    const v = await env.DB.prepare('SELECT match_id FROM videos WHERE media_id=?').bind(m.id).first();
-    if (v) return v.match_id == null || matchIds.includes(v.match_id);
-    const mt = await env.DB.prepare('SELECT id FROM matches WHERE hero_media_id=?').bind(m.id).first();
-    if (mt) return matchIds.includes(mt.id);
-    return true;
+    if (mt.results.some((r) => matchIds.includes(r.id))) return true;
+    if (!items.length) return !mt.results.length; // изображения вопросов и т.п. — любому с активным назначением
+    const hit = await env.DB.prepare(`SELECT 1 FROM fb_audience f WHERE EXISTS (SELECT 1 FROM json_each(?1) i WHERE json_extract(i.value,'$[0]')=f.kind AND json_extract(i.value,'$[1]')=f.item_id)
+      AND EXISTS (SELECT 1 FROM json_each(?2) a WHERE json_extract(a.value,'$[0]')=f.match_id AND (f.position_id=0 OR f.position_id=json_extract(a.value,'$[1]'))) LIMIT 1`)
+      .bind(JSON.stringify(items), JSON.stringify(asg.map((a) => [a.match_id, a.position_id]))).first();
+    return !!hit;
   }
   return user.sections.has(m.section);
 }
@@ -101,7 +105,7 @@ async function yadiskHref(env, ref, fresh = false) {
 // Отдача файла. Публичные — без подписи, закрытые — по подписанной ссылке.
 mediaRoutes.on(['GET', 'HEAD'], '/:id/raw', async (c) => {
   const id = Number(c.req.param('id'));
-  const m = await c.env.DB.prepare('SELECT * FROM media WHERE id=?').bind(id).first();
+  const m = await c.env.DB.prepare('SELECT id, storage_key, filename, mime, visibility FROM media WHERE id=?').bind(id).first();
   if (!m) return c.text('Не найдено', 404);
   if (m.visibility !== 'public') {
     const exp = Number(c.req.query('exp')), sig = c.req.query('sig');
@@ -172,12 +176,14 @@ mediaRoutes.get('/urls', async (c) => {
   if (!ids.length) return c.json({ urls: {} });
   const u = c.get('user');
   const [mr, dr] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT * FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)),
+    c.env.DB.prepare('SELECT id, storage_key, filename, mime, visibility, section, created_by FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)),
     c.env.DB.prepare('SELECT id, original_media_id FROM documents WHERE original_media_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)),
   ]);
   const docOf = new Map(dr.results.map((d) => [d.original_media_id, d.id]));
+  const pre = { docOf };
+  if (mr.results.some((m) => m.section === 'football' && m.visibility !== 'public') && !isFootballStaff(u)) pre.asg = await activeAssignments(c.env, u.id);
   const urls = {};
-  for (const m of mr.results) if (await canAccessMedia(c.env, u, m, { docOf })) urls[m.id] = { url: await mediaHref(c, m), mime: m.mime, filename: m.filename, storage: storageOf(m).type };
+  await Promise.all(mr.results.map(async (m) => { if (await canAccessMedia(c.env, u, m, pre)) urls[m.id] = { url: await mediaHref(c, m), mime: m.mime, filename: m.filename, storage: storageOf(m).type }; }));
   return c.json({ urls });
 });
 
