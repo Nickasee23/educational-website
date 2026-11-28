@@ -21,7 +21,7 @@ metroRoutes.get('/documents', async (c) => {
   const q = `%${c.req.query('q') || ''}%`, topic = c.req.query('topic');
   const { results } = await c.env.DB.prepare(
     `SELECT d.id, d.code, d.title, d.topic, d.edition, d.status, d.original_media_id, d.sort,
-       (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id AND q.status='published') question_count,
+       (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id AND q.ticket_id IS NULL AND q.status='published') question_count,
        (SELECT GROUP_CONCAT(kind) FROM doc_materials m WHERE m.document_id=d.id AND m.status='published') materials
      FROM documents d WHERE d.status ${pub(c)} AND (d.title LIKE ? OR d.code LIKE ?) ${topic ? 'AND d.topic=?' : ''}
      ORDER BY d.sort, d.code`).bind(...[q, q, topic].filter((x) => x !== undefined && x !== null)).all();
@@ -42,7 +42,7 @@ metroRoutes.get('/documents/:id', async (c) => {
   const { results: videos } = await c.env.DB.prepare(`SELECT id, title, topic, doc_ids FROM videos WHERE section='metro' AND status='published' AND doc_ids LIKE ?`).bind(`%${id}%`).all();
   const { results: memos } = await c.env.DB.prepare(`SELECT id, title, equipment FROM memos WHERE doc_id=? AND status='published'`).bind(id).all();
   const { results: groups } = await c.env.DB.prepare('SELECT * FROM doc_groups').all();
-  const qc = await c.env.DB.prepare(`SELECT COUNT(*) n FROM questions WHERE document_id=? AND status='published'`).bind(id).first();
+  const qc = await c.env.DB.prepare(`SELECT COUNT(*) n FROM questions WHERE document_id=? AND ticket_id IS NULL AND status='published'`).bind(id).first();
   const { results: roles } = await c.env.DB.prepare('SELECT role_id FROM doc_role_access WHERE document_id=?').bind(id).all();
   return c.json({
     document: d,
@@ -84,8 +84,14 @@ metroRoutes.get('/videos', async (c) => {
 
 metroRoutes.get('/memos', async (c) => {
   const q = `%${c.req.query('q') || ''}%`;
-  const { results } = await c.env.DB.prepare(`SELECT m.*, d.code doc_code FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${pub(c)} AND (m.title LIKE ? OR IFNULL(m.equipment,'') LIKE ? OR IFNULL(m.text,'') LIKE ?) ORDER BY m.title`).bind(q, q, q).all();
+  const { results } = await c.env.DB.prepare(`SELECT m.*, d.code doc_code FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.status ${pub(c)} AND (m.title LIKE ? OR IFNULL(m.equipment,'') LIKE ? OR IFNULL(m.text,'') LIKE ? OR IFNULL(d.code,'') LIKE ?) ORDER BY m.id`).bind(q, q, q, q).all();
   return c.json({ items: results });
+});
+
+metroRoutes.get('/memos/:id', async (c) => {
+  const m = await c.env.DB.prepare(`SELECT m.*, d.code doc_code, d.title doc_title FROM memos m LEFT JOIN documents d ON d.id=m.doc_id WHERE m.id=? AND m.status ${pub(c)}`).bind(Number(c.req.param('id'))).first();
+  if (!m) return c.json({ error: 'Памятка не найдена' }, 404);
+  return c.json({ memo: m });
 });
 
 // ===== Администрирование метро =====
@@ -186,6 +192,14 @@ export async function importBundle(env, bundle) {
     else await env.DB.prepare("INSERT INTO videos (section, title, topic, equipment, media_id, external_url, doc_ids, status) VALUES ('metro',?,?,?,?,?,?,?)")
       .bind(v.title, v.topic || null, v.equipment || null, v.media_id || null, v.external_url || null, JSON.stringify(ids), v.status || 'published').run();
     report.videos++;
+  }
+  // снять с публикации вопросы документа, которых больше нет в пакете (ключи изменились или вопрос удалён)
+  for (const p of bundle.prune || []) {
+    const docId = docIdByCode[p.code];
+    if (!docId || !Array.isArray(p.keys)) continue;
+    const r = await env.DB.prepare("UPDATE questions SET status='unpublished' WHERE document_id=? AND ticket_id IS NULL AND status!='unpublished' AND ext_key NOT IN (SELECT value FROM json_each(?))")
+      .bind(docId, JSON.stringify(p.keys)).run();
+    report.archived = (report.archived || 0) + (r.meta?.changes || 0);
   }
   return report;
 }

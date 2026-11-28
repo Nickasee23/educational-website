@@ -175,6 +175,9 @@ function QuestionEditor({ q, onChange, docOptions }) {
         {(t === 'essay' || t === 'case_map') && <>
           <Field label="Критерии оценки"><textarea rows="3" value={b.criteria || ''} onInput={(e) => setB({ criteria: e.target.value })} /></Field>
           <Field label="Эталон для проверяющего"><textarea rows="4" value={b.reference || ''} onInput={(e) => setB({ reference: e.target.value })} /></Field>
+          <Field label="Источник эталона"><select value={b.reference_source || ''} onChange={(e) => setB({ reference_source: e.target.value, reference_source_label: e.target.selectedOptions[0].text })}>
+            <option value="">—</option><option value="client_file">Файл ответов клиента</option><option value="document">Текст действующего документа</option>
+            <option value="ai">Ответ ИИ по документам — проверить</option><option value="instructor">Инструктор</option></select></Field>
         </>}
         {t !== 'point' && t !== 'case_map' && <ImagePicker label="Фото к вопросу (необязательно)" section={q.section || 'metro'} value={b.image_media_id} onChange={(id) => setB({ image_media_id: id })} />}
         <Field label="Разбор (показывается после сдачи)"><textarea rows="2" value={b.explanation || ''} onInput={(e) => setB({ explanation: e.target.value })} /></Field>

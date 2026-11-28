@@ -164,3 +164,18 @@ code, .mono { font-family: ui-monospace, Menlo, monospace; background: #eef1f5; 
 .md blockquote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--accent, #0a5bd8); background: rgba(10,91,216,.05); }
 .md-img { margin: 12px 0; } .md-img img { max-width: 100%; height: auto; border-radius: 6px; } .md-img figcaption { font-size: 13px; opacity: .7; }
 .credits-link { display: block; text-align: center; font-size: 12px; opacity: .6; margin: 24px 0 12px; }
+
+/* памятки */
+.memo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.memo-card { display: block; text-decoration: none; color: inherit; }
+.memo-print h2 { margin-top: 0; }
+.badge-warn { background: #fff3cd; color: #7a5a00; }
+.print-only { display: none; }
+@media print {
+  .no-print, header, nav, .header, .credits-link, .btn, .toasts, .bg, .site-bg { display: none !important; }
+  .print-only { display: block; }
+  body, .main, .container { background: #fff !important; color: #000 !important; margin: 0; padding: 0; max-width: none; }
+  .card, .memo-print { box-shadow: none !important; border: none !important; background: #fff !important; }
+  .md table { border-collapse: collapse; } .md td, .md th { border: 1px solid #999; padding: 4px; }
+  a { color: #000; text-decoration: none; }
+}

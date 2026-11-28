@@ -1,3 +1,4 @@
+import { RefSource } from './Metro.jsx';
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, fmtDate, toast, Badge, Field } from '../ui.jsx';
@@ -27,7 +28,7 @@ function ReviewItem({ it, onDone }) {
       {it.type === 'case_map' && <><PointInput mediaId={it.body.image_media_id} value={it.answer?.point} zone={it.body.zone} disabled /><p>Точка: <b>{it.auto_points}</b> из {it.body.point_points} (автоматически)</p></>}
       <div class="answer-box"><b>Ответ:</b><p>{text || <i>пусто</i>}</p></div>
       {it.body.criteria && <div><b>Критерии:</b> <Markdown text={it.body.criteria} /></div>}
-      {it.body.reference && <div class="reference"><b>Эталон:</b><Markdown text={it.body.reference} /></div>}
+      {it.body.reference && <div class="reference"><b>Эталон:</b> <RefSource body={it.body} /><Markdown text={it.body.reference} /></div>}
       <div class="row wrap">
         <Field label={`Баллы (0–${manualMax})`}><input type="number" min="0" max={manualMax} step="0.5" value={points} onInput={(e) => setPoints(e.target.value)} style="width:120px" /></Field>
         <Field label="Комментарий ученику"><input value={comment} onInput={(e) => setComment(e.target.value)} style="min-width:260px" /></Field>

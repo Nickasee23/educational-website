@@ -25,7 +25,7 @@ async function metroQuestionIds(env, user, docIds, difficulty) {
   for (const id of docIds) if (await docAccessible(env, user, id)) allowed.push(id);
   if (!allowed.length) return [];
   const ph = allowed.map(() => '?').join(',');
-  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q JOIN documents d ON d.id=q.document_id WHERE q.status='published' AND d.status='published' AND q.document_id IN (${ph}) ${difficulty ? 'AND q.difficulty=?' : ''}`)
+  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q JOIN documents d ON d.id=q.document_id WHERE q.status='published' AND q.ticket_id IS NULL AND d.status='published' AND q.document_id IN (${ph}) ${difficulty ? 'AND q.difficulty=?' : ''}`)
     .bind(...allowed, ...(difficulty ? [difficulty] : [])).all();
   return results.map((r) => r.id);
 }

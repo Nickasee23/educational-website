@@ -1,3 +1,4 @@
+import { RefSource } from './Metro.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Header, Card, Btn, useAsync, Loading, ErrorBox, Markdown, MediaImg, StatusBadge, fmtDate, toast, navigate, useMediaUrl, Badge } from '../ui.jsx';
@@ -142,7 +143,7 @@ export function AttemptPage({ id }) {
               <div><b>Баллы:</b> {it.needs_review && it.manual_points === null ? <Badge tone="orange">ожидает проверки</Badge> : `${it.manual_points ?? it.auto_points ?? 0} из ${it.max_points}`} {it.skipped && <Badge>пропущен</Badge>}</div>
               {correctText(it.type, it.body) && <div><b>Правильный ответ:</b> {correctText(it.type, it.body)}</div>}
               {(it.type === 'point' || it.type === 'case_map') && <PointInput mediaId={it.body.image_media_id} value={it.type === 'point' ? it.answer : it.answer?.point} zone={it.body.zone} disabled />}
-              {it.body.reference && <div class="reference"><b>Эталон:</b><Markdown text={it.body.reference} /></div>}
+              {it.body.reference && <div class="reference"><b>Эталон:</b> <RefSource body={it.body} /><Markdown text={it.body.reference} /></div>}
               {it.body.explanation && <div><b>Разбор:</b> {it.body.explanation}</div>}
               {it.review_comment && <div class="comment"><b>Комментарий проверяющего:</b> {it.review_comment}</div>}
             </div>

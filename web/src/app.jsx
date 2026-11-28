@@ -4,7 +4,7 @@ import { api, setToken, getToken, setUnauthorizedHandler } from './api.js';
 import { Icon, Toasts, navigate, Loading, Markdown } from './ui.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home, Profile } from './pages/Home.jsx';
-import { MetroHome, Library, DocPage, Testing, Tickets, TicketPage, MetroVideos, Memos } from './pages/Metro.jsx';
+import { MetroHome, Library, DocPage, Testing, Tickets, TicketPage, MetroVideos, Memos, MemoPage } from './pages/Metro.jsx';
 import { AttemptPage } from './pages/Attempt.jsx';
 import { FootballHome, MatchPage } from './pages/Football.jsx';
 import { ReviewPage } from './pages/Review.jsx';
@@ -19,7 +19,7 @@ export const can = (user, perm) => !!user && (user.perms.includes('*') || user.p
 const ROUTES = [
   ['/', Home], ['/profile', Profile], ['/review', ReviewPage],
   ['/metro', MetroHome], ['/metro/library', Library], ['/metro/doc/:id', DocPage], ['/metro/testing', Testing],
-  ['/metro/tickets', Tickets], ['/metro/ticket/:id', TicketPage], ['/metro/videos', MetroVideos], ['/metro/memos', Memos],
+  ['/metro/tickets', Tickets], ['/metro/ticket/:id', TicketPage], ['/metro/videos', MetroVideos], ['/metro/videos/:q', MetroVideos], ['/metro/memos', Memos], ['/metro/memo/:id', MemoPage],
   ['/attempt/:id', AttemptPage],
   ['/football', FootballHome], ['/football/match/:id', MatchPage], ['/football/match/:id/:tab', MatchPage],
   ['/admin', AdminHome], ['/admin/users', AdminUsers], ['/admin/roles', AdminRoles], ['/admin/media', AdminMedia], ['/admin/design', AdminDesign],
