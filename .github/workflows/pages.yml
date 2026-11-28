@@ -24,7 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run build -w web
       - name: config.js с адресом API
-        env: { API_BASE: '${{ vars.API_BASE }}' }
+        env: { API_BASE: '${{ vars.API_BASE || 'https://aged-fog-8d3d.nickase4.workers.dev' }}' }
         run: |
           if [ -n "$API_BASE" ]; then echo "window.APP_CONFIG = { apiBase: '$API_BASE' };" > web/dist/config.js; fi
           cp web/dist/index.html web/dist/404.html
