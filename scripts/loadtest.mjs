@@ -2,11 +2,15 @@
 // Лёгкий нагрузочный тест: N пользователей (lt_user_1..N, роль «Машинист»), C одновременных запросов к «горячим» страницам.
 //   IMPORT_LOGIN=... IMPORT_PASSWORD=... node scripts/loadtest.mjs --api https://... [--users 15] [--conc 50] [--rounds 3] [--keep]
 // Пользователи создаются через API и в конце отключаются (active=false); физически удалите: DELETE FROM users WHERE login LIKE 'lt_user_%'.
+// Сценарии с записью в D1 (старт/сдача тестов: ~20–40 строк попыток на вызов + индексы + каскадное удаление) включаются ТОЛЬКО флагом --writes.
+// Без флага — только чтение. На проде (бесплатный тариф: 100 000 записанных строк в сутки) запуск с --writes съедает квоту: 15×3×2 сценария ≈ 4–6 тыс. строк.
 // Печатает по каждой странице: p50 / p95 / max (мс), ошибки, число запросов к D1 на вызов (заголовок X-D1-Queries).
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, arr) => (x.startsWith('--') ? [...a, [x.slice(2), arr[i + 1]?.startsWith('--') || arr[i + 1] === undefined ? true : arr[i + 1]]] : a), []));
 const API = String(args.api || 'http://localhost:8787').replace(/\/$/, '');
 const N = Number(args.users || 15), C = Number(args.conc || 50), ROUNDS = Number(args.rounds || 3);
 const PW = 'LoadTest-2026-xx';
+const WRITES = !!args.writes;
+if (WRITES && !/localhost|127\.0\.0\.1/.test(API) && !args.yes) { console.error('--writes против удалённого API расходует квоту записей D1. Добавьте --yes, если это осознанно.'); process.exit(2); }
 const call = async (path, { token, method = 'GET', body, etag } = {}) => {
   const t0 = performance.now();
   const r = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(etag ? { 'If-None-Match': etag } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -55,8 +59,10 @@ const scenarios = [
   }],
   ['POST /tests/start (все документы, 40)', async (u) => { const s = await call('/api/tests/start', { ...u, method: 'POST', body: { kind: 'all', count: 40 } }); if (s.j?.attempt_id) await call(`/api/tests/attempts/${s.j.attempt_id}/submit`, { ...u, method: 'POST', body: { answers: {} } }); return s; }],
 ];
+const active = WRITES ? scenarios : scenarios.filter(([n]) => !n.startsWith('POST'));
+if (!WRITES) console.log('режим только чтения (сценарии с записью — флаг --writes)');
 const jobs = [];
-for (let r = 0; r < ROUNDS; r++) for (const u of users) for (const sc of scenarios) jobs.push([sc, u]);
+for (let r = 0; r < ROUNDS; r++) for (const u of users) for (const sc of active) jobs.push([sc, u]);
 for (let i = jobs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [jobs[i], jobs[j]] = [jobs[j], jobs[i]]; }
 globalThis.__e = 0;
 const t0 = performance.now();

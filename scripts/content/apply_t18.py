@@ -5,7 +5,7 @@
 import json, os, datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONTENT = os.path.join(HERE, '..', '..', '..', 'content', 'metro')
-NOW = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S.000Z')
+NOW = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
 def q(v):
     if v is None: return 'NULL'
     if isinstance(v, (int, float)): return str(v)
@@ -20,42 +20,52 @@ out.append("UPDATE questions SET status='unpublished' WHERE id IN (SELECT q.id F
            "WHERE q.status='published' AND q.section='metro' AND (" + ' OR '.join(J.format(q(p)) for p in pref) + '));')
 
 # 2. Футбол: вопрос-схема №22 без автопроверки снимаем, добавляем автопроверяемый пример
-out.append("UPDATE questions SET status='unpublished' WHERE id=22 AND section='football';")
+out.append("UPDATE questions SET status='unpublished' WHERE id=22 AND section='football' AND status!='unpublished';")
 body = {"text": "Пример: зритель с билетом на другой сектор просит пропустить его через ваш вход. Что делать?",
         "options": ["Вежливо объяснить, к какому входу идти, или позвать супервайзера", "Пропустить, раз билет есть", "Отказать без объяснений"], "correct": 0}
 out.append("INSERT INTO questions (section, topic, difficulty, status, is_sample, ext_key) SELECT 'football','Пример','easy','published',1,'t18-fb-sample' "
            "WHERE NOT EXISTS (SELECT 1 FROM questions WHERE ext_key='t18-fb-sample');")
 out.append("INSERT INTO question_versions (question_id, version, type, body, max_points, source_ref) SELECT id,1,'single'," + q(json.dumps(body, ensure_ascii=False)) +
            ",1,'Пример' FROM questions WHERE ext_key='t18-fb-sample' AND NOT EXISTS (SELECT 1 FROM question_versions v WHERE v.question_id=questions.id);")
-out.append("UPDATE questions SET current_version_id=(SELECT id FROM question_versions WHERE question_id=questions.id AND version=1) WHERE ext_key='t18-fb-sample';")
+out.append("UPDATE questions SET current_version_id=(SELECT id FROM question_versions WHERE question_id=questions.id AND version=1) WHERE ext_key='t18-fb-sample' AND current_version_id IS NULL;")
 
 # 3. Памятки: общие шаблонные «Памятка: X» (6–38) снимаем, Э2 — ситуации из таблиц инструкции
-out.append("UPDATE memos SET status='unpublished' WHERE id BETWEEN 6 AND 38 AND instr(title,'Памятка: ')=1;")
-out.append("DELETE FROM memos WHERE instr(source_ref,'Э2Е21Т, ')=1;")
-for m in json.load(open(os.path.join(CONTENT, 'memos', 'e2_memos.json'))):
-    out.append('INSERT INTO memos (title, equipment, text, doc_id, source_ref, status, chapter, topic, sign, edition, sort, updated_at) VALUES (' +
-               ','.join(q(x) for x in [m['title'], m['equipment'], m['text'], 90, m['source_ref'], m['status'], m['chapter'], m['topic'], m['sign'], m['edition'], m['sort'], NOW]) + ');')
+out.append("UPDATE memos SET status='unpublished' WHERE id BETWEEN 6 AND 38 AND instr(title,'Памятка: ')=1 AND status!='unpublished';")
+# памятки Э2 — upsert по стабильному ключу ext_key (миграция 0006): пишутся только новые и изменившиеся
+E2 = json.load(open(os.path.join(CONTENT, 'memos', 'e2_memos.json')))
+keys = []
+for m in E2:
+    k = f"E2:{m['sort']}"; keys.append(k)
+    out.append('INSERT INTO memos (ext_key, title, equipment, text, doc_id, source_ref, status, chapter, topic, sign, edition, sort, updated_at) VALUES (' +
+               ','.join(q(x) for x in [k, m['title'], m['equipment'], m['text'], 90, m['source_ref'], m['status'], m['chapter'], m['topic'], m['sign'], m['edition'], m['sort'], NOW]) + ') '
+               'ON CONFLICT(ext_key) DO UPDATE SET title=excluded.title, equipment=excluded.equipment, text=excluded.text, doc_id=excluded.doc_id, source_ref=excluded.source_ref, '
+               'status=excluded.status, chapter=excluded.chapter, topic=excluded.topic, sign=excluded.sign, edition=excluded.edition, sort=excluded.sort, updated_at=excluded.updated_at '
+               'WHERE memos.title IS NOT excluded.title OR memos.equipment IS NOT excluded.equipment OR memos.text IS NOT excluded.text OR memos.doc_id IS NOT excluded.doc_id '
+               'OR memos.source_ref IS NOT excluded.source_ref OR memos.status IS NOT excluded.status OR memos.chapter IS NOT excluded.chapter OR memos.topic IS NOT excluded.topic '
+               'OR memos.sign IS NOT excluded.sign OR memos.edition IS NOT excluded.edition OR memos.sort IS NOT excluded.sort;')
+assert len(set(keys)) == len(keys), 'sort памяток Э2 должен быть уникальным'
+out.append(f"DELETE FROM memos WHERE instr(ext_key,'E2:')=1 AND ext_key NOT IN ({','.join(q(k) for k in keys)});")
 
 # 4. Конспекты (связный структурированный текст вместо выдержек)
 for doc, fn in [(90, 'E2.md'), (459, 'PNEV.md')]:
     txt = open(os.path.join(HERE, 'summaries_t18', fn)).read()
     out.append(f"INSERT INTO doc_materials (document_id, kind, content, status, ai_generated, updated_at) VALUES ({doc},'summary',{q(txt)},'published',0,{q(NOW)}) "
-               "ON CONFLICT(document_id, kind) DO UPDATE SET content=excluded.content, status='published', ai_generated=0, updated_at=excluded.updated_at;")
+               "ON CONFLICT(document_id, kind) DO UPDATE SET content=excluded.content, status='published', ai_generated=0, updated_at=excluded.updated_at "
+               "WHERE doc_materials.content IS NOT excluded.content OR doc_materials.status IS NOT 'published';")
 
 # 5. Оборудование документов и видео
 M5 = [189, 318, 346, 175, 517, 459, 473, 332, 648, 290, 457, 523]
 M6 = [17, 34, 38, 360, 53, 61, 63, 51, 31, 491, 16, 286, 638, 272, 304, 362, 493, 540]
 BOTH = [90, 566, 104, 456, 2]
-out.append(f"UPDATE documents SET equipment='81-717.5М' WHERE id IN ({','.join(map(str, M5))});")
-out.append(f"UPDATE documents SET equipment='81-717.6' WHERE id IN ({','.join(map(str, M6))});")
-out.append(f"UPDATE documents SET equipment='81-717.5М, 81-717.6' WHERE id IN ({','.join(map(str, BOTH))});")
+for eq, ids in [('81-717.5М', M5), ('81-717.6', M6), ('81-717.5М, 81-717.6', BOTH)]:
+    out.append(f"UPDATE documents SET equipment={q(eq)} WHERE id IN ({','.join(map(str, ids))}) AND equipment IS NOT {q(eq)};")
 V_MECH = [20, 21, 22, 38, 45, 51, 59, 60, 66, 70]; V_EL = [18, 61, 67, 69, 71, 72]
 V_PN = [17, 19] + list(range(23, 38)) + [39, 40, 41, 42, 43, 44, 46, 47, 48, 49, 50, 52, 53, 54, 55, 56, 57, 58, 62, 63, 64, 65, 68] + list(range(73, 84))
 V_EM = list(range(3, 17))
 sub = {'Воздухораспределитель': list(range(23, 38)) + [73, 77, 78, 79], 'Кран машиниста 013': [46, 47, 48, 49, 50],
        'Двери (ДВР)': [39, 40, 41, 42, 43], 'Редуктор 348': [65, 80, 81], 'Напорная пневматика': [17, 53, 55, 62, 64, 74, 75, 76, 82],
        'Авторежим': [54, 63]}
-for s, ids in sub.items(): out.append(f"UPDATE videos SET subtopic={q(s)} WHERE section='metro' AND id IN ({','.join(map(str, ids))});")
+for s, ids in sub.items(): out.append(f"UPDATE videos SET subtopic={q(s)} WHERE section='metro' AND id IN ({','.join(map(str, ids))}) AND subtopic IS NOT {q(s)};")
 out.append(f"UPDATE videos SET equipment='81-717.5М' WHERE section='metro' AND id IN ({','.join(map(str, V_MECH + V_EL + V_PN))}) AND (equipment IS NULL OR equipment='');")
 out.append("UPDATE videos SET equipment='81-717.6' WHERE section='metro' AND id=2 AND (equipment IS NULL OR equipment='');")
 
@@ -83,10 +93,13 @@ T = [  # id, parent, title, description, docs, videos, missing
 ]
 for i, (tid, par, title, desc, docs, vids, miss) in enumerate(T):
     out.append(f"INSERT INTO topics (id, section, parent_id, title, description, missing_sources, sort) VALUES ({tid},'metro',{q(par)},{q(title)},{q(desc)},{q(miss)},{i}) "
-               "ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id, title=excluded.title, description=excluded.description, missing_sources=excluded.missing_sources, sort=excluded.sort;")
+               "ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id, title=excluded.title, description=excluded.description, missing_sources=excluded.missing_sources, sort=excluded.sort "
+               "WHERE topics.parent_id IS NOT excluded.parent_id OR topics.title IS NOT excluded.title OR topics.description IS NOT excluded.description "
+               "OR topics.missing_sources IS NOT excluded.missing_sources OR topics.sort IS NOT excluded.sort;")
     for d in docs: out.append(f"INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) VALUES ({tid},'document',{d});")
     for v in vids: out.append(f"INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) VALUES ({tid},'video',{v});")
-out.append("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT 2,'memo',id FROM memos WHERE instr(source_ref,'Э2Е21Т, ')=1;")
+out.append("DELETE FROM topic_items WHERE topic_id=2 AND kind='memo' AND item_id NOT IN (SELECT id FROM memos WHERE instr(ext_key,'E2:')=1);")
+out.append("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT 2,'memo',id FROM memos WHERE instr(ext_key,'E2:')=1;")
 out.append("INSERT OR IGNORE INTO topic_items (topic_id, kind, item_id) SELECT 10,'ticket',id FROM tickets;")
 R = [('document', 90, 'document', 104, 'Э2 и вопросы Э2.6'), ('document', 90, 'document', 566, 'Технический бюллетень к Э2'),
      ('document', 76, 'document', 554, 'Технический бюллетень к Э1'), ('document', 2, 'document', 17, 'АЛС-АРС и БАРС-С'),

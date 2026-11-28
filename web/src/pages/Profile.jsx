@@ -8,6 +8,7 @@ const pct = (a) => (a.max_score ? Math.round((a.score / a.max_score) * 100) : nu
 // Личный кабинет: человек сам заполняет личные данные. Роли, права, группы, логин и срок действия учётной записи
 // здесь не меняются — это делает только администратор (сервер принимает лишь поля из белого списка).
 export function Profile() {
+  const [motion, setMotion] = useState(() => localStorage.getItem('uc_reduce_motion') === '1');
   const { user, setUser } = useApp();
   const hist = useAsync(() => api('/api/tests/my'), []);
   const fb = useAsync(() => (user.sections.includes('football') ? api('/api/football/my') : Promise.resolve(null)), []);
@@ -83,6 +84,11 @@ export function Profile() {
             <p><b>Логин:</b> {user.login}</p>
             <p><b>Доступ:</b> {user.is_owner ? 'Главный администратор' : user.roles.map((r) => r.title + (r.expires_at ? ` (до ${fmtDate(r.expires_at, { dateStyle: 'short' })})` : '')).join(', ') || '—'}</p>
             {fb.data?.assignments?.length > 0 && <><b>Назначения на матчи:</b><ul>{fb.data.assignments.map((a) => <li key={a.id}>{a.match_title} — {a.position_title}, {ROLE_FB[a.role]} ({fmtDate(a.starts_at)} – {fmtDate(a.ends_at)})</li>)}</ul></>}
+          </Card>
+          <Card>
+            <h3>Оформление</h3>
+            <label class="row"><input type="checkbox" checked={motion} onChange={(e) => { localStorage.setItem('uc_reduce_motion', e.target.checked ? '1' : '0'); setMotion(e.target.checked); dispatchEvent(new Event('uc-holiday')); }} /> Отключить анимацию (снег, видеофон входа)</label>
+            <p class="muted small">Настройка действует на этом устройстве. Звук на сайте по умолчанию выключен.</p>
           </Card>
           <Card>
             <h3>Смена пароля</h3>

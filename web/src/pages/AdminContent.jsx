@@ -48,7 +48,7 @@ export function AdminDesign() {
     <div class="container wide design">
       <Header title="Оформление" back="/admin" right={<Btn onClick={saveAll} disabled={!dirty || busy}>{busy ? 'Публикую…' : 'Сохранить и опубликовать'}</Btn>} />
       {dirty && <p class="muted small">Есть несохранённые изменения. Справа — предпросмотр; после сохранения изменения сразу видны всем.</p>}
-      <div class="tabs scroll">{TABS.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+      <div class="tabs scroll">{TABS.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}<button onClick={() => navigate('/admin/holidays')}>Праздничные темы →</button></div>
       <div class="design-grid">
         <div>
           {tab === 'theme' && <Card>

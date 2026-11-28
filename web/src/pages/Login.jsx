@@ -10,7 +10,7 @@ export function LoginBackdrop({ site = {}, urls = {}, preview = false }) {
   const color = site.login_bg_color || '#0b1f3a';
   const [paused, setPaused] = useState(false), [ready, setReady] = useState(false);
   const ref = useRef();
-  const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduce = (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches) || localStorage.getItem('uc_reduce_motion') === '1';
   useEffect(() => { if (reduce && ref.current) { ref.current.pause(); setPaused(true); } }, [ready]);
   return (
     <div class={`login-bg ${preview ? 'is-preview' : ''}`} style={{ background: color }}>
@@ -38,12 +38,12 @@ function Shell({ children }) {
   );
 }
 
-export function Login() {
+export function Login({ preview } = {}) {
   const { setUser } = useApp();
   const [f, set] = useState({ login: '', password: '' });
   const [err, setErr] = useState(null), [busy, setBusy] = useState(false);
   const submit = async (e) => {
-    e.preventDefault(); setBusy(true); setErr(null);
+    e.preventDefault(); if (preview) return; setBusy(true); setErr(null);
     try {
       const r = await api('/api/auth/login', { method: 'POST', body: f });
       setToken(r.token); setUser(r.user);

@@ -33,7 +33,9 @@ export async function saveQuestion(env, q, existingId = null) {
   // обновление карточки и чтение текущей версии — одним пакетом
   const curStmt = env.DB.prepare('SELECT v.id, v.version, v.type, v.body, v.max_points, v.source_ref FROM questions q LEFT JOIN question_versions v ON v.id=q.current_version_id WHERE q.id=?').bind(id);
   const res = existingId ? await env.DB.batch([
-    env.DB.prepare('UPDATE questions SET section=?, document_id=?, ticket_id=?, topic=?, difficulty=?, status=? WHERE id=?')
+    // запись только если что-то поменялось (повторный импорт без изменений не тратит лимит записи D1)
+    env.DB.prepare(`UPDATE questions SET section=?1, document_id=?2, ticket_id=?3, topic=?4, difficulty=?5, status=?6 WHERE id=?7
+      AND (section IS NOT ?1 OR document_id IS NOT ?2 OR ticket_id IS NOT ?3 OR topic IS NOT ?4 OR difficulty IS NOT ?5 OR status IS NOT ?6)`)
       .bind(q.section || 'metro', q.document_id || null, q.ticket_id || null, q.topic || null, q.difficulty || 'medium', status, id), curStmt]) : [null, { results: [null] }];
   const cur = res[1].results[0];
   if (!cur?.id || cur.type !== q.type || cur.body !== body || Number(cur.max_points) !== max || (cur.source_ref || '') !== (q.source_ref || '')) {

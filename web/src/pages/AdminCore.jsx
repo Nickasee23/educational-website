@@ -14,6 +14,8 @@ export function AdminHome() {
     ['media', 'Медиатека', 'image', can(user, 'admin.media')],
     ['topics', 'Темы, связи и покрытие', 'folder', can(user, 'metro.edit')],
     ['design', 'Оформление', 'image', can(user, 'admin.design')],
+    ['holidays', 'Оформление: праздничные темы', 'spark', can(user, 'admin.design')],
+    ['metro/repeat', 'Метрополитен: повторение дня', 'calendar', can(user, 'metro.edit')],
     ['ai', 'ИИ-помощник', 'spark', can(user, 'ai.use')],
   ].filter((x) => x[3]).map(([id, title, icon]) => ({ id, title, icon, visible: true }));
   return <div class="container"><Header title="Администрирование" back="/" /><Tiles tiles={items} onOpen={(t) => navigate('/admin/' + t.id)} />

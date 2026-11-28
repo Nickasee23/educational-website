@@ -1,6 +1,7 @@
 import { mediaHref } from './media.js';
 import { cached, jsonEtag, bumpVersion } from './cache.js';
 import { Hono } from 'hono';
+import { validateHolidays as holidayConflicts } from '../../web/src/lib/holiday-core.js';
 import { requireAuth, requirePerm, can } from './auth.js';
 import { hashPassword, generatePassword, normPhone, nowIso, J } from './util.js';
 
@@ -30,14 +31,16 @@ export const settingsPublic = new Hono();
 // Источники фото (photo_credits) обычным пользователям не показываются: они есть только в админке (GET /api/admin/settings) и в данных.
 settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; return s; }), { maxAge: 30 }));
 
-export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library'];
+export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library', 'holidays', 'review'];
 export async function readSettings(c) {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all();
   const s = Object.fromEntries(results.map((r) => [r.key, J(r.value, {})]));
   delete s.email;
   if (!Array.isArray(s.metro_blocks)) s.metro_blocks = [];
   const blocks = s.metro_blocks.filter((b) => b && b.enabled !== false);
-  const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image), ...s.metro_blocks.map((b) => b.media_id)].filter((x) => Number(x) > 0).map(Number);
+  const hol = Array.isArray(s.holidays?.themes) ? s.holidays.themes : [];
+  const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image), ...s.metro_blocks.map((b) => b.media_id),
+    ...hol.flatMap((t) => Object.values(t.images || {}))].filter((x) => Number(x) > 0).map(Number);
   const rows = new Map();
   if (ids.length) {
     const { results: ms } = await c.env.DB.prepare('SELECT id, storage_key, visibility FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...new Set(ids)])).all();
@@ -48,6 +51,7 @@ export async function readSettings(c) {
   for (const group of Object.values(s.tiles || {})) if (Array.isArray(group)) for (const t of group) t.image_url = url(t.image);
   s.metro_blocks = s.metro_blocks.map((b) => ({ ...b, media_url: url(b.media_id) }));
   s.metro_blocks_active = blocks.length;
+  for (const th of hol) th.image_urls = Object.fromEntries(Object.entries(th.images || {}).map(([k, v]) => [k, url(v)]));
   delete s.photo_library;
   return s;
 }
@@ -66,8 +70,9 @@ adminRoutes.put('/settings/:key', requirePerm('admin.design'), async (c) => {
   const key = c.req.param('key');
   if (!SETTING_KEYS.includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
   const value = await c.req.json();
-  if (key === 'images' || key === 'tiles' || key === 'metro_blocks') await makeReferencedPublic(c.env, value);
-  await c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, JSON.stringify(value)).run();
+  if (key === 'holidays') { const err = holidayConflicts(value); if (err) return c.json({ error: err }, 400); }
+  if (key === 'images' || key === 'tiles' || key === 'metro_blocks' || key === 'holidays') await makeReferencedPublic(c.env, key === 'holidays' ? (value.themes || []).map((t) => t.images || {}) : value);
+  await c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value IS NOT excluded.value').bind(key, JSON.stringify(value)).run();
   return c.json(await readSettings(c)); // свежие данные в ответ владельцу; версия контента поднимется после ответа (cache.js)
 });
 
@@ -79,7 +84,7 @@ async function makeReferencedPublic(env, value) {
   const walk = (v) => { if (Number.isInteger(v)) ids.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { for (const k of ['image', 'media_id']) if (Number.isInteger(v[k])) ids.push(v[k]); if (!('image' in v) && !('media_id' in v)) Object.values(v).forEach(walk); } };
   walk(value);
   // одним оператором (раньше — по оператору на картинку). Видео/аудио оформления тоже публичные: они видны до входа и на главной.
-  if (ids.length) await env.DB.prepare("UPDATE media SET visibility='public' WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('image','video','file') AND IFNULL(section,'') NOT IN ('avatar')").bind(JSON.stringify(ids)).run();
+  if (ids.length) await env.DB.prepare("UPDATE media SET visibility='public' WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('image','video','file') AND IFNULL(section,'') NOT IN ('avatar') AND visibility IS NOT 'public'").bind(JSON.stringify(ids)).run();
 }
 
 // ===== роли и права =====
@@ -112,8 +117,10 @@ adminRoutes.delete('/roles/:id', requirePerm('admin.users'), async (c) => {
   return c.json({ ok: true });
 });
 async function setPerms(env, roleId, perms) {
-  await env.DB.batch([env.DB.prepare('DELETE FROM role_permissions WHERE role_id=?').bind(roleId),
-    ...[...new Set(perms)].filter((p) => PERMISSIONS[p]).map((p) => env.DB.prepare('INSERT INTO role_permissions (role_id, perm) VALUES (?,?)').bind(roleId, p))]);
+  // разница: удаляются только снятые права, добавляются только новые
+  const list = JSON.stringify([...new Set(perms)].filter((p) => PERMISSIONS[p]));
+  await env.DB.batch([env.DB.prepare('DELETE FROM role_permissions WHERE role_id=? AND perm NOT IN (SELECT value FROM json_each(?))').bind(roleId, list),
+    env.DB.prepare('INSERT OR IGNORE INTO role_permissions (role_id, perm) SELECT ?, value FROM json_each(?)').bind(roleId, list)]);
 }
 
 // ===== пользователи =====
@@ -186,10 +193,11 @@ adminRoutes.put('/users/:id', requirePerm('admin.users'), async (c) => {
   const target = await c.env.DB.prepare('SELECT is_owner FROM users WHERE id=?').bind(id).first();
   if (target?.is_owner && !me.is_owner) return c.json({ error: 'Главного администратора может менять только он сам' }, 403);
   const phone = b.phone ? normPhone(b.phone) : null;
-  await c.env.DB.prepare('UPDATE users SET login=?, phone=?, email=?, full_name=?, birth_date=?, active=?, account_expires_at=?, updated_at=? WHERE id=?')
+  const r = await c.env.DB.prepare(`UPDATE users SET login=?1, phone=?2, email=?3, full_name=?4, birth_date=?5, active=?6, account_expires_at=?7, updated_at=?8 WHERE id=?9
+    AND (login IS NOT ?1 OR phone IS NOT ?2 OR email IS NOT ?3 OR full_name IS NOT ?4 OR birth_date IS NOT ?5 OR active IS NOT ?6 OR account_expires_at IS NOT ?7)`)
     .bind(String(b.login || phone).trim(), phone, b.email ? b.email.toLowerCase() : null, b.full_name.trim(), b.birth_date || null, b.active === false ? 0 : 1, b.account_expires_at || null, nowIso(), id).run();
-  if (b.roles) await setUserRoles(c.env, id, b.roles);
-  await audit(c, 'user.update', { id });
+  const rc = b.roles ? await setUserRoles(c.env, id, b.roles) : 0;
+  if (r.meta?.changes || rc) await audit(c, 'user.update', { id }); // журнал — только при реальном изменении // журнал — только при реальном изменении
   return c.json({ ok: true });
 });
 
@@ -224,9 +232,12 @@ adminRoutes.delete('/users/:id', requirePerm('admin.users'), async (c) => {
 });
 
 async function setUserRoles(env, userId, roles) {
-  const stmts = [env.DB.prepare('DELETE FROM user_roles WHERE user_id=?').bind(userId)];
-  for (const r of roles) stmts.push(env.DB.prepare("INSERT OR REPLACE INTO user_roles (user_id, role_id, expires_at) SELECT ?, id, ? FROM roles WHERE id=? AND code!='owner'").bind(userId, r.expires_at || null, r.role_id));
-  await env.DB.batch(stmts);
+  // разница: снятые роли удаляются, новые добавляются, у оставшихся пишется только изменившийся срок
+  const stmts = [env.DB.prepare('DELETE FROM user_roles WHERE user_id=? AND role_id NOT IN (SELECT value FROM json_each(?))').bind(userId, JSON.stringify(roles.map((r) => Number(r.role_id))))];
+  for (const r of roles) stmts.push(env.DB.prepare(`INSERT INTO user_roles (user_id, role_id, expires_at) SELECT ?, id, ? FROM roles WHERE id=? AND code!='owner'
+    ON CONFLICT(user_id, role_id) DO UPDATE SET expires_at=excluded.expires_at WHERE user_roles.expires_at IS NOT excluded.expires_at`).bind(userId, r.expires_at || null, r.role_id));
+  const res = await env.DB.batch(stmts);
+  return res.reduce((s, x) => s + (x.meta?.changes || 0), 0);
 }
 
 adminRoutes.get('/audit', requirePerm('admin.users'), async (c) => {

@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { api, mediaUrl, downloadBlob } from '../api.js';
 import { useApp } from '../app.jsx';
 import { Tiles, SectionBg, navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, SampleBadge, VideoPlayer, fmtDate, toast, ROLE_FB, DIFF, MediaImg, Cover, Icon } from '../ui.jsx';
+import { HolidayScene } from '../lib/holiday.jsx';
 
 export function FootballHome() {
   const { settings } = useApp();
@@ -12,6 +13,7 @@ export function FootballHome() {
       <SectionBg url={settings.image_urls?.football_bg} mobileUrl={settings.image_urls?.football_bg_mobile} />
       <div class="container">
         <Header title="Екатеринбург Арена" back="/" />
+        <HolidayScene settings={settings} section="football" />
         {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
         {r.data && <>
           <h3 class="on-bg">Мои назначения</h3>

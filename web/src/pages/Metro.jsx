@@ -1,6 +1,8 @@
 import { useState, useMemo, useEffect } from 'preact/hooks';
 import { api, mediaUrl } from '../api.js';
 import { useApp, can } from '../app.jsx';
+import { RepeatTeaser } from './RepeatTeaser.jsx';
+import { HolidayScene } from '../lib/holiday.jsx';
 import { Tiles, navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, StatusBadge, VideoPlayer, Icon, toast, Toc, ActiveFilters, DIFF, SectionBg } from '../ui.jsx';
 
 // ===== Главная метро: крупные стеклянные плитки + блоки владельца (видео, аудио, факт) =====
@@ -13,6 +15,8 @@ export function MetroHome() {
       <SectionBg url={settings.image_urls?.metro_bg} mobileUrl={settings.image_urls?.metro_bg_mobile} />
       <div class="container">
         <Header title="Метрополитен" back="/" />
+        <HolidayScene settings={settings} section="metro" />
+        <RepeatTeaser />
         <Tiles tiles={settings.tiles?.metro || []} layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} onOpen={(t) => navigate('/metro/' + t.id)} />
         {blocks.length > 0 && <div class="blocks">{blocks.map((b) => <MetroBlock key={b.id} b={b} />)}</div>}
       </div>
