@@ -9,6 +9,7 @@ import { questionRoutes } from './questions.js';
 import { testingRoutes, finalizeExpired } from './testing.js';
 import { reportRoutes } from './reports.js';
 import { aiRoutes } from './ai.js';
+import { widgetRoutes } from './widgets.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 
@@ -40,6 +41,7 @@ app.route('/api/questions', questionRoutes);
 app.route('/api/tests', testingRoutes);
 app.route('/api/reports', reportRoutes);
 app.route('/api/ai', aiRoutes);
+app.route('/api/ext', widgetRoutes);
 
 app.onError((err, c) => {
   console.error(err);
