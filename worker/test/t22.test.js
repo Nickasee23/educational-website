@@ -141,3 +141,35 @@ describe('t22 прогноз', () => {
     expect(pr3({ season: { n: 1 } }, st(rows[2])).outcome).toBe('nodata');
   });
 });
+
+// ===== B12: 14 праздничных тем =====
+import { PRESETS as HP, easterDate, nthWeekday, defaultPeriod as hDefault, validateHolidays as hValidate, activeHoliday as hActive, findConflicts as hConf } from '../../web/src/lib/holiday-core.js';
+describe('t22 праздничные темы', () => {
+  it('в галерее 14 новых тем + прежние', () => {
+    const t22 = ['metroday', 'transport', 'volunteer', 'footballday', 'independence', 'russia', 'may1', 'jun1', 'birthday', 'fatherday', 'motherday', 'elderly', 'easter', 'christmas'];
+    for (const k of t22) expect(HP[k]?.name, k).toBeTruthy();
+    expect(new Set(t22.map((k) => HP[k].name)).size).toBe(14);
+  });
+  it('Пасха и плавающие даты', () => {
+    expect(easterDate(2026)).toBe('2026-04-12'); expect(easterDate(2027)).toBe('2027-05-02'); expect(easterDate(2026, 'western')).toBe('2026-04-05');
+    expect(nthWeekday(2026, 10, 0, 3)).toBe('2026-10-18'); expect(nthWeekday(2026, 11, 0, -1)).toBe('2026-11-29');
+    expect(hDefault('motherday', Date.parse('2026-11-01T00:00:00Z'))).toEqual(['2026-11-28T00:00', '2026-11-29T23:59']);
+    expect(hDefault('easter', Date.parse('2026-06-01T00:00:00Z'), { dates: { 2027: '2027-05-03' } })[0]).toBe('2027-05-02T00:00');
+  });
+  it('независимость требует страну, название и дату; совпадение событий решает приоритет', () => {
+    expect(hValidate({ themes: [{ id: 'i', name: 'Н', preset: 'independence', enabled: true }] })).toMatch(/страну/);
+    const ny = { id: 'ny', name: 'НГ', preset: 'newyear', enabled: true, scope: 'all', start: '2026-12-20T00:00', end: '2027-01-10T23:59', priority: 0 };
+    const xm = { id: 'xm', name: 'Рождество', preset: 'christmas', enabled: true, scope: 'all', start: '2027-01-06T00:00', end: '2027-01-08T23:59', priority: 1 };
+    expect(hConf({ themes: [ny, xm] })).toEqual([]);
+    expect(hActive({ themes: [ny, xm] }, 'metro', Date.parse('2027-01-07T06:00:00Z')).id).toBe('xm');
+    expect(hActive({ themes: [ny, xm] }, 'metro', Date.parse('2027-01-09T06:00:00Z')).id).toBe('ny');
+    expect(hActive({ themes: [ny, xm] }, 'metro', Date.parse('2027-01-11T06:00:00Z'))).toBe(null);
+  });
+  it('личный день рождения — только в день рождения пользователя', () => {
+    const b = { themes: [{ id: 'b', name: 'ДР', preset: 'birthday', mode: 'personal', enabled: true, scope: 'all' }] };
+    const now = Date.parse('2026-11-29T10:00:00Z');
+    expect(hActive(b, 'other', now, { birth_date: '1990-11-29' })?.id).toBe('b');
+    expect(hActive(b, 'other', now, { birth_date: '1990-11-28' })).toBe(null);
+    expect(hValidate(b)).toBe(null);
+  });
+});

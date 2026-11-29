@@ -86,6 +86,7 @@ export function App() {
   // черновик владельца для предпросмотра (?draft=1): виден только в этом браузере, пока не опубликован
   let settings = rawSettings;
   if (rawSettings && route.query.draft && user && can(user, 'admin.design')) { try { settings = { ...rawSettings, ...JSON.parse(localStorage.getItem('uc_draft') || '{}') }; } catch {} }
+  if (typeof window !== 'undefined') window.__ucSettings = settings; // надписи владельца для модулей без контекста
 
   const loadSettings = () => api('/api/settings').then(setSettings).catch(() => setSettings({ site: { title: 'Учебный центр' }, images: {}, image_urls: {}, tiles: {} }));
   useEffect(() => {
@@ -115,7 +116,7 @@ export function App() {
   const [C, params] = m || [NotFound, {}];
   return (
     <Ctx.Provider value={ctx}>
-      <HolidayLayer settings={settings} path={route.path} authed />
+      <HolidayLayer settings={settings} path={route.path} authed user={user} />
       <TopBar />
       <main class="main"><C {...params} key={route.path} /></main>
       <Toasts />

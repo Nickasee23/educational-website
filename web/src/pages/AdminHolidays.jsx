@@ -3,13 +3,14 @@ import { api } from '../api.js';
 import { useApp } from '../app.jsx';
 import { Header, Card, Btn, Field, Badge, Modal, toast, navigate, ImagePicker, Loading } from '../ui.jsx';
 import { QuestionInput } from './Attempt.jsx';
-import { PRESETS, SCOPES, defaultPeriod, findConflicts, holidayStatus, themeStatus, fmtEkb, ekbLocal, validateHolidays, toMs } from '../lib/holiday-core.js';
+import { PRESETS, SCOPES, defaultPeriod, findConflicts, holidayStatus, themeStatus, fmtEkb, ekbLocal, validateHolidays, toMs, presetDate } from '../lib/holiday-core.js';
+import { checkVideoUrl, VIDEO_HOSTS_NOTE } from '../lib/look.jsx';
 import { HolidayGarland, HolidayCorner, PREVIEW_KEY, paletteOf } from '../lib/holiday.jsx';
 
 // ===== Оформление → Праздничные темы =====
 // Базовые настройки сайта (ключ site) не меняются: праздник хранится отдельно (ключ holidays) и после окончания сайт сам возвращается к базе.
 const PAL = [['accent', 'Акцент'], ['header', 'Шапка'], ['bg', 'Фон'], ['text', 'Текст'], ['btn', 'Кнопки'], ['btnText', 'Текст кнопок'], ['glow', 'Свет активной плитки']];
-const IMGS = [['header', 'Полоса под шапкой'], ['corner', 'Угловой узор'], ['metro', 'Обложка главной метро'], ['football', 'Обложка главной Арены']];
+const IMGS = [['header', 'Полоса под шапкой'], ['corner', 'Угловой узор'], ['metro', 'Обложка главной метро'], ['football', 'Обложка главной Арены'], ['bg', 'Фоновая картинка (главные экраны; обложка видеообоев)']];
 const INT = { low: 'Сдержанно', normal: 'Обычно', high: 'Заметно' };
 const uid = () => Math.random().toString(36).slice(2, 9);
 
@@ -48,16 +49,18 @@ export function AdminHolidays() {
         {conflicts.length > 0 && <div class="notice">Конфликт: {conflicts.map(([a, b]) => `«${a.name}» и «${b.name}»`).join('; ')} — периоды пересекаются для одной области. Измените даты или задайте разный приоритет.</div>}
         <p class="small muted">Смена темы меняет только оформление: права, сроки матчей, результаты экзаменов и публикация материалов не затрагиваются. Учебные фото, схемы, оригиналы и JPEG-памятки сохраняют свои цвета. Звук выключен; движение (снег) — только на главных экранах и отключается в личном кабинете или системной настройкой «уменьшить движение».</p>
       </Card>
+      <p class="small muted">Тем в галерее: {h.themes.length}. Время начала и окончания — по Екатеринбургу; после окончания сайт сам возвращается к базовому оформлению.</p>
       <div class="hol-gallery">
         {h.themes.map((t) => { const s = themeStatus(h, t); return (
           <Card key={t.id} class={`hol-card st-${s.code}`}>
             <ThemeThumb t={t} />
+            {PRESETS[t.preset]?.group && <div class="small muted">{PRESETS[t.preset].group}</div>}
             <div class="row"><b class="grow">{t.name}</b><Badge tone={{ live: 'green', planned: 'blue', paused: 'orange', past: 'gray', off: 'gray' }[s.code]}>{s.text}</Badge></div>
             <div class="small muted">{SCOPES[t.scope || 'all']} · {t.start ? `${fmtEkb(t.start)} — ${fmtEkb(t.end)}` : 'даты не заданы'} · {INT[t.intensity || 'normal']}{t.priority ? ` · приоритет ${t.priority}` : ''}</div>
             <div class="row wrap">
               <Btn kind="ghost" onClick={() => preview(t)}>Предпросмотр</Btn>
-              <Btn kind="ghost" disabled={busy} onClick={() => applyNow(t)}>Применить сейчас</Btn>
-              <Btn kind="ghost" onClick={() => setEdit(structuredClone(t))}>{t.custom ? 'Настроить' : 'Назначить даты'}</Btn>
+              <Btn kind="ghost" disabled={busy} onClick={() => applyNow(t)}>Включить сейчас</Btn>
+              <Btn kind="ghost" onClick={() => setEdit(structuredClone(t))}>{t.custom ? 'Настроить' : 'По расписанию'}</Btn>
               {!t.custom && <Btn kind="ghost" onClick={() => copy(t)}>Редактировать копию</Btn>}
               {(t.enabled || h.override?.id === t.id) && <Btn kind="ghost" disabled={busy} onClick={() => persist({ ...upd({ ...t, enabled: false }), override: h.override?.id === t.id ? null : h.override }, `«${t.name}» выключена`)}>Выключить</Btn>}
             </div>
@@ -76,7 +79,7 @@ function normalize(saved) {
   for (const [k, p] of Object.entries(PRESETS)) {
     if (k === 'custom' || themes.some((t) => t.id === k)) continue;
     const [s, e] = defaultPeriod(k);
-    themes.push({ id: k, preset: k, name: p.name, enabled: false, scope: 'all', start: s, end: e, priority: 0, intensity: 'normal', animation: !!p.snow, palette: { ...p.palette }, images: {} });
+    themes.push({ id: k, preset: k, name: p.name, enabled: false, scope: 'all', start: s, end: e, priority: p.priority || 0, intensity: 'normal', animation: !!p.snow, palette: { ...p.palette }, images: {}, ...(p.birthday ? { mode: 'center' } : {}), ...(p.easter ? { calendar: 'orthodox' } : {}) });
   }
   return { themes, override: saved?.override || null };
 }
@@ -116,6 +119,9 @@ function ThemeEditor({ t: init, h, onClose, onSave, onPreview }) {
             <Field label="Интенсивность оформления"><select value={t.intensity || 'normal'} onChange={(e) => set({ intensity: e.target.value })}>{Object.entries(INT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <label class="row"><input type="checkbox" checked={t.animation !== false} onChange={(e) => set({ animation: e.target.checked })} /> Анимация (мягкий снег на главных экранах)</label>
           </div>
+          <PresetFields t={t} set={set} />
+          <Field label="Видеообои по ссылке (главные экраны)" hint={VIDEO_HOSTS_NOTE}><input value={t.video_url || ''} placeholder="https://…/video.mp4" onInput={(e) => set({ video_url: e.target.value.trim() })} /></Field>
+          {t.video_url && checkVideoUrl(t.video_url) && <div class="error-text small">{checkVideoUrl(t.video_url)}</div>}
           <label class="row"><input type="checkbox" checked={!!t.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Включить по расписанию</label>
           {conf.length > 0 && <div class="notice">Пересекается с {conf.map(([a, b]) => `«${(a.id === t.id ? b : a).name}»`).join(', ')} для той же области. Измените даты или поставьте этой теме другой приоритет — тема с большим приоритетом показывается поверх.</div>}
         </div>
@@ -134,6 +140,35 @@ function ThemeEditor({ t: init, h, onClose, onSave, onPreview }) {
       </div>
     </Modal>
   );
+}
+
+/** Поля особых тем: независимость (страна/название/дата/цвета), день рождения (общий/личный, поздравление), Пасха (расчёт/ручная дата) */
+function PresetFields({ t, set }) {
+  const p = PRESETS[t.preset] || {};
+  const y = Number(ekbLocal().slice(0, 4));
+  const period = (patch) => { const nt = { ...t, ...patch }; const [s, e] = defaultPeriod(t.preset, Date.now(), nt); return { ...patch, ...(s ? { start: s, end: e } : {}) }; };
+  return (<>
+    {p.note && <p class="small muted">{p.note}</p>}
+    {t.preset === 'independence' && <div class="row wrap">
+      <Field label="Страна"><input value={t.country || ''} onInput={(e) => set({ country: e.target.value })} /></Field>
+      <Field label="Название события"><input value={t.title || ''} onInput={(e) => set({ title: e.target.value })} /></Field>
+      <Field label="Дата (ежегодно)"><input type="date" value={t.date_md ? `${y}-${t.date_md}` : ''} onInput={(e) => set(period({ date_md: e.target.value.slice(5) }))} /></Field>
+      <Field label="Цвета флага"><div class="row">{[0, 1, 2].map((i) => <input key={i} type="color" value={(t.flag || [])[i] || ['#0b5cad', '#ffffff', '#ffd166'][i]} onInput={(e) => { const f = [...(t.flag || ['#0b5cad', '#ffffff', '#ffd166'])]; f[i] = e.target.value; set({ flag: f }); }} />)}</div></Field>
+    </div>}
+    {t.preset === 'birthday' && <>
+      <Field label="Чей день рождения"><select value={t.mode || 'center'} onChange={(e) => set({ mode: e.target.value })}><option value="center">Общий — день рождения центра (по датам темы)</option><option value="personal">Личный — каждому пользователю в его день рождения из профиля</option></select></Field>
+      {t.mode !== 'personal' && <Field label="Сколько лет центру (для {лет})"><input value={t.age || ''} onInput={(e) => set({ age: e.target.value })} style="max-width:120px" /></Field>}
+      <Field label="Поздравление" hint="Подстановки: {имя}, {лет}. Пользователь может скрыть его до следующего года."><textarea rows="2" value={t.greeting || ''} onInput={(e) => set({ greeting: e.target.value })} placeholder={t.mode === 'personal' ? 'С днём рождения, {имя}!' : 'Учебному центру — {лет}!'} /></Field>
+    </>}
+    {t.preset === 'independence' && <Field label="Подпись на главных экранах (необязательно)"><input value={t.greeting || ''} onInput={(e) => set({ greeting: e.target.value })} /></Field>}
+    {p.easter && <div class="row wrap">
+      <Field label="Календарь расчёта"><select value={t.calendar || 'orthodox'} onChange={(e) => set(period({ calendar: e.target.value }))}><option value="orthodox">Православная Пасха</option><option value="western">Западная Пасха</option></select></Field>
+      <Field label={`Дата на ${y + (presetDate('easter', y, t) < ekbLocal().slice(0, 10) ? 1 : 0)} (проверьте)`} hint="Рассчитано автоматически; измените, если нужно — дата хранится для этого года">
+        {(() => { const yy = y + (presetDate('easter', y, t) < ekbLocal().slice(0, 10) ? 1 : 0); return <input type="date" value={presetDate('easter', yy, t)} onInput={(e) => set(period({ dates: { ...(t.dates || {}), [yy]: e.target.value } }))} />; })()}
+      </Field>
+    </div>}
+    {(p.rule || p.easter) && <p class="small muted">Ближайшая дата: {presetDate(t.preset, Number((t.start || ekbLocal()).slice(0, 4)), t) || '—'} — период можно поправить вручную выше.</p>}
+  </>);
 }
 
 /** Проверка на реальных экранах до публикации: вход, главная метро, футбол и экран вопроса в мобильном виде (тема видна только в этой вкладке) */
