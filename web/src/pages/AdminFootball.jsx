@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { api, downloadBlob } from '../api.js';
 import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, StatusBadge, toast, navigate, fmtDate, toEkbInput, fromEkbInput, ROLE_FB, DIFF } from '../ui.jsx';
 import { CrudTable, FormFields } from './AdminCore.jsx';
-import { QuestionBuilder } from './AdminMetro.jsx';
+import { QuestionBuilder, FrameCoverBtn } from './AdminMetro.jsx';
 import { ReportView } from './Football.jsx';
 
 const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
@@ -31,7 +31,7 @@ export function AdminFootball({ tab = 'matches' }) {
         transform={(x) => ({ ...x, media_ids: x.media_ids_one ? [...new Set([...(x.media_ids || []), x.media_ids_one])] : x.media_ids || [], links: x.links_text !== undefined ? x.links_text.split('\n').map((s) => s.trim()).filter(Boolean) : x.links })} />}
       {tab === 'lessons' && <CrudTable title="Уроки (открываются отдельной страницей)" path="/api/football/admin/lessons" newDefaults={{ status: 'published', audience: [], media_ids: [] }} extraCols={AUD_COL} loadFull
         fields={[{ key: 'title', label: 'Название' }, AUD(mOpts, pOpts), { key: 'goal', label: 'Цель' }, { key: 'body', label: 'Текст', type: 'markdown', rows: 14 }, { key: 'media_ids', label: 'Изображения к уроку', type: 'images', section: 'football' }, { key: 'video_id', label: 'Видео к уроку (id из видеотеки)', type: 'number', list: false }, STATUS, SAMPLE]} />}
-      {tab === 'videos' && <CrudTable title="Видеотека футбола" path="/api/football/admin/videos" newDefaults={{ status: 'published', audience: [] }} extraCols={AUD_COL}
+      {tab === 'videos' && <CrudTable title="Видеотека футбола" path="/api/football/admin/videos" newDefaults={{ status: 'published', audience: [] }} extraCols={AUD_COL} extraActions={(it) => it.media_id ? <FrameCoverBtn video={it} path="/api/football/admin/videos" section="football" /> : null}
         fields={[{ key: 'title', label: 'Название' }, AUD(mOpts, pOpts), { key: 'topic', label: 'Тема' }, { key: 'subtopic', label: 'Подтема', list: false }, { key: 'cover_media_id', label: 'Обложка (16:9; без обложки — пиктограмма)', type: 'image', section: 'football' }, { key: 'description', label: 'Описание', type: 'textarea', rows: 3 },
           { key: 'media_id', label: 'Файл видео', type: 'media', section: 'football', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс)' }, STATUS, SAMPLE]} />}
       {tab === 'faq' && <CrudTable title="Вопросы и ответы" path="/api/football/admin/faq" fields={[{ key: 'question', label: 'Вопрос' }, { key: 'answer', label: 'Ответ', type: 'textarea' }, { key: 'match_id', label: 'Матч (пусто — для всех)', type: 'select', options: mOpts }, { key: 'sort', label: 'Порядок', type: 'number' }, SAMPLE]} />}

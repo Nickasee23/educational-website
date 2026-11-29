@@ -601,3 +601,9 @@ html[data-theme="dark"] .diff-old { background: #3a1d1d; } html[data-theme="dark
 .linklike { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 8px 0; font: inherit; min-height: 40px; text-decoration: underline; }
 .q-fb { float: right; margin: -4px -4px 0 6px; }
 .note { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 12px; padding: 10px 12px; margin: 8px 0; } html[data-theme="dark"] .note { background: #172554; color: #dbeafe; border-color: #1e3a8a; }
+.more-filters { margin: 4px 0 8px; } .more-filters summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; color: var(--accent); }
+.memo-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+.memo-group { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; min-height: 56px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; font: inherit; text-align: left; }
+.memo-list.compact .memo-card { padding: 10px 12px; gap: 2px; } .memo-purpose { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); opacity: .85; }
+.analysis { padding-left: 20px; } .analysis li { margin-bottom: 6px; }
+.frame-video { width: 100%; max-height: 60vh; background: #000; border-radius: 10px; }

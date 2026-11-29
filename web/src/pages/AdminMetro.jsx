@@ -1,5 +1,5 @@
-import { useState } from 'preact/hooks';
-import { api } from '../api.js';
+import { useState, useRef } from 'preact/hooks';
+import { api, mediaUrl, uploadFile } from '../api.js';
 import { Pager, Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, ImagePicker, StatusBadge, Badge, toast, navigate, fmtDate, DIFF, Markdown } from '../ui.jsx';
 import { CrudTable, FormFields } from './AdminCore.jsx';
 import { QuestionInput, PointInput } from './Attempt.jsx';
@@ -23,7 +23,8 @@ export function AdminMetro() {
         fields={[{ key: 'number', label: '№', type: 'number' }, { key: 'title', label: 'Название' }, STATUS, { key: 'note', label: 'Примечание', type: 'textarea', rows: 2 }]}
         extraActions={(it) => <Btn kind="secondary" onClick={() => navigate(`/admin/questions/metro?ticket_id=${it.id}&title=${encodeURIComponent(it.title)}`)}>Вопросы</Btn>} />}
       {tab === 'groups' && <CrudTable title="Группы документов для групповых тестов" path="/api/metro/admin/groups" fields={[{ key: 'title', label: 'Название' }, { key: 'doc_ids', label: 'Документы', type: 'multiselect', options: docOpts }]} />}
-      {tab === 'videos' && <CrudTable title="Видеотека" path="/api/metro/admin/videos" newDefaults={{ status: 'published', doc_ids: [] }}
+      {tab === 'videos' && <p class="muted small">Обложка: своя картинка, кадр из ролика (кнопка «Кадр для обложки») или превью площадки (YouTube). Без них — обложка темы или фирменная из «Оформления» (ключи изображений <code>video_topic:Тема</code> и <code>video_default</code>).</p>}
+      {tab === 'videos' && <CrudTable title="Видеотека" path="/api/metro/admin/videos" newDefaults={{ status: 'published', doc_ids: [] }} extraActions={(it) => it.media_id ? <FrameCoverBtn video={it} path="/api/metro/admin/videos" section="metro" /> : null}
         fields={[{ key: 'title', label: 'Название' }, { key: 'topic', label: 'Тема' }, { key: 'subtopic', label: 'Подтема', list: false }, { key: 'equipment', label: 'Тип оборудования' }, { key: 'cover_media_id', label: 'Обложка 16:9 (без неё — пиктограмма темы)', type: 'image', section: 'metro' }, { key: 'description', label: 'Описание', type: 'textarea', rows: 3 }, { key: 'media_id', label: 'Файл видео (в хранилище)', type: 'media', section: 'metro', accept: 'video/*' }, { key: 'external_url', label: 'или ссылка (YouTube, VK, Rutube, Яндекс.Диск)' }, { key: 'doc_ids', label: 'Связанные инструкции', type: 'multiselect', options: docOpts, list: false }, STATUS]} />}
       {tab === 'memos' && <CrudTable title="Памятки (редактор открывается на всю страницу)" path="/api/metro/admin/memos" readOnly
         fields={[{ key: 'title', label: 'Название' }, { key: 'chapter', label: 'Глава' }, { key: 'equipment', label: 'Оборудование' }, { key: 'doc_id', label: 'Документ', type: 'select', options: docOpts }, STATUS]}
@@ -31,6 +32,37 @@ export function AdminMetro() {
       {tab === 'memos' && <p><Btn onClick={() => navigate('/admin/memo/new')}>Новая памятка</Btn></p>}
     </div>
   );
+}
+
+/** Кадр из загруженного ролика → обложка (ТЗ 29.11, A44): выбор момента ползунком, «Взять кадр», сохранение как изображение 16:9 */
+export function FrameCoverBtn({ video, path, section }) {
+  const [open, setOpen] = useState(false), [src, setSrc] = useState(null), [t, setT] = useState(0), [dur, setDur] = useState(0), [busy, setBusy] = useState(false);
+  const ref = useRef();
+  const show = async () => { setOpen(true); try { setSrc(await mediaUrl(video.media_id)); } catch (e) { toast(e.message, 'err'); } };
+  const take = async () => {
+    const v = ref.current; if (!v) return;
+    setBusy(true);
+    try {
+      const W = 1280, H = 720, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      const k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k; // единое кадрирование 16:9
+      ctx.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+      const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.86));
+      const m = await uploadFile(new File([blob], `cover-${video.id}-${Math.round(t)}s.jpg`, { type: 'image/jpeg' }), { section, visibility: 'private' });
+      await api(`${path}/${video.id}`, { method: 'PUT', body: { ...video, cover_media_id: m.id } });
+      toast('Обложка сохранена'); setOpen(false);
+    } catch (e) { toast(e.name === 'SecurityError' ? 'Браузер не дал взять кадр с этого источника — загрузите обложку картинкой' : e.message, 'err'); } finally { setBusy(false); }
+  };
+  return (<>
+    <Btn kind="ghost" onClick={show}>Кадр для обложки</Btn>
+    {open && <Modal title={`Обложка: ${video.title}`} onClose={() => setOpen(false)} wide>
+      {!src ? <Loading /> : <>
+        <video ref={ref} src={src} crossOrigin="anonymous" muted playsInline preload="auto" class="frame-video" onLoadedMetadata={(e) => { setDur(e.target.duration || 0); e.target.currentTime = Math.min(3, (e.target.duration || 0) / 3); }} onSeeked={(e) => setT(e.target.currentTime)} />
+        <input type="range" min="0" max={dur || 0} step="0.1" value={t} onInput={(e) => { setT(Number(e.target.value)); ref.current.currentTime = Number(e.target.value); }} style="width:100%" aria-label="Момент ролика" />
+        <div class="row"><span class="muted grow">{Math.floor(t / 60)}:{String(Math.floor(t % 60)).padStart(2, '0')} из {Math.floor(dur / 60)}:{String(Math.floor(dur % 60)).padStart(2, '0')}</span><Btn disabled={busy} onClick={take}>{busy ? 'Сохранение…' : 'Взять этот кадр'}</Btn></div>
+      </>}
+    </Modal>}
+  </>);
 }
 
 export function AdminDoc({ id }) {
