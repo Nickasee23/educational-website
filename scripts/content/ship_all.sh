@@ -6,8 +6,8 @@
 # Токены только из окружения: Cloudflare — $CLOUDFLARE_API_TOKEN или $GH_TOKEN, GitHub — $GITHUB_PUSH_TOKEN.
 # Токены не печатаются и никуда не сохраняются (set -x не используется).
 # Переменные: SKIP_DRYRUN=1 — пропустить сухой прогон (не рекомендуется); DRY=1 — остановиться после сухого прогона;
-#   CONTENT="a.sql b.sql" — файлы контента из scripts/content (по умолчанию t22_samples.sql; t18/t19 уже на проде).
-CONTENT="${CONTENT:-t22_samples.sql}"
+#   CONTENT="a.sql b.sql" — файлы контента из scripts/content (по умолчанию t25_matches.sql; t18/t19/t22 уже на проде).
+CONTENT="${CONTENT:-t25_matches.sql}"
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 API="https://aged-fog-8d3d.nickase4.workers.dev"

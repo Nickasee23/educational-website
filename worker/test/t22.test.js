@@ -173,3 +173,37 @@ describe('t22 праздничные темы', () => {
     expect(hValidate(b)).toBe(null);
   });
 });
+
+// ===== T25: таблица Sports.ru, команды, соперник =====
+import { readFileSync } from 'node:fs';
+import { parseSportsRuTable, parsePastedTable } from '../src/league.js';
+import { matchTeams, findTeam, normTeam } from '../../web/src/lib/teams.js';
+const fx = (n) => readFileSync(new URL(`./fixtures/sportsru_${n}.html`, import.meta.url), 'utf8');
+describe('t25 таблица лиги', () => {
+  it('Первая лига: 18 команд, колонки М В Н П Заб Проп О', () => { const t = parseSportsRuTable(fx('1liga'), 18); expect(t.rows).toHaveLength(18); expect(t.season).toBe('2026/2027'); expect(t.rows.find((r) => r.team === 'Урал')).toBeTruthy(); expect(t.rows.some((r) => r.team === 'Шинник')).toBe(true); });
+  it('РПЛ: 16 команд, И В Н П ЗМ ПМ РМ О', () => { const t = parseSportsRuTable(fx('rfpl'), 16); expect(t.rows).toHaveLength(16); expect(t.rows[0].points).toBeGreaterThan(0); });
+  it('неверная вёрстка → понятная ошибка', () => {
+    expect(() => parseSportsRuTable(fx('1liga'), 16)).toThrow(/ожидалось 16/);
+    expect(() => parseSportsRuTable('<html>нет</html>')).toThrow(/не найдена таблица/);
+    expect(() => parseSportsRuTable(fx('1liga').replace(/>Заб</, '>XX<'), 18)).toThrow(/нет колонок/);
+  });
+  it('вставка из буфера: Первая лига, РПЛ, точки с запятой', () => {
+    const p = parsePastedTable('Команда М В Н П\n1\tНижний Новгород\t19\t16\t1\t2\t56\t17\t49\n2\tЗенит\t\t\t16\t11\t1\t4\t37\t19\t+18\t34\n3;Шинник;19;8;4;7;20;16;28');
+    expect(p.rows.map((r) => [r.team, r.points])).toEqual([['Нижний Новгород', 49], ['Зенит', 34], ['Шинник', 28]]); expect(p.skipped).toHaveLength(1);
+  });
+});
+describe('t25 соперник', () => {
+  it('«Урал, Шинник» и «Домашний матч ФК "Урал" - ФК "Шинник"» → соперник Шинник', () => {
+    expect(matchTeams({ teams: 'Урал, Шинник', meta: {} })).toMatchObject({ home: 'Урал', away: 'Шинник', opponent: 'Шинник', uralHome: true });
+    expect(matchTeams({ title: 'Домашний матч ФК "Урал" - ФК "Шинник"', meta: {} }).opponent).toBe('Шинник');
+    expect(matchTeams({ teams: 'Шинник — Урал', meta: {} })).toMatchObject({ opponent: 'Шинник', uralHome: false });
+  });
+  it('нечёткое совпадение: регистр, ё, ФК, опечатка, алиас', () => {
+    const rows = parseSportsRuTable(fx('1liga'), 18).rows;
+    expect(normTeam('ФК «Шинник»')).toBe('шинник');
+    expect(findTeam('шиник', rows).row.team).toBe('Шинник');
+    expect(findTeam('ФК "ШИННИК"', rows).how).toBe('exact');
+    expect(findTeam('Ярославцы', rows, { 'Ярославцы': 'Шинник' }).how).toBe('alias');
+    expect(findTeam('Барселона', rows)).toBe(null);
+  });
+});

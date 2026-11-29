@@ -5,7 +5,9 @@ import { requireAuth, can } from './auth.js';
 import { cached, bumpVersion } from './cache.js';
 import { J, nowIso } from './util.js';
 import { isFootballStaff } from './football.js';
-import { edgeJson, weatherAt } from './widgets.js';
+import { edgeJson, weatherAt, forgetEdge } from './widgets.js';
+import { LEAGUES, fetchSportsRu, parsePastedTable } from './league.js';
+import { matchTeams, findTeam, normTeam } from '../../web/src/lib/teams.js';
 import { saveSetting } from './admin.js';
 import { predict, FORECAST_DEFAULT } from './forecast-core.js';
 
@@ -44,11 +46,15 @@ fbx.get('/matches', async (c) => {
   const lead = isFootballStaff(u) || roles.asg.some((a) => LEAD.includes(a.role)) || roles.perm.some((p) => LEAD.includes(p.role));
   const { results } = await c.env.DB.prepare("SELECT id, title, teams, starts_at, venue, hero_media_id, is_sample, status, meta FROM matches WHERE status<>'draft' OR ?1 ORDER BY starts_at DESC LIMIT 400").bind(isOrg(u) ? 1 : 0).all();
   const ms = results.map(matchRow);
+  // соперник распознан? (таблица лиги из кэша; при недоступности источника — только разбор названий)
+  let tbl = { rows: [] }, cfg = {};
+  try { cfg = await fcfg(c); tbl = await leagueTable(c, cfg); } catch {}
+  for (const m of ms) { const o = opponentInfo(m, tbl, cfg); m.opp = { home: o.home, away: o.away, name: o.opponent, found: o.found, custom: o.custom, rank: o.row?.rank || null, how: o.how, uralHome: o.uralHome }; }
   const now = Date.now();
   const mine = ms.filter((m) => roles.asg.some((a) => a.match_id === m.id) || (roles.perm.length && Date.parse(m.starts_at) > now - 86400e3))
     .map((m) => ({ ...m, my: positionsFor(roles, m.id) }));
   // видимость списка ≠ права на материалы: тимлиды и руководители видят все матчи, материалы открываются по своим правам
-  const all = lead ? ms.map((m) => ({ id: m.id, title: m.title, teams: m.teams, starts_at: m.starts_at, venue: m.venue, meta: { home: m.meta.home, away: m.meta.away, season: m.meta.season, tournament: m.meta.tournament, accent: m.meta.accent, home_color: m.meta.home_color, away_color: m.meta.away_color, home_logo: m.meta.home_logo, away_logo: m.meta.away_logo }, status: m.status, is_sample: m.is_sample })) : [];
+  const all = lead ? ms.map((m) => ({ id: m.id, title: m.title, teams: m.teams, starts_at: m.starts_at, venue: m.venue, opp: m.opp, meta: { home: m.meta.home, away: m.meta.away, season: m.meta.season, tournament: m.meta.tournament, accent: m.meta.accent, home_color: m.meta.home_color, away_color: m.meta.away_color, home_logo: m.meta.home_logo, away_logo: m.meta.away_logo }, status: m.status, is_sample: m.is_sample })) : [];
   return c.json({ mine, all, lead, staff: isFootballStaff(u) });
 });
 
@@ -83,9 +89,10 @@ async function tsdb(path) {
   try { const r = await fetch(TSDB + path, { headers: { 'User-Agent': 'UchebnyCentr/1.0' }, signal: ctrl.signal }); if (!r.ok) throw new Error(`TheSportsDB ответил ${r.status}`); return await r.json(); } finally { clearTimeout(t); }
 }
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
-const fcfg = async (c) => { const s = await setting(c, 'forecast', {}); return { team_id: '134439', league: '4666', season: '2026-2027', cup: '5193', ...s, model: { ...FORECAST_DEFAULT, ...(s.model || {}), weights: { ...FORECAST_DEFAULT.weights, ...(s.model?.weights || {}) } } }; };
+const fcfg = async (c) => { const s = await setting(c, 'forecast', {}); return { team_id: '134439', league: '1liga', season: '', mode: 'auto', custom_teams: [], ...s, league: LEAGUES[s.league] || (s.league && !/^\d+$/.test(s.league)) ? s.league : '1liga', model: { ...FORECAST_DEFAULT, ...(s.model || {}), weights: { ...FORECAST_DEFAULT.weights, ...(s.model?.weights || {}) } } }; };
 /** Ручная таблица владельца (если бесплатный источник отдаёт не всю): строки «место;клуб;И;В;Н;П;забито;пропущено;очки» */
 export function parseManualTable(text) {
+  const pasted = parsePastedTable(text).rows; if (pasted.length) return pasted;
   return String(text || '').split('\n').map((l) => l.split(/[;\t]/).map((x) => x.trim())).filter((r) => r.length >= 9 && /^\d+$/.test(r[0]))
     .map((r) => ({ rank: +r[0], team: r[1], id: null, played: +r[2], win: +r[3], draw: +r[4], loss: +r[5], gf: +r[6], ga: +r[7], gd: +r[6] - +r[7], points: +r[8], form: r[9] || '' }));
 }
@@ -96,28 +103,42 @@ function formStats(form) {
   const pts = [...f].reduce((s, x) => s + (x === 'W' ? 3 : x === 'D' ? 1 : 0), 0);
   return { n: f.length, ppg: Math.round((pts / f.length) * 100) / 100, gdpg: 0, draws: [...f].filter((x) => x === 'D').length };
 }
+/** Таблица лиги: вручную (режим «вручную») → Sports.ru (кэш 6 ч, при ошибке пауза 5 мин) → ручная как запасная. */
+async function leagueTable(c, cfg) {
+  const manual = parseManualTable(cfg.manual_table);
+  const man = (why) => ({ rows: manual, source: 'Таблица введена вручную', mode: 'manual', fetched_at: cfg.manual_updated_at || null, season: cfg.season || null, auto_error: why || null });
+  if (cfg.mode === 'manual' && manual.length) return man(null);
+  const L = LEAGUES[cfg.league];
+  const r = await edgeJson(c, `sr:${cfg.league}`, 6 * 3600, () => fetchSportsRu(cfg.league));
+  if (r.data?.rows?.length) return { rows: r.data.rows, source: `Sports.ru — ${L?.title || cfg.league}`, mode: 'auto', fetched_at: r.fetched_at, season: r.data.season, stale: !!r.stale, auto_error: r.stale ? r.error : null, url: L?.url };
+  if (manual.length) return man(r.error || 'нет данных');
+  return { rows: [], source: `Sports.ru — ${L?.title || cfg.league}`, mode: 'none', fetched_at: null, season: null, auto_error: r.error || 'нет данных', url: L?.url };
+}
+/** Распознавание соперника матча по таблице и алиасам владельца */
+function opponentInfo(m, tbl, cfg) {
+  const t = matchTeams(m);
+  const f = t.opponent ? findTeam(t.opponent, tbl.rows, cfg.team_map) : null;
+  return { ...t, found: !!f, how: f?.how || null, row: f?.row || null, custom: !f && (cfg.custom_teams || []).some((x) => normTeam(x) === normTeam(t.opponent)) };
+}
+
 async function forecastData(c, matchId) {
   const cfg = await fcfg(c);
   const m = matchRow(await c.env.DB.prepare('SELECT id, title, teams, starts_at, venue, meta FROM matches WHERE id=?').bind(matchId).first());
-  const [table, lastUral] = await Promise.all([
-    edgeJson(c, `tsdb:table:${cfg.league}:${cfg.season}`, 6 * 3600, async () => (await tsdb(`lookuptable.php?l=${cfg.league}&s=${cfg.season}`)).table || []),
+  const [tbl, lastUral] = await Promise.all([
+    leagueTable(c, cfg),
     edgeJson(c, `tsdb:last:${cfg.team_id}`, 6 * 3600, async () => (await tsdb(`eventslast.php?id=${cfg.team_id}`)).results || []),
   ]);
-  const apiRows = (table.data || []).map((r) => ({ rank: +r.intRank, team: r.strTeam, id: r.idTeam, played: +r.intPlayed, win: +r.intWin, draw: +r.intDraw, loss: +r.intLoss, gf: +r.intGoalsFor, ga: +r.intGoalsAgainst, gd: +r.intGoalDifference, points: +r.intPoints, form: r.strForm, badge: r.strBadge }));
-  const manual = parseManualTable(cfg.manual_table);
-  const rows = manual.length ? manual : apiRows;
-  const map = cfg.team_map || {}; // сопоставление клубов: «Шинник» → «Shinnik Yaroslavl»
-  const oppName = m.meta.opponent || (m.teams || '').split(/\s[—–-]\s|\svs\s/i).map((x) => x.trim()).find((x) => !/урал|ural/i.test(x)) || '';
-  const findRow = (name) => { const n = norm(map[name] || name); return rows.find((r) => norm(r.team) === n) || rows.find((r) => n && (norm(r.team).includes(n) || n.includes(norm(r.team)))); };
-  const ural = rows.find((r) => String(r.id) === String(cfg.team_id)) || findRow('Ural Yekaterinburg') || findRow('Урал');
-  const opp = oppName ? findRow(oppName) : null;
-  let lastOpp = { data: [] };
-  if (opp?.id) lastOpp = await edgeJson(c, `tsdb:last:${opp.id}`, 6 * 3600, async () => (await tsdb(`eventslast.php?id=${opp.id}`)).results || []);
+  const rows = tbl.rows;
+  const oi = opponentInfo(m, tbl, cfg);
+  const oppName = oi.opponent;
+  const ural = findTeam('Урал', rows, cfg.team_map)?.row || null;
+  const opp = oi.row;
+  const lastOpp = { data: [] };
   const mapLast = (list, tid) => (list || []).filter((e) => e.intHomeScore != null).slice(0, 5).map((e) => {
     const home = String(e.idHomeTeam) === String(tid) || (!e.idHomeTeam && /ural/i.test(e.strHomeTeam)), gf = +(home ? e.intHomeScore : e.intAwayScore), ga = +(home ? e.intAwayScore : e.intHomeScore);
-    return { date: e.dateEvent, tournament: e.strLeague, opponent: home ? e.strAwayTeam : e.strHomeTeam, venue: home ? 'дом' : 'выезд', score: `${gf}:${ga}`, res: gf > ga ? 'В' : gf === ga ? 'Н' : 'П', extra: e.intHomeScoreExtra != null ? 'доп. время/пенальти' : '' };
+    return { date: e.dateEvent, tournament: e.strLeague, opponent: home ? e.strAwayTeam : e.strHomeTeam, venue: home ? 'дом' : 'выезд', score: `${gf}:${ga}`, res: gf > ga ? 'В' : gf === ga ? 'Н' : 'П', extra: e.intHomeScoreExtra != null ? 'доп. время' : '' };
   });
-  const uralHome = m.meta.home ? /урал|ural/i.test(m.meta.home) : !/выезд/i.test(m.meta.venue_kind || '');
+  const uralHome = oi.uralHome;
   const sU = statsFromRow(ural), sO = statsFromRow(opp);
   const pr = sU && sO ? predict(uralHome ? sU : sO, uralHome ? sO : sU, cfg.model) : { outcome: 'nodata', text: 'Недостаточно данных для прогноза' };
   const label = { home: uralHome ? 'П1 — победа «Урала»' : 'П1 — победа хозяев', away: uralHome ? 'П2 — победа гостей' : 'П2 — победа «Урала»', draw: 'Х — ничья', none: 'Явного фаворита нет', nodata: 'Недостаточно данных' }[pr.outcome];
@@ -128,11 +149,11 @@ async function forecastData(c, matchId) {
     if (ural.form || opp.form) facts.push(`Форма (последние 5): «Урал» ${ural.form || '—'}, соперник ${opp.form || '—'}.`);
   }
   return {
-    match: { id: m.id, title: m.title, starts_at: m.starts_at, venue: m.venue, opponent: oppName, season: cfg.season, tournament: m.meta.tournament || 'Первая лига' },
-    table: { rows, source: manual.length ? 'Таблица введена владельцем' : 'TheSportsDB (бесплатный доступ)', fetched_at: manual.length ? cfg.manual_updated_at || null : table.fetched_at, stale: !!table.stale, source_error: table.error || null, partial: !manual.length && rows.length < 10, highlight: [ural?.team, opp?.team].filter(Boolean) },
+    match: { id: m.id, title: m.title, starts_at: m.starts_at, venue: m.venue, opponent: oppName, home: oi.home, away: oi.away, season: tbl.season || cfg.season, tournament: m.meta.tournament || LEAGUES[cfg.league]?.title || 'Первая лига' },
+    table: { rows, source: tbl.source, mode: tbl.mode, url: tbl.url || null, fetched_at: tbl.fetched_at, stale: !!tbl.stale, source_error: tbl.auto_error || null, partial: false, highlight: [ural?.team, opp?.team].filter(Boolean) },
     last5: { ural: mapLast(lastUral.data, cfg.team_id), opponent: mapLast(lastOpp.data, opp?.id) },
     prediction: { ...pr, label, facts, weights: cfg.model.weights, threshold: cfg.model.threshold },
-    synced_at: table.fetched_at, opponent_found: !!opp,
+    synced_at: tbl.fetched_at, opponent_found: !!opp, opponent_how: oi.how,
   };
 }
 fbx.get('/matches/:id/forecast', async (c) => {
@@ -152,15 +173,42 @@ fbx.get('/matches/:id/forecast', async (c) => {
 fbx.post('/forecast/refresh', async (c) => {
   if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403);
   const cfg = await fcfg(c);
-  // ручное обновление: удаляем кэш источника (KV) — следующий запрос перечитает данные
-  await Promise.all([`tsdb:table:${cfg.league}:${cfg.season}`, `tsdb:last:${cfg.team_id}`].map((k) => c.env.KV.delete('ext:' + k).catch(() => {})));
-  return c.json({ ok: true, note: 'Кэш сброшен; память изолята обновится в течение 6 ч или при следующем развёртывании' });
+  // «Обновить с сайта»: сброс кэша источника (память + KV) и немедленная загрузка
+  await Promise.all([forgetEdge(c, `sr:${cfg.league}`), forgetEdge(c, `tsdb:last:${cfg.team_id}`)]);
+  return c.json(await tableStatus(c, cfg));
 });
+/** Состояние таблицы для админки: источник, время, сезон, причина отката на ручную, распознанные строки */
+async function tableStatus(c, cfg) {
+  const t = await leagueTable(c, cfg);
+  return { mode: t.mode, source: t.source, fetched_at: t.fetched_at, season: t.season, auto_error: t.auto_error, url: t.url || null, rows: t.rows, league: cfg.league, leagues: Object.entries(LEAGUES).map(([k, v]) => ({ id: k, title: v.title, teams: v.teams })) };
+}
+fbx.get('/forecast/status', async (c) => { if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403); return c.json(await tableStatus(c, await fcfg(c))); });
+/** Предпросмотр вставленной таблицы (без сохранения) */
+fbx.post('/forecast/parse', async (c) => { if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403); const b = await c.req.json(); return c.json(parsePastedTable(String(b.text || '').slice(0, 20000))); });
+/** Команды для выпадающего списка: из таблицы лиги + свои команды владельца */
+fbx.get('/teams', async (c) => {
+  const cfg = await fcfg(c);
+  const t = await leagueTable(c, cfg);
+  const list = [...t.rows.map((r) => ({ name: r.team, rank: r.rank, src: 'table' })), ...(cfg.custom_teams || []).filter((x) => !t.rows.some((r) => normTeam(r.team) === normTeam(x))).map((x) => ({ name: x, src: 'custom' }))];
+  return c.json({ items: list, source: t.source, mode: t.mode, auto_error: t.auto_error });
+});
+fbx.post('/teams', async (c) => {
+  if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403);
+  const name = String((await c.req.json()).name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!name) return c.json({ error: 'Введите название команды' }, 400);
+  const cfg = await fcfg(c);
+  const custom = [...new Set([...(cfg.custom_teams || []), name])];
+  if (custom.length !== (cfg.custom_teams || []).length) { await saveSetting(c, 'forecast', { ...(await rawForecast(c)), custom_teams: custom }); await bumpVersion(c.env); }
+  return c.json({ ok: true, name });
+});
+const rawForecast = async (c) => J((await c.env.DB.prepare("SELECT value FROM settings WHERE key='forecast'").first())?.value, {});
 fbx.get('/forecast/settings', async (c) => { if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403); return c.json(await fcfg(c)); });
 fbx.put('/forecast/settings', async (c) => {
   if (!isOrg(c.get('user'))) return c.json({ error: 'Недостаточно прав' }, 403);
   const b = await c.req.json();
-  const v = { team_id: String(b.team_id || '134439'), league: String(b.league || '4666'), season: String(b.season || '2026-2027'), cup: String(b.cup || '5193'), team_map: b.team_map || {}, manual_table: String(b.manual_table || '').slice(0, 20000), manual_updated_at: b.manual_table ? nowIso() : null, model: b.model || {} };
+  const prev = await rawForecast(c);
+  const mt = String(b.manual_table ?? prev.manual_table ?? '').slice(0, 20000);
+  const v = { team_id: String(b.team_id || '134439'), league: String(b.league || '1liga'), season: String(b.season || ''), mode: b.mode === 'manual' ? 'manual' : 'auto', cup: String(b.cup || ''), team_map: b.team_map || {}, custom_teams: Array.isArray(b.custom_teams) ? b.custom_teams.slice(0, 200) : prev.custom_teams || [], manual_table: mt, manual_updated_at: mt !== (prev.manual_table || '') ? nowIso() : prev.manual_updated_at || null, model: b.model || {} };
   await saveSetting(c, 'forecast', v);
   await bumpVersion(c.env); // настройки читаются через кэш версии контента
   return c.json({ ok: true });

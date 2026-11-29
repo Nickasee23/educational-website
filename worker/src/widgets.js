@@ -15,6 +15,8 @@ const MEM = new Map(); // L1: память изолята
  * На workers.dev Cache API не сохраняет данные, поэтому общим уровнем служит KV: погода ~48 записей/сутки,
  * новости ~4, футбольная статистика ~10 — далеко от лимита 1 000 записей KV в сутки.
  */
+/** Сброс кэша внешнего источника (память + KV) — для «Обновить с сайта» */
+export async function forgetEdge(c, key) { MEM.delete(key); try { await c.env.KV.delete('ext:' + key); } catch {} }
 export async function edgeJson(c, key, ttl, producer) {
   const now = Date.now();
   const m = MEM.get(key);
