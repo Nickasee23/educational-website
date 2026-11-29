@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
-import { navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, VideoPlayer, MediaImg, Icon, toast, Cover, ActiveFilters, fmtDate, RefSource } from '../ui.jsx';
+import { FeedbackButton } from '../lib/feedback.jsx';
+import { navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, VideoPlayer, MediaImg, Icon, toast, Cover, VideoCover, ActiveFilters, fmtDate, RefSource } from '../ui.jsx';
 
 const startTest = async (body) => { try { const a = await api('/api/tests/start', { method: 'POST', body }); navigate(`/attempt/${a.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
 
@@ -64,16 +65,24 @@ function Material({ q }) {
     </details>
   );
 }
+/** Два блока ответа (ТЗ 29.11, стр. 10): «Ответ из файла владельца» и «Разбор по инструкциям» (по подпунктам: пункт, страница, ссылка).
+ *  Если разбор ещё не сверен вручную, показывается фрагмент лекции, к которому привязан вопрос, с пометкой «проверьте». */
 function Answers({ q }) {
-  const b = q.body, v = b.verified;
+  const b = q.body, v = b.verified, m = b.material;
+  const docHref = (x) => `#/metro/doc/${x.doc_id || m?.doc_id || q.document_id}?tab=lecture${x.anchor ? `&h=${encodeURIComponent(x.anchor)}` : ''}`;
   return (
     <div class="answers">
-      {b.reference ? <div class="reference"><div class="ref-head"><b>Эталон владельца</b> <RefSource body={b} /></div><Markdown text={b.reference} /></div> : <Empty>Эталон не заполнен</Empty>}
-      {v?.text && <div class={`reference verified ${v.discrepancy ? 'is-diff' : ''}`}>
-        <div class="ref-head"><b>Сверено с документом</b> <span class="muted small">{[v.doc_code, v.edition && `ред. ${v.edition}`, v.clause].filter(Boolean).join(' · ')}</span>
-          {v.discrepancy && <span class="badge badge-orange">Есть расхождение с эталоном — уточните</span>}</div>
-        <Markdown text={v.text} />{v.note && <div class="muted small">{v.note}</div>}
-      </div>}
+      {b.reference ? <div class="reference"><div class="ref-head"><b>Ответ из файла владельца</b> <RefSource body={b} /></div><Markdown text={b.reference} /></div> : <Empty>Ответ владельца не заполнен</Empty>}
+      <div class={`reference verified ${v?.discrepancy ? 'is-diff' : ''}`}>
+        <div class="ref-head"><b>Разбор по инструкциям</b>
+          {v ? <span class="muted small">{[v.doc_code, v.edition && `ред. ${v.edition}`, v.clause].filter(Boolean).join(' · ')}</span> : m?.excerpt ? <span class="badge badge-gray">фрагмент лекции — проверьте</span> : null}
+          {v?.discrepancy && <span class="badge badge-orange">Есть расхождение с ответом владельца — уточните</span>}</div>
+        {Array.isArray(v?.items) && v.items.length ? <ol class="analysis">{v.items.map((x, i) => <li key={i}><Markdown text={x.text} /><span class="muted small">{[x.clause && `п. ${x.clause}`, x.page && `стр. ${x.page}`].filter(Boolean).join(', ')}</span> {(x.doc_id || x.anchor || q.document_id) && <a href={docHref(x)}>открыть пункт →</a>}</li>)}</ol>
+          : v?.text ? <Markdown text={v.text} />
+          : m?.excerpt ? <><Markdown text={m.excerpt} /><a class="btn btn-ghost" href={docHref(m)}>Открыть пункт в лекции{m.title ? `: ${m.title}` : ''} →</a></>
+          : <p class="muted small">Разбор готовится.{q.document_id ? <> <a href={`#/metro/doc/${q.document_id}`}>Открыть документ</a></> : ''}</p>}
+        {v?.note && <div class="muted small">{v.note}</div>}
+      </div>
       {b.explanation && <div class="muted small"><b>Пояснение:</b> {b.explanation}</div>}
     </div>
   );
@@ -109,7 +118,7 @@ export function TicketPage({ id, mode = 'study' }) {
           {q.body.image_media_id && <MediaImg id={q.body.image_media_id} class="q-img" />}
           <div class="row wrap"><Speak text={q.body.text} label="Озвучить вопрос" />
             {!shown ? <Btn onClick={() => setShown(true)}>Показать ответ</Btn> : <Btn kind="secondary" onClick={() => setShown(false)}>Скрыть ответ</Btn>}</div>
-          {shown && <><Answers q={q} /><Speak text={q.body.verified?.text || q.body.reference || ''} label="Озвучить ответ" /><Material q={q} /></>}
+          {shown && <><Answers q={q} /><Speak text={q.body.verified?.text || q.body.reference || ''} label="Озвучить ответ" /></>}
           <div class="row" style="justify-content:space-between;margin-top:14px">
             <Btn kind="ghost" disabled={i === 0} onClick={() => { setI(i - 1); setShown(false); }}>← Назад</Btn>
             {i < questions.length - 1 ? <Btn onClick={() => { setI(i + 1); setShown(false); }}>Следующий вопрос →</Btn> : <Btn kind="secondary" onClick={() => { setI(0); setShown(false); }}>Сначала</Btn>}
@@ -129,7 +138,7 @@ export function TicketPage({ id, mode = 'study' }) {
           <h3>{k + 1}. {q.body.text}</h3>
           {q.body.image_media_id && <figure class="q-fig"><MediaImg id={q.body.image_media_id} class="q-img" />{(q.body.image_caption || q.body.image_page) && <figcaption>{q.body.image_caption}{q.body.image_page ? ` (стр. ${q.body.image_page})` : ''}</figcaption>}</figure>}
           <Answers q={q} />
-          <Material q={q} />
+          <FeedbackButton compact kind="question" refId={q.id} context={{ title: `${ticket.title}, вопрос ${k + 1}` }} />
         </Card>
       ))}
     </div>
@@ -164,9 +173,10 @@ export function MetroVideos() {
   );
 }
 export function VideoCard({ v, href }) {
+  const { settings } = useApp();
   return (
     <a class="vcard" href={href}>
-      <Cover id={v.cover_media_id} icon="play" />
+      <VideoCover v={v} settings={settings} icon="play" />
       <span class="vcard-body"><b>{v.title}</b><span class="muted small">{[v.topic, v.subtopic, v.equipment].filter(Boolean).join(' · ')}</span><span class="vcard-go">Смотреть →</span></span>
     </a>
   );
@@ -204,6 +214,10 @@ export function Memos() {
   const uniq = (f, src = all) => [...new Set(src.map(f).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true }));
   const items = all.filter((m) => (!q || `${m.title} ${m.excerpt} ${m.doc_code} ${m.chapter} ${m.topic} ${m.sign}`.toLowerCase().includes(q.toLowerCase())) && (!doc || m.doc_code === doc) && (!ch || m.chapter === ch) && (!topic || m.topic === topic) && (!eq || m.equipment === eq) && (!sign || m.sign === sign));
   const reset = () => { setQ(''); setDoc(''); setCh(''); setTopic(''); setEq(''); setSign(''); };
+  // компактный первый экран (ТЗ 29.11, A45): поиск, инструкция и группы с количеством; расширенные фильтры свёрнуты
+  const [showAll, setShowAll] = useState(false);
+  const filtered = !!(q || doc || ch || topic || eq || sign);
+  const groups = Object.entries(all.reduce((o, m) => { const k = m.doc_code || 'Без инструкции'; o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => a[0].localeCompare(b[0], 'ru', { numeric: true }));
   return (
     <div class="container wide">
       <Header title="Памятки" back="/metro" right={can(user, 'metro.edit') && <a class="btn btn-ghost" href="#/admin/memo/new">+ Памятка</a>} />
@@ -211,21 +225,27 @@ export function Memos() {
       <div class="filters">
         <div class="search"><Icon name="search" size={18} /><input placeholder="Ситуация, признак, слово" value={q} onInput={(e) => setQ(e.target.value)} /></div>
         <select value={doc} onChange={(e) => { setDoc(e.target.value); setCh(''); }} aria-label="Инструкция"><option value="">Все инструкции</option>{uniq((m) => m.doc_code).map((t) => <option key={t}>{t}</option>)}</select>
+      </div>
+      <details class="more-filters" open={!!(ch || topic || eq || sign)}><summary>Ещё фильтры</summary><div class="filters">
         {uniq((m) => m.chapter, all.filter((m) => !doc || m.doc_code === doc)).length > 0 && <select value={ch} onChange={(e) => setCh(e.target.value)} aria-label="Глава"><option value="">Все главы</option>{uniq((m) => m.chapter, all.filter((m) => !doc || m.doc_code === doc)).map((t) => <option key={t}>{t}</option>)}</select>}
         {uniq((m) => m.topic).length > 0 && <select value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Тема"><option value="">Все темы</option>{uniq((m) => m.topic).map((t) => <option key={t}>{t}</option>)}</select>}
         {uniq((m) => m.equipment).length > 0 && <select value={eq} onChange={(e) => setEq(e.target.value)} aria-label="Оборудование"><option value="">Любое оборудование</option>{uniq((m) => m.equipment).map((t) => <option key={t}>{t}</option>)}</select>}
         {uniq((m) => m.sign).length > 0 && <select value={sign} onChange={(e) => setSign(e.target.value)} aria-label="Признак"><option value="">Любой признак</option>{uniq((m) => m.sign).map((t) => <option key={t}>{t}</option>)}</select>}
-      </div>
+      </div></details>
       <ActiveFilters onReset={reset} items={[{ label: 'Поиск', value: q, clear: () => setQ('') }, { label: 'Инструкция', value: doc, clear: () => setDoc('') }, { label: 'Глава', value: ch, clear: () => setCh('') }, { label: 'Тема', value: topic, clear: () => setTopic('') }, { label: 'Оборудование', value: eq, clear: () => setEq('') }, { label: 'Признак', value: sign, clear: () => setSign('') }]} />
       {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
-      <div class="memo-list">{items.map((m) => (
+      {!filtered && !showAll && r.data ? <>
+        <div class="memo-groups">{groups.map(([code, n]) => <button key={code} class="memo-group" onClick={() => setDoc(code)}><b>{code}</b><span class="muted small">{n} {n % 10 === 1 && n % 100 !== 11 ? "памятка" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "памятки" : "памяток"}</span></button>)}</div>
+        <Btn kind="secondary" onClick={() => setShowAll(true)}>Показать все ({all.length})</Btn>
+      </> : <>
+      <div class="memo-list compact">{items.map((m) => (
         <a class="card memo-card" key={m.id} href={`#/metro/memo/${m.id}`}>
-          <div class="memo-tags">{m.doc_code && <span class="badge badge-blue">{m.doc_code}</span>}{m.chapter && <span class="badge badge-gray">{m.chapter}</span>}</div>
           <b>{m.title}</b>
-          {m.sign && <div class="small"><b>Признак:</b> {m.sign}</div>}
-          {m.excerpt && <div class="muted small">{m.excerpt}…</div>}
-          <div class="muted small">{[m.source_ref, m.edition && `ред. ${m.edition}`].filter(Boolean).join(' · ')}</div>
+          <div class="muted small">{[m.doc_code, m.source_ref, m.edition && `ред. ${m.edition}`].filter(Boolean).join(" · ")}</div>
+          {(m.sign || m.excerpt) && <div class="small memo-purpose">{m.sign ? `Признак: ${m.sign}` : m.excerpt}</div>}
         </a>))}</div>
+      {showAll && !filtered && <Btn kind="ghost" onClick={() => setShowAll(false)}>Свернуть к группам</Btn>}
+      </>}
       {r.data && !items.length && <Empty>Памятки не найдены</Empty>}
     </div>
   );
@@ -277,6 +297,7 @@ export function MemoPage({ id }) {
         {m.text && <Markdown text={m.text} />}
         {m.doc_id && <p class="small no-print"><a href={`#/metro/doc/${m.doc_id}`}>Открыть документ: {m.doc_title || m.doc_code}</a></p>}
         {m.updated_at && <p class="muted small">Обновлено: {fmtDate(m.updated_at)}</p>}
+        <div class="no-print"><FeedbackButton kind="memo" refId={m.id} version={m.edition || m.updated_at || null} context={{ title: m.title }} /></div>
       </Card>
     </div>
   );

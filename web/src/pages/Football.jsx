@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { api, mediaUrl, downloadBlob } from '../api.js';
 import { useApp } from '../app.jsx';
-import { Tiles, SectionBg, navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, SampleBadge, VideoPlayer, fmtDate, toast, ROLE_FB, DIFF, MediaImg, Cover, Icon } from '../ui.jsx';
+import { Tiles, SectionBg, navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, SampleBadge, VideoPlayer, fmtDate, toast, ROLE_FB, DIFF, MediaImg, Cover, VideoCover, Icon } from '../ui.jsx';
 import { NodeTiles } from './Nodes.jsx';
 import { HolidayScene } from '../lib/holiday.jsx';
 
@@ -66,7 +66,7 @@ export function MatchPage({ id, tab }) {
         {tab === 'lessons' && (d.lessons.length ? <div class="lesson-list">{d.lessons.map((l) => (
           <a class="card lesson-card" key={l.id} href={`#${base}/lesson/${l.id}${posH(query)}`}><b>{l.title}</b>{l.goal && <span class="muted small">Цель: {l.goal}</span>}{l.updated_at && <span class="muted small">Обновлено {fmtDate(l.updated_at)}</span>}<span class="vcard-go">Открыть урок →</span></a>))}</div> : <Empty>Уроков пока нет</Empty>)}
         {tab === 'videos' && (d.videos.length ? <div class="cover-grid">{d.videos.map((v) => (
-          <a class="vcard" key={v.id} href={`#${base}/video/${v.id}${posH(query)}`}><Cover id={v.cover_media_id} icon="ball" /><span class="vcard-body"><b>{v.title}</b><span class="muted small">{[v.topic, v.subtopic].filter(Boolean).join(' · ')}</span><span class="vcard-go">Смотреть →</span></span></a>))}</div> : <Empty>Видео пока нет</Empty>)}
+          <a class="vcard" key={v.id} href={`#${base}/video/${v.id}${posH(query)}`}><VideoCover v={v} settings={settings} icon="ball" /><span class="vcard-body"><b>{v.title}</b><span class="muted small">{[v.topic, v.subtopic].filter(Boolean).join(' · ')}</span><span class="vcard-go">Смотреть →</span></span></a>))}</div> : <Empty>Видео пока нет</Empty>)}
         {tab === 'tests' && <Tests tests={d.tests} />}
         {tab === 'faq' && (d.faq.length ? d.faq.map((f) => <details class="card faq" key={f.id}><summary>{f.question}</summary><p>{f.answer}</p></details>) : <Empty>Вопросов пока нет</Empty>)}
         {tab === 'results' && d.supervisor && <Results tests={d.tests} positionId={query.pos} />}

@@ -198,6 +198,21 @@ export function Tiles({ tiles, onOpen, layout = 'grid', size = 'l' }) {
   );
 }
 
+/** Превью площадки без ключа: YouTube отдаёт кадр по адресу img.youtube.com (ТЗ 29.11, A44) */
+export function platformThumb(url) {
+  const m = String(url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/);
+  return m ? `https://img.youtube.com/vi/${m[1]}/hqdefault.jpg` : null;
+}
+/** Обложка видео по порядку: своя / кадр из ролика → превью площадки → обложка темы → фирменная (закреплённая владельцем) → пиктограмма */
+export function videoFallback(settings, topic) {
+  const u = settings?.image_urls || {};
+  return (topic && u[`video_topic:${topic}`]) || u.video_default || null;
+}
+export function VideoCover({ v, settings, icon = 'play' }) {
+  const thumb = !v.cover_media_id ? platformThumb(v.external_url) || videoFallback(settings, v.topic) : null;
+  if (thumb) return <div class="cover"><img src={thumb} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" /></div>;
+  return <Cover id={v.cover_media_id} icon={icon} />;
+}
 /** Обложка (видео, урок): одинаковые пропорции 16:9, при отсутствии — пиктограмма */
 export function Cover({ id, icon = 'play', title }) {
   const url = useMediaUrl(id);

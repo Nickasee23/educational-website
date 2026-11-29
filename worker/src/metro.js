@@ -70,7 +70,7 @@ metroRoutes.get('/tickets/:id/study', async (c) => {
 metroRoutes.get('/videos', async (c) => {
   const q = norm(c.req.query('q')), mode = modeOf(c);
   const [all, tree] = await Promise.all([
-    cached(c, `videos:${mode}`, async () => (await c.env.DB.prepare(`SELECT id, title, topic, subtopic, equipment, cover_media_id, doc_ids, status FROM videos WHERE section='metro' AND status ${STATUSES[mode]} ORDER BY topic, title`).all()).results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) }))),
+    cached(c, `videos:${mode}`, async () => (await c.env.DB.prepare(`SELECT id, title, topic, subtopic, equipment, cover_media_id, external_url, doc_ids, status FROM videos WHERE section='metro' AND status ${STATUSES[mode]} ORDER BY topic, title`).all()).results.map((v) => ({ ...v, doc_ids: J(v.doc_ids, []) }))),
     topicsTree(c),
   ]);
   const tOf = {};
