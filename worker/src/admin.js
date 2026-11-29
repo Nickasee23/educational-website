@@ -256,14 +256,21 @@ adminRoutes.delete('/users/:id', requirePerm('admin.users'), async (c) => {
   if (!t) return c.json({ ok: true });
   if (t.is_owner || t.id === me.id) return c.json({ error: 'Эту учётную запись удалить нельзя' }, 400);
   const { results: av } = await c.env.DB.prepare("SELECT storage_key FROM media WHERE section='avatar' AND created_by=?").bind(id).all();
-  await c.env.DB.batch([
+  // T25: большие каскады (попытки → ответы) после нагрузочного теста D1 иногда завершает, но отвечает ошибкой/таймаутом.
+  // Проверяем факт: если запись уже удалена — это успех, иначе отдаём понятную ошибку.
+  try { await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM attempt_items WHERE attempt_id IN (SELECT id FROM attempts WHERE user_id=?)').bind(id),
     c.env.DB.prepare("DELETE FROM media WHERE section='avatar' AND created_by=?").bind(id),
     c.env.DB.prepare('UPDATE media SET created_by=NULL WHERE created_by=?').bind(id),
     c.env.DB.prepare('UPDATE attempt_items SET reviewed_by=NULL WHERE reviewed_by=?').bind(id),
     c.env.DB.prepare('DELETE FROM users WHERE id=?').bind(id),
     c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(me.id, 'user.delete', JSON.stringify({ id, login: t.login, at: nowIso() })),
-  ]);
-  for (const a of av) await c.env.KV.delete(String(a.storage_key).replace(/^kv:/, ''));
+  ]); } catch (e) {
+    console.error('user.delete', id, String(e?.message || e));
+    const still = await c.env.DB.prepare('SELECT 1 FROM users WHERE id=?').bind(id).first().catch(() => 1);
+    if (still) return c.json({ error: 'Не удалось удалить учётную запись (база ответила ошибкой). Повторите через минуту.' }, 503);
+  }
+  for (const a of av) { try { await c.env.KV.delete(String(a.storage_key).replace(/^kv:/, '')); } catch (e) { console.error('user.delete kv', String(e?.message || e)); } }
   return c.json({ ok: true });
 });
 
