@@ -213,7 +213,8 @@ fbx.put('/admin/perm/:id', async (c) => {
 });
 fbx.delete('/admin/perm/:id', async (c) => {
   if (!can(c.get('user'), 'football.assign')) return c.json({ error: 'Недостаточно прав' }, 403);
-  await c.env.DB.prepare('UPDATE fb_perm SET ends_on=? WHERE id=? AND (ends_on IS NULL OR ends_on > ?)').bind(today(), Number(c.req.param('id')), today()).run();
+  // снятие действует сразу: последний день — вчера (условие ends_on>=сегодня включительное)
+  await c.env.DB.prepare("UPDATE fb_perm SET ends_on=date(?1,'-1 day') WHERE id=?2 AND (ends_on IS NULL OR ends_on >= ?1)").bind(today(), Number(c.req.param('id'))).run();
   return c.json({ ok: true, note: 'Постоянная позиция отозвана с сегодняшнего дня' });
 });
 /** «Применить постоянные» к матчу: создать назначения из действующих постоянных позиций (одним оператором) */
@@ -397,7 +398,7 @@ fbx.get('/loyalty/rules', async (c) => {
   const u = c.get('user');
   const s = J((await c.env.DB.prepare("SELECT value FROM settings WHERE key='loyalty'").first())?.value, {});
   if (!canLoy(u) && !s.published) return c.json({ error: 'Правила ещё не открыты волонтёрам' }, 403);
-  const hist = canLoy(u) ? (await c.env.DB.prepare("SELECT id, created_at FROM settings_history WHERE key='loyalty' ORDER BY id DESC LIMIT 10").all()).results : [];
+  const hist = canLoy(u) ? (await c.env.DB.prepare("SELECT id, saved_at AS created_at FROM settings_history WHERE key='loyalty' ORDER BY id DESC LIMIT 10").all()).results : [];
   return c.json({ rules: s.rules || [], published: !!s.published, editions: hist, can_edit: canLoy(u) });
 });
 fbx.put('/loyalty/rules', async (c) => {

@@ -4,27 +4,39 @@ import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Ba
 import { CrudTable, FormFields } from './AdminCore.jsx';
 import { QuestionBuilder, FrameCoverBtn } from './AdminMetro.jsx';
 import { ReportView } from './Football.jsx';
+import { AdminPerm, AdminForecast, AdminNotes, Handbook, MatchMetaBtn } from './FootballMore.jsx';
 
 const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
 const AUD = (mOpts, pOpts) => ({ key: 'audience', label: 'Адресаты: матчи и позиции', type: 'audience', mOpts, pOpts });
 const AUD_COL = [{ label: 'Адресаты', render: (it) => <span class="small">{(it.audience || []).map((a) => `${a.match_title}: ${a.position_title}`).join('; ') || <span class="error-text">нет — черновик</span>}</span> }];
 const STATUS = { key: 'status', label: 'Статус', type: 'status' };
 
+function HandbookAdmin({ pOpts }) {
+  const [pos, setPos] = useState('');
+  return (<><Field label="Позиция"><select value={pos} onChange={(e) => setPos(e.target.value)}><option value="">Все позиции</option>{pOpts.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+    <Handbook pos={pos ? Number(pos) : null} key={pos} /></>);
+}
+
 export function AdminFootball({ tab = 'matches' }) {
   const matches = useAsync(() => api('/api/football/admin/matches?lite=1'), []);
   const positions = useAsync(() => api('/api/football/admin/positions?lite=1'), []);
   const mOpts = (matches.data?.items || []).map((m) => [m.id, `${m.title} (${fmtDate(m.starts_at, { dateStyle: 'short' })})`]);
   const pOpts = (positions.data?.items || []).map((p) => [p.id, p.title]);
-  const T = [['matches', 'Календарь'], ['positions', 'Позиции'], ['assignments', 'Назначения'], ['announcements', 'Информация'], ['lessons', 'Уроки'], ['videos', 'Видео'], ['faq', 'Вопросы и ответы'], ['questions', 'Банк вопросов'], ['tests', 'Тесты и отчёты']];
+  const T = [['matches', 'Календарь'], ['positions', 'Позиции'], ['assignments', 'Назначения'], ['announcements', 'Информация'], ['lessons', 'Уроки'], ['videos', 'Видео'], ['faq', 'Вопросы и ответы'], ['questions', 'Банк вопросов'], ['tests', 'Тесты и отчёты'], ['perm', 'Постоянные позиции'], ['handbook', 'Справочник позиции'], ['forecast', 'Прогноз'], ['notes', 'Заметки тимлидеров'], ['loyalty', 'Лояльность']];
   return (
     <div class="container wide">
       <Header title="Футбол" back="/admin" />
       <div class="tabs scroll">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => navigate(`/admin/football/${k}`)}>{t}</button>)}</div>
-      {tab === 'matches' && <><CrudTable title="Матчи (время — по Екатеринбургу)" path="/api/football/admin/matches" onSaved={matches.reload}
+      {tab === 'matches' && <><CrudTable title="Матчи (время — по Екатеринбургу)" path="/api/football/admin/matches" onSaved={matches.reload} extraActions={(it) => <MatchMetaBtn match={it} onSaved={matches.reload} />}
         fields={[{ key: 'title', label: 'Название' }, { key: 'teams', label: 'Команды' }, { key: 'starts_at', label: 'Дата и время', type: 'datetime' }, { key: 'venue', label: 'Место' }, { key: 'hero_media_id', label: 'Фото Арены для главной матча', type: 'image', section: 'football' }, SAMPLE]} />
         <ImportMatches onDone={matches.reload} /></>}
       {tab === 'positions' && <CrudTable title="Справочник позиций" path="/api/football/admin/positions" onSaved={positions.reload} fields={[{ key: 'title', label: 'Позиция' }, { key: 'sort', label: 'Порядок', type: 'number' }]} />}
       {tab === 'assignments' && <Assignments mOpts={mOpts} pOpts={pOpts} />}
+      {tab === 'perm' && <AdminPerm />}
+      {tab === 'handbook' && <HandbookAdmin pOpts={pOpts} />}
+      {tab === 'forecast' && <AdminForecast />}
+      {tab === 'notes' && <AdminNotes />}
+      {tab === 'loyalty' && <p><a class="btn btn-primary" href="#/football/loyalty">Открыть систему лояльности</a></p>}
       {tab === 'announcements' && <CrudTable title="Публикации «Информация» (без адресатов — остаётся черновиком)" path="/api/football/admin/announcements" newDefaults={{ status: 'draft', media_ids: [], links: [], audience: [] }} extraCols={AUD_COL}
         fields={[{ key: 'title', label: 'Заголовок' }, AUD(mOpts, pOpts), { key: 'body', label: 'Текст', type: 'markdown' },
           { key: 'media_ids_one', label: 'Файл (схема, ДРО…)', type: 'media', section: 'football' }, { key: 'links_text', label: 'Ссылки (по одной на строку)', type: 'textarea', rows: 2 }, STATUS, SAMPLE]}
@@ -137,8 +149,20 @@ function Tests({ mOpts, pOpts }) {
         <Field label="Старт"><select value={cfg.manual ? 'manual' : 'auto'} onChange={(e) => setC({ manual: e.target.value === 'manual' })}><option value="auto">Автоматически по окну (Екатеринбург)</option><option value="manual">Вручную — кнопкой «Открыть»</option></select></Field>
         {!cfg.manual && <FormFields value={cfg} onChange={(c) => setEdit({ ...edit, config: c })} fields={[{ key: 'opens_at', label: 'Открытие', type: 'datetime' }, { key: 'closes_at', label: 'Закрытие', type: 'datetime' }]} />}
         <p class="muted small">Правило на границе закрытия: введённые ответы сохраняются, пустые отмечаются пропущенными. Повторная попытка: участник получает сначала вопросы, которых ещё не видел.</p>
+        {edit.id && <FbKeyCheck id={edit.id} />}
         <Btn onClick={save}>Сохранить</Btn>
       </Modal>}
     </div>
   );
+}
+
+/** A49: проверка автоключей открытых ответов до публикации (публикация с ошибками ключей блокируется сервером) */
+function FbKeyCheck({ id }) {
+  const [r, setR] = useState(null);
+  const run = async () => { try { setR(await api(`/api/football/admin/tests/${id}/keycheck`)); } catch (e) { toast(e.message, 'err'); } };
+  return (<div class="keycheck"><Btn kind="secondary" onClick={run}>Проверить ключи ответов</Btn>
+    {r && <div class="small">Проверено вопросов с открытым ответом: {r.checked}. {r.errors.length ? <span class="error-text">Ошибок: {r.errors.length} — публикация будет заблокирована.</span> : <span>Ошибок нет.</span>}
+      {r.errors.length > 0 && <ul>{r.errors.map((e) => <li key={e} class="error-text">{e}</li>)}</ul>}
+      {r.advice.length > 0 && <ul>{r.advice.map((e) => <li key={e}>{e}</li>)}</ul>}</div>}
+  </div>);
 }
