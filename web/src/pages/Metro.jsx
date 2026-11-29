@@ -1,13 +1,25 @@
 import { useState, useMemo, useEffect } from 'preact/hooks';
 import { api, mediaUrl } from '../api.js';
 import { useApp, can } from '../app.jsx';
+import { NodeTiles } from './Nodes.jsx';
+import { DocChangesStrip } from './DocChanges.jsx';
 import { RepeatTeaser } from './RepeatTeaser.jsx';
 import { HolidayScene } from '../lib/holiday.jsx';
 import { Tiles, navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, StatusBadge, VideoPlayer, Icon, toast, Toc, ActiveFilters, DIFF, SectionBg } from '../ui.jsx';
 
 // ===== Главная метро: крупные стеклянные плитки + блоки владельца (видео, аудио, факт) =====
+// Новые плитки t22 добавляются к сохранённым владельцем (их порядок, подписи и видимость меняются в «Оформлении»)
+export const METRO_NEW_TILES = [
+  { id: 'shifts', title: 'Расчёт смен', icon: 'calendar', caption: 'Сколько и когда я работал' },
+  { id: 'pay', title: 'Расчёт зарплаты', icon: 'cash', caption: 'Из чего сложилась сумма' },
+  { id: 'explain', title: 'Разъяснения смен', icon: 'route', caption: 'План рабочего дня по коду' },
+];
+export const metroTiles = (settings, user) => {
+  const saved = settings.tiles?.metro || [];
+  return [...saved, ...METRO_NEW_TILES.filter((t) => !saved.some((s) => s.id === t.id))];
+};
 export function MetroHome() {
-  const { settings } = useApp();
+  const { settings, user } = useApp();
   const site = settings.site || {};
   const blocks = (settings.metro_blocks || []).filter((b) => b.enabled !== false);
   return (
@@ -17,7 +29,9 @@ export function MetroHome() {
         <Header title="Метрополитен" back="/" />
         <HolidayScene settings={settings} section="metro" />
         <RepeatTeaser />
-        <Tiles tiles={settings.tiles?.metro || []} layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} onOpen={(t) => navigate('/metro/' + t.id)} />
+        <Tiles tiles={metroTiles(settings, user)} layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} onOpen={(t) => navigate('/metro/' + t.id)} />
+        <NodeTiles parent="metro" layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} />
+        <DocChangesStrip />
         {blocks.length > 0 && <div class="blocks">{blocks.map((b) => <MetroBlock key={b.id} b={b} />)}</div>}
       </div>
     </div>

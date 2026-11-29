@@ -16,6 +16,16 @@ export function AdminHome() {
     ['design', 'Оформление', 'image', can(user, 'admin.design')],
     ['holidays', 'Оформление: праздничные темы', 'spark', can(user, 'admin.design')],
     ['metro/repeat', 'Метрополитен: повторение дня', 'calendar', can(user, 'metro.edit')],
+    ['structure', 'Структура сайта', 'tree', can(user, 'site.structure') || can(user, 'admin.design')],
+    ['site', 'Главная, вход, значок, видеообои', 'home', can(user, 'admin.design')],
+    ['metro/tests', 'Метрополитен: тесты', 'check', can(user, 'metro.edit')],
+    ['metro/shifts', 'Метрополитен: смены и разъяснения', 'calendar', can(user, 'metro.edit')],
+    ['metro/pay', 'Метрополитен: правила зарплаты', 'cash', can(user, 'pay.view') || can(user, 'metro.edit')],
+    ['metro/changes', 'Метрополитен: изменения инструкций', 'history', can(user, 'metro.edit')],
+    ['feedback', 'Сообщения о неточностях', 'msg', can(user, 'metro.edit') || can(user, 'football.edit')],
+    ['football/handbook', 'Футбол: справочник позиций', 'book2', can(user, 'football.edit') || can(user, 'football.handbook')],
+    ['football/loyalty', 'Футбол: система лояльности', 'loyal', can(user, 'football.edit') || can(user, 'loyalty.manage')],
+    ['football/forecast', 'Футбол: прогноз и источники', 'trophy', can(user, 'football.edit')],
     ['ai', 'ИИ-помощник', 'spark', can(user, 'ai.use')],
   ].filter((x) => x[3]).map(([id, title, icon]) => ({ id, title, icon, visible: true }));
   return <div class="container"><Header title="Администрирование" back="/" /><Tiles tiles={items} onOpen={(t) => navigate('/admin/' + t.id)} />
