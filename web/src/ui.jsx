@@ -184,6 +184,16 @@ export function Icon({ name, size = 24, stroke = 'currentColor' }) {
 }
 export const ICONS = Object.keys(P);
 
+/** T25: цвет плитки значка по смыслу; белый значок на насыщенном фоне — контраст ≥ 4.5:1 (WCAG AA) */
+const TONES = ['#1d4ed8', '#047857', '#b45309', '#b91c1c', '#6d28d9', '#0f766e', '#475569', '#be185d', '#4338ca', '#0e7490'];
+const TONE = { train: '#1d4ed8', ball: '#047857', stadium: '#1d4ed8', gear: '#475569', book: '#4338ca', book2: '#4338ca', check: '#047857', ticket: '#b45309', play: '#b91c1c', vid: '#b91c1c', note: '#0f766e', info: '#1d4ed8', chat: '#6d28d9', chart: '#0e7490', trophy: '#b45309', loyal: '#b45309', users: '#047857', user: '#0f766e', calendar: '#be185d', clock: '#0e7490', image: '#be185d', palette: '#be185d', folder: '#475569', news: '#0e7490', sun: '#b45309', question: '#6d28d9', bell: '#b91c1c', list: '#4338ca', star: '#b45309' };
+export function iconTone(name) {
+  const k = String(name || '').replace(/^tb:/, '');
+  if (TONE[k]) return TONE[k];
+  let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TONES[h % TONES.length];
+}
+
 /** Плитки раздела: крупные «стеклянные» (iOS Materials). Размер, раскладка, порядок, иконка, обложка и подпись — из оформления. */
 export function Tiles({ tiles, onOpen, layout = 'grid', size = 'l' }) {
   const list = tiles.filter((t) => t.visible !== false);
@@ -191,7 +201,7 @@ export function Tiles({ tiles, onOpen, layout = 'grid', size = 'l' }) {
     <div class={`tiles tiles-${layout} tiles-${size} tiles-n${Math.min(list.length, 4)}`}>
       {list.map((t) => (
         <button class="tile glass" onClick={() => onOpen(t)} key={t.id}>
-          <span class={`tile-icon ${t.image_url ? 'has-photo' : ''} ${String(t.icon || '').startsWith('train:') ? 'is-train' : ''}`} style={{ ...(t.image_url ? { backgroundImage: `url(${t.image_url})` } : {}), ...(t.icon_bg ? { backgroundColor: t.icon_bg } : {}), ...(t.icon_color ? { color: t.icon_color } : {}) }}>{!t.image_url && <Icon name={t.icon} size={String(t.icon || '').startsWith('train:') ? (size === 's' ? 40 : 56) : size === 's' ? 26 : 34} />}</span>
+          <span class={`tile-icon ${t.image_url ? 'has-photo' : 'toned'} ${String(t.icon || '').startsWith('train:') ? 'is-train' : ''}`} style={{ ...(t.image_url ? { backgroundImage: `url(${t.image_url})` } : { backgroundColor: t.icon_bg || iconTone(t.icon), color: t.icon_color || '#fff' }) }}>{!t.image_url && <Icon name={t.icon} size={String(t.icon || '').startsWith('train:') ? (size === 's' ? 40 : 56) : size === 's' ? 26 : 34} />}</span>
           <span class="tile-text"><span class="tile-title">{t.title}</span>{t.caption && <span class="tile-cap">{t.caption}</span>}</span>
         </button>
       ))}

@@ -42,7 +42,7 @@ export function AdminDesign() {
   const updTile = (i, patch) => setTiles({ ...T, [sect]: T[sect].map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const dropTile = (to) => { if (drag === null || drag === to) return; const a = [...T[sect]]; const [x] = a.splice(drag, 1); a.splice(to, 0, x); setTiles({ ...T, [sect]: a }); setDrag(null); };
   const imgUrl = (id) => (id ? Object.entries(F.images || {}).find(([, v]) => v === id) && settings.image_urls?.[Object.entries(F.images || {}).find(([, v]) => v === id)[0]] : null);
-  const tileUrl = (t) => settings.tiles?.[sect]?.find((x) => x.image === t.image)?.image_url || imgUrl(t.image);
+  const tileUrl = (t) => (t.use_image && t.image ? settings.tiles?.[sect]?.find((x) => x.image === t.image)?.image_url || imgUrl(t.image) : null);
   const TABS = [['theme', 'Тема и шрифт'], ['login', 'Экран входа'], ['images', 'Фоны'], ['tiles', 'Плитки'], ['blocks', 'Блоки метро'], ['library', 'Фотобиблиотека и источники']];
   return (
     <div class="container wide design">
@@ -92,7 +92,8 @@ export function AdminDesign() {
                   <select value={t.icon} onChange={(e) => updTile(i, { icon: e.target.value })} aria-label="Значок">{ICONS.map((x) => <option key={x}>{x}</option>)}</select>
                   <label class="small"><input type="checkbox" checked={t.visible !== false} onChange={(e) => updTile(i, { visible: e.target.checked })} /> видна</label></div>
                 <input value={t.caption || ''} placeholder="Подпись под названием (необязательно)" onInput={(e) => updTile(i, { caption: e.target.value })} />
-                <ImagePicker label="Обложка плитки (вместо значка)" value={t.image} onChange={(id) => updTile(i, { image: id })} />
+                <label class="small"><input type="checkbox" checked={!!t.use_image} disabled={!t.image} onChange={(e) => updTile(i, { use_image: e.target.checked })} /> Показывать картинку вместо цветного значка {!t.image && <span class="muted">(сначала выберите картинку)</span>}</label>
+                <ImagePicker label="Картинка плитки (необязательно; по умолчанию — значок)" value={t.image} onChange={(id) => updTile(i, { image: id, use_image: !!id })} />
               </div>))}
           </Card>}
           {tab === 'blocks' && <Card>

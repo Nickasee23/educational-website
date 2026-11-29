@@ -663,3 +663,6 @@ html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .til
 .fb-next > svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
 .container select, .container input, .container textarea { max-width: 100%; }
 .field { min-width: 0; max-width: 100%; } .field select { width: 100%; text-overflow: ellipsis; }
+/* t25: цветные значки по умолчанию (белый значок на насыщенном фоне, белая обводка — не сливается ни с каким фоном) */
+.tile-icon.toned, .home-card-icon.toned, .na-icon.toned { color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 3px 10px rgba(0,0,0,.18); }
+.tile-icon.toned.is-train { box-shadow: 0 0 0 2px rgba(255,255,255,.9); }
