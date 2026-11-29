@@ -569,7 +569,7 @@ label.chip { cursor: pointer; } label.chip input { display: none; }
 .op-tech, .op-lunch, .op-special { border-left-color: #16a34a; background: color-mix(in srgb, #16a34a 5%, var(--card)); } .op-move, .op-turn { border-left-color: #7c3aed; } .op-medical { border-left-color: #64748b; }
 .op.in-group { margin-left: 14px; } .op.unclear { border-style: dashed; }
 .op-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .op-time { font-variant-numeric: tabular-nums; } .op-min { margin-left: auto; color: var(--muted); font-size: 14px; }
-.op-label { font-weight: 600; margin-top: 2px; padding-right: 36px; } .op .fb-btn.compact { position: absolute; right: 6px; bottom: 6px; }
+.op-label { font-weight: 600; margin-top: 2px; padding-right: 44px; } .op .fb-btn.compact { position: absolute; right: 6px; bottom: 6px; }
 .op-group { margin-top: 6px; padding: 6px 4px; border-bottom: 2px solid var(--accent); }
 .expl-head .big { font-size: 26px; } .pair-detail { padding: 6px 12px 10px; background: var(--bg); border-radius: 10px; margin: 4px 0 8px; }
 .ops-ed { display: flex; flex-direction: column; gap: 6px; } .op-ed { border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 4px; } .op-ed.bad { border-color: #dc2626; }
@@ -578,7 +578,7 @@ label.chip { cursor: pointer; } label.chip input { display: none; }
 .diff-old, .diff-new { border-radius: 10px; padding: 8px 10px; white-space: pre-line; } .diff-old { background: #fef2f2; text-decoration: line-through; text-decoration-color: rgba(220,38,38,.4); } .diff-new { background: #f0fdf4; }
 html[data-theme="dark"] .diff-old { background: #3a1d1d; } html[data-theme="dark"] .diff-new { background: #17331f; }
 .fb-btn { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 6px 12px; min-height: 40px; cursor: pointer; font: inherit; font-size: 13px; margin: 6px 0; }
-.fb-btn.compact { padding: 0; width: 32px; height: 32px; min-height: 32px; justify-content: center; margin: 0; }
+.fb-btn.compact { padding: 0; width: 40px; height: 40px; min-height: 40px; justify-content: center; margin: 0; }
 .match { display: flex; flex-direction: column; gap: 8px; } .match-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
 .match-row select { min-height: 44px; width: 100%; min-width: 0; } @media (max-width: 520px) { .match-row { grid-template-columns: 1fr; } }
 .opt-img { display: block; max-width: 100%; max-height: 180px; border-radius: 8px; margin-bottom: 4px; object-fit: contain; }
@@ -640,3 +640,8 @@ html[data-theme="dark"] .diff-old { background: #3a1d1d; } html[data-theme="dark
 .hol-greet { position: relative; z-index: 3; margin: 8px auto 0; max-width: 960px; width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: var(--card); color: var(--text); border: 2px solid var(--hol-glow, var(--accent)); box-shadow: var(--shadow); font-weight: 600; }
 .hol-greet span { flex: 1; } .hol-greet button { min-width: 40px; min-height: 40px; border: 0; background: transparent; font-size: 22px; cursor: pointer; color: inherit; }
 html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .tile-title, html[data-hol-large="1"] .btn { font-size: 1.06em; }
+.help-list { padding-left: 20px; } .help-list li { margin: 6px 0; } .help-row { display: grid; grid-template-columns: minmax(120px, 1fr) 1.2fr 2fr; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); } @media (max-width: 700px) { .help-row { grid-template-columns: 1fr; gap: 2px; } }
+/* t22 аудит 360/390: переносы кнопок в строках списков, шапках и таблицах */
+.list-item { flex-wrap: wrap; } .list-item > .row, .list-item .actions { flex-wrap: wrap; min-width: 0; }
+.subhead { flex-wrap: wrap; gap: 8px; } .fb-btn { min-height: 40px; } input.mono { min-height: 40px; }
+.table-wrap, .tbl-scroll { overflow-x: auto; max-width: 100%; }

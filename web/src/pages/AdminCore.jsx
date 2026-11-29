@@ -27,6 +27,7 @@ export function AdminHome() {
     ['football/loyalty', 'Футбол: система лояльности', 'loyal', can(user, 'football.edit') || can(user, 'loyalty.manage')],
     ['football/forecast', 'Футбол: прогноз и источники', 'trophy', can(user, 'football.edit')],
     ['ai', 'ИИ-помощник', 'spark', can(user, 'ai.use')],
+    ['help', 'Короткие инструкции', 'info', true],
   ].filter((x) => x[3]).map(([id, title, icon]) => ({ id, title, icon, visible: true }));
   return <div class="container"><Header title="Администрирование" back="/" /><Tiles tiles={items} onOpen={(t) => navigate('/admin/' + t.id)} />
     {(can(user, 'metro.review') || can(user, 'football.review')) && <p><a class="btn btn-secondary" href="#/review">Проверка ответов</a></p>}</div>;
