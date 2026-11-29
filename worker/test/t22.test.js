@@ -129,3 +129,15 @@ describe('t22 поиск', () => {
     expect(normQ('где сбор 5 гейт')).toBe('где сбор 5 гейт');
   });
 });
+
+import { parseManualTable } from '../src/fbx.js';
+import { predict as pr3 } from '../src/forecast-core.js';
+describe('t22 прогноз', () => {
+  it('ручная таблица владельца и прогноз по ней', () => {
+    const rows = parseManualTable('1;Нижний Новгород;19;16;1;2;56;17;49;LWWWW\n2;Урал;19;11;5;3;30;15;38;DWWDW\nмусор\n12;Шинник;19;6;4;9;20;27;22;LLDWL');
+    expect(rows.length).toBe(3); expect(rows[1].gd).toBe(15); expect(rows[2].points).toBe(22);
+    const st = (r) => ({ season: { n: r.played, ppg: r.points / r.played, gdpg: r.gd / r.played, draws: r.draw } });
+    expect(pr3(st(rows[1]), st(rows[2])).outcome).toBe('home');
+    expect(pr3({ season: { n: 1 } }, st(rows[2])).outcome).toBe('nodata');
+  });
+});

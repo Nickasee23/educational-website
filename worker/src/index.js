@@ -14,6 +14,7 @@ import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { metroWork, metroWorkAdmin } from './metrowork.js';
 import { metroTestsAdmin, metroTestsPublic } from './metrotests.js';
 import { homeRoutes, feedbackRoutes } from './home.js';
+import { fbx } from './fbx.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 
@@ -46,6 +47,7 @@ app.route('/api/metro/work', metroWork);
 app.route('/api/metro/admin/tests', metroTestsAdmin);
 app.route('/api/metro/tests', metroTestsPublic);
 app.route('/api/metro', metroRoutes);
+app.route('/api/football/x', fbx);
 app.route('/api/football', footballRoutes);
 app.route('/api/questions', questionRoutes);
 app.route('/api/tests', testingRoutes);

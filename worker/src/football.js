@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
 import { crud } from './crud.js';
 import { J, nowIso, normPhone } from './util.js';
-import { testWindow, AUTO_TYPES } from './grading.js';
+import { testWindow, AUTO_TYPES, grade } from './grading.js';
 
 export const isFootballStaff = (u) => can(u, 'football.edit') || can(u, 'football.results') || can(u, 'football.assign');
 
@@ -110,7 +110,7 @@ footballRoutes.get('/matches/:id/videos/:item', async (c) => {
 
 // ===== Администрирование футбола =====
 const E = 'football.edit';
-crud(footballRoutes, '/admin/matches', 'matches', ['title', 'teams', 'starts_at', 'venue', 'hero_media_id', 'is_sample'], { perm: [E, 'football.assign'], order: 'starts_at DESC', search: ['title', 'teams'], lite: 'title, starts_at' });
+crud(footballRoutes, '/admin/matches', 'matches', ['title', 'teams', 'starts_at', 'venue', 'hero_media_id', 'is_sample', 'status', 'meta'], { jsonFields: ['meta'], perm: [E, 'football.assign'], order: 'starts_at DESC', search: ['title', 'teams'], lite: 'title, starts_at' });
 crud(footballRoutes, '/admin/positions', 'positions', ['title', 'sort'], { perm: [E, 'football.assign'], order: 'sort, title', search: ['title'] });
 crud(footballRoutes, '/admin/faq', 'faq', ['match_id', 'question', 'answer', 'sort', 'is_sample'], { perm: E, order: 'sort, id', search: ['question'] });
 
@@ -245,6 +245,8 @@ footballRoutes.put('/admin/tests/:id', requirePerm(E), async (c) => {
   const cfg = cleanCfg(b.config || {});
   if (b.status === 'published') {
     const pool = await footballPool(c.env, cfg);
+    const issues = await keyIssues(c.env, cfg);
+    if (issues.errors.length) return c.json({ error: `Проверка автоключей не пройдена: ${issues.errors.slice(0, 5).join('; ')}`, issues }, 400);
     if (pool.length < cfg.count) return c.json({ error: `В банке ${pool.length} подходящих автопроверяемых вопросов, не хватает ${cfg.count - pool.length} до ${cfg.count}. Тест не может быть открыт.` }, 400);
   }
   await c.env.DB.prepare('UPDATE tests SET title=?1, config=?2, status=?3, version=version+(CASE WHEN config<>?2 THEN 1 ELSE 0 END) WHERE id=?4')
@@ -267,6 +269,27 @@ footballRoutes.post('/admin/tests/:id/manual', requirePerm(E), async (c) => {
     await c.env.DB.prepare("UPDATE tests SET config=?, status='closed' WHERE id=?").bind(JSON.stringify(cfg), id).run();
   }
   return c.json({ ok: true, config: cfg });
+});
+
+/** A49: проверка ключей открытых ответов при публикации. Каждый допустимый ответ должен засчитываться полностью;
+ *  длинный эталон — совет разбить кейс на несколько коротких вопросов (результат участнику нужен сразу). */
+export async function keyIssues(env, cfg) {
+  const { results } = await env.DB.prepare(`SELECT q.id, v.type, v.body FROM questions q JOIN question_versions v ON v.id=q.current_version_id
+    WHERE q.section='football' AND q.status='published' AND v.type IN ('text','fragment','blanks') ${cfg.difficulty ? 'AND q.difficulty=?' : ''}`).bind(...(cfg.difficulty ? [cfg.difficulty] : [])).all();
+  const errors = [], advice = [];
+  for (const r of results) {
+    const b = J(r.body, {});
+    if (r.type === 'blanks') { (b.blanks || []).forEach((alts, i) => { if (!(alts || []).length) errors.push(`вопрос ${r.id}: пустой ключ пропуска ${i + 1}`); }); continue; }
+    const acc = b.accepted || [];
+    if (!acc.length) { errors.push(`вопрос ${r.id}: нет автоключей`); continue; }
+    for (const a of acc) if (grade(r.type, b, a, 1).auto < 1) errors.push(`вопрос ${r.id}: ключ «${String(a).slice(0, 30)}» не засчитывается`);
+    if (acc.some((a) => String(a).split(/\s+/).length > 6)) advice.push(`вопрос ${r.id}: длинный ключ — разбейте кейс на короткие вопросы`);
+  }
+  return { errors, advice, checked: results.length };
+}
+footballRoutes.get('/admin/tests/:id/keycheck', requirePerm(E), async (c) => {
+  const t = await c.env.DB.prepare('SELECT config FROM tests WHERE id=?').bind(Number(c.req.param('id'))).first();
+  return c.json(await keyIssues(c.env, J(t?.config, {})));
 });
 
 /** Банк вопросов теста: опубликованные футбольные вопросы нужного уровня, только автопроверяемые типы
