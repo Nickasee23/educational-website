@@ -60,7 +60,7 @@ export async function readSettings(c) {
   }
   const url = (id) => rows.get(Number(id)) || null;
   s.image_urls = Object.fromEntries(Object.entries(s.images || {}).map(([k, v]) => [k, url(v)]));
-  for (const group of Object.values(s.tiles || {})) if (Array.isArray(group)) for (const t of group) t.image_url = url(t.image);
+  for (const group of Object.values(s.tiles || {})) if (Array.isArray(group)) for (const t of group) t.image_url = t.use_image ? url(t.image) : null; // T25: по умолчанию — цветной значок, картинка только если включена явно
   s.metro_blocks = s.metro_blocks.map((b) => ({ ...b, media_url: url(b.media_id) }));
   s.metro_blocks_active = blocks.length;
   for (const th of hol) { th.image_urls = Object.fromEntries(Object.entries(th.images || {}).map(([k, v]) => [k, url(v)])); mediaFieldUrls(th, url); }

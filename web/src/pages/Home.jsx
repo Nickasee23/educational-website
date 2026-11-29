@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../app.jsx';
 import { api } from '../api.js';
-import { navigate, Card, Empty, Icon, callName, fmtDate } from '../ui.jsx';
+import { navigate, Card, Empty, Icon, iconTone, callName, fmtDate } from '../ui.jsx';
 import { wallFor, VideoWall } from '../lib/look.jsx';
 
 export const HOME_DEFAULT = {
@@ -64,7 +64,7 @@ function NextAction() {
   const [a, setA] = useState(null);
   useEffect(() => { api('/api/home/action').then((r) => setA(r.action)).catch(() => {}); }, []);
   if (!a) return null;
-  return (<a class="next-action" href={'#' + a.link}><span class="na-icon"><Icon name={a.icon || 'spark'} size={22} /></span><span class="na-text"><b>{a.title}</b>{a.sub && <span class="small">{a.sub}</span>}</span><span class="na-go">Открыть →</span></a>);
+  return (<a class="next-action" href={'#' + a.link}><span class="na-icon toned" style={{ background: iconTone(a.icon || 'spark') }}><Icon name={a.icon || 'spark'} size={22} /></span><span class="na-text"><b>{a.title}</b>{a.sub && <span class="small">{a.sub}</span>}</span><span class="na-go">Открыть →</span></a>);
 }
 
 // Главная после входа (замечания 28.11, стр. 2): спокойный сплошной фон, приветствие по имени и крупные карточки только доступных
@@ -106,7 +106,7 @@ export function Home() {
               <div class={`home-cards n${Math.min(order.length + nodes.length, 3)}`}>
                 {order.map((id) => (
                   <button class="home-card" key={id} onClick={() => navigate('/' + id)}>
-                    <span class="home-card-icon"><Icon name={CARDS[id].icon} size={34} /></span>
+                    <span class="home-card-icon toned" style={{ background: iconTone(CARDS[id].icon) }}><Icon name={CARDS[id].icon} size={34} /></span>
                     <span class="home-card-title">{id === 'admin' ? CARDS.admin.title : title(id) || CARDS[id].title}</span>
                     <ul>{CARDS[id].items.map((x) => <li key={x}>{x}</li>)}</ul>
                     <span class="home-card-go">Открыть →</span>
@@ -114,7 +114,7 @@ export function Home() {
                 ))}
                 {nodes.map((n) => (
                   <button class="home-card" key={n.id} onClick={() => navigate('/s/' + n.id)} style={n.accent ? { '--accent': n.accent } : null}>
-                    <span class="home-card-icon" style={{ background: n.icon_bg || n.accent || undefined, color: n.icon_color || undefined }}>{n.image_url ? <img src={n.image_url} alt="" /> : <Icon name={n.icon || 'tb:folder'} size={String(n.icon || '').startsWith('train:') ? 54 : 34} />}</span>
+                    <span class="home-card-icon toned" style={{ background: n.icon_bg || n.accent || iconTone(n.icon), color: n.icon_color || '#fff' }}>{n.image_url ? <img src={n.image_url} alt="" /> : <Icon name={n.icon || 'tb:folder'} size={String(n.icon || '').startsWith('train:') ? 54 : 34} />}</span>
                     <span class="home-card-title">{n.title}{n.status !== 'published' && <span class="badge badge-gray" style="margin-left:6px">черновик</span>}</span>
                     {(n.labels || []).length > 0 && <ul>{n.labels.map((x) => <li key={x.text}>{x.text}</li>)}</ul>}
                     <span class="home-card-go">Открыть →</span>
