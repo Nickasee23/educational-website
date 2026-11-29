@@ -75,7 +75,7 @@ nodeAdminRoutes.get('/', async (c) => {
   const [nodes, roles, users] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM site_nodes ORDER BY parent, sort, id').all(),
     c.env.DB.prepare('SELECT id, section, code, title FROM roles ORDER BY section, title').all(),
-    c.env.DB.prepare("SELECT id, full_name FROM users WHERE status='active' ORDER BY full_name LIMIT 2000").all(),
+    c.env.DB.prepare("SELECT id, full_name FROM users WHERE active=1 ORDER BY full_name LIMIT 2000").all(),
   ]);
   return c.json({ nodes: await withImages(c, nodes.results.map(parse)), roles: roles.results, users: users.results });
 });

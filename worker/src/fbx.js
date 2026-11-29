@@ -129,7 +129,7 @@ async function forecastData(c, matchId) {
   }
   return {
     match: { id: m.id, title: m.title, starts_at: m.starts_at, venue: m.venue, opponent: oppName, season: cfg.season, tournament: m.meta.tournament || 'Первая лига' },
-    table: { rows, source: manual.length ? 'Таблица введена владельцем' : 'TheSportsDB (бесплатный доступ)', fetched_at: manual.length ? cfg.manual_updated_at || null : table.fetched_at, stale: !!table.stale, partial: !manual.length && rows.length < 10, highlight: [ural?.team, opp?.team].filter(Boolean) },
+    table: { rows, source: manual.length ? 'Таблица введена владельцем' : 'TheSportsDB (бесплатный доступ)', fetched_at: manual.length ? cfg.manual_updated_at || null : table.fetched_at, stale: !!table.stale, source_error: table.error || null, partial: !manual.length && rows.length < 10, highlight: [ural?.team, opp?.team].filter(Boolean) },
     last5: { ural: mapLast(lastUral.data, cfg.team_id), opponent: mapLast(lastOpp.data, opp?.id) },
     prediction: { ...pr, label, facts, weights: cfg.model.weights, threshold: cfg.model.threshold },
     synced_at: table.fetched_at, opponent_found: !!opp,
