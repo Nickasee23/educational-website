@@ -11,6 +11,7 @@ import { reportRoutes } from './reports.js';
 import { aiRoutes } from './ai.js';
 import { widgetRoutes } from './widgets.js';
 import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
+import { metroWork, metroWorkAdmin } from './metrowork.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 
@@ -38,6 +39,8 @@ app.route('/api/admin/nodes', nodeAdminRoutes);
 app.route('/api/admin', adminRoutes);
 app.route('/api/nodes', nodeRoutes);
 app.route('/api/media', mediaRoutes);
+app.route('/api/metro/admin/work', metroWorkAdmin); // до metroRoutes: свои проверки прав (pay.view без раздела метро)
+app.route('/api/metro/work', metroWork);
 app.route('/api/metro', metroRoutes);
 app.route('/api/football', footballRoutes);
 app.route('/api/questions', questionRoutes);
