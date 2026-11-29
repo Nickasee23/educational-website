@@ -1,0 +1,174 @@
+// Общий расчёт смен (сайт и воркер). Время — местное Екатеринбурга, точность — минута.
+// Интервал смены делится на части на границах суток (и месяца), окна ночной работы, вечернего окна и праздничной даты.
+// Неоплачиваемые перерывы вычитаются там, где они фактически пришлись. Признаки (ночь, праздник, вечер) могут пересекаться:
+// праздничный ночной час остаётся одним рабочим часом, а в начислениях объясняется отдельными строками.
+
+export const toMin = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+export const fmtHM = (min) => { const s = min < 0 ? '−' : ''; min = Math.abs(Math.round(min)); return `${s}${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`; };
+export const fmtH = (min) => { const h = Math.floor(Math.abs(min) / 60), m = Math.round(Math.abs(min) % 60); return `${min < 0 ? '−' : ''}${h} ч${m ? ` ${m} мин` : ''}`; };
+export const clock = (abs) => { const d = ((abs % 1440) + 1440) % 1440; return `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`; };
+
+// даты как дни от эпохи (UTC-полдень, без часовых поясов)
+export const dayNum = (iso) => Math.floor(Date.parse(iso + 'T12:00:00Z') / 864e5);
+export const isoOf = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+export const dow = (iso) => new Date(iso + 'T12:00:00Z').getUTCDay(); // 0 — воскресенье
+export const monthOf = (iso) => iso.slice(0, 7);
+export const daysInMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+
+/** Абсолютные интервалы смены в минутах от полуночи дня 0 (дата начала смены). Конец ≤ начала — следующий день. */
+export function shiftIntervals(tpl) {
+  const segs = [], brks = [], issues = [];
+  let base = 0, prevEnd = null;
+  for (const s of tpl.segments || []) {
+    let a = toMin(s.start), b = toMin(s.end);
+    if (a == null || b == null) { issues.push(`Не задано время отрезка ${s.start || '?'}–${s.end || '?'}`); continue; }
+    a += base; if (prevEnd != null && a < prevEnd - 360) { a += 1440; base += 1440; } // сильно раньше конца прошлого отрезка — следующий день; иначе это пересечение
+    b += base; if (b <= a) b += 1440;
+    segs.push({ start: a, end: b, label: s.label || null }); prevEnd = b;
+    if (b >= base + 1440) base = Math.floor(b / 1440) * 1440;
+  }
+  const first = segs[0]?.start ?? 0;
+  for (const br of tpl.breaks || []) {
+    let a = toMin(br.start), b = toMin(br.end);
+    if (a == null || b == null) continue;
+    while (a < first) a += 1440;
+    // перерыв ставим в тот отрезок, в который он попадает
+    const seg = segs.find((s) => a >= s.start && a < s.end) || segs.find((s) => a + 1440 >= s.start && a + 1440 < s.end);
+    if (seg && !(a >= seg.start && a < seg.end)) a += 1440;
+    b = a + (((b - a) % 1440) + 1440) % 1440;
+    if (!seg) issues.push(`Перерыв ${br.start}–${br.end} вне рабочих отрезков`);
+    brks.push({ start: a, end: b, paid: !!br.paid, type: br.type || 'break', status: br.status || null });
+  }
+  // пересечения отрезков: считаем один раз
+  const sorted = [...segs].sort((x, y) => x.start - y.start), merged = [];
+  for (const s of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s.start < last.end) { issues.push(`Отрезки ${clock(last.start)}–${clock(last.end)} и ${clock(s.start)}–${clock(s.end)} пересекаются — общий период учтён один раз`); last.end = Math.max(last.end, s.end); }
+    else merged.push({ ...s });
+  }
+  return { segs: merged, breaks: brks, issues };
+}
+
+/** Вычитает интервалы sub из list */
+function subtract(list, sub) {
+  let out = list.map((x) => ({ ...x }));
+  for (const b of sub) {
+    const next = [];
+    for (const x of out) {
+      if (b.end <= x.start || b.start >= x.end) { next.push(x); continue; }
+      if (b.start > x.start) next.push({ ...x, end: b.start });
+      if (b.end < x.end) next.push({ ...x, start: b.end });
+    }
+    out = next;
+  }
+  return out;
+}
+const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
+/** Минуты внутри повторяющегося окна [ws, we) (we < ws — через полночь) на интервале [a, b) */
+export function windowMin(a, b, ws, we) {
+  let t = 0;
+  for (let d = Math.floor(a / 1440) - 1; d <= Math.floor(b / 1440) + 1; d++) {
+    const s = d * 1440 + ws, e = d * 1440 + (we > ws ? we : we + 1440);
+    t += overlap(a, b, s, e);
+  }
+  return t;
+}
+
+/**
+ * Полный расчёт одной смены на дату.
+ * opts: { night: {start:'22:00', end:'06:00'}, evening: {start, end} | null, holidays: Set('YYYY-MM-DD'), ownDayoff?: bool }
+ * Возвращает: work (мин работы за вычетом неоплачиваемых перерывов), paid (работа + оплачиваемые перерывы + поправки),
+ * night, evening, holiday, gaps (разрывы между отрезками), pieces (части по суткам), months {YYYY-MM: {...}}, issues.
+ */
+export function calcShift(date, tpl, opts = {}) {
+  const night = opts.night || { start: '22:00', end: '06:00' };
+  const ns = toMin(night.start), ne = toMin(night.end);
+  const ev = opts.evening && toMin(opts.evening.start) != null ? [toMin(opts.evening.start), toMin(opts.evening.end)] : null;
+  const hol = opts.holidays || new Set();
+  const { segs, breaks, issues } = shiftIntervals(tpl);
+  const unpaid = breaks.filter((b) => !b.paid), paidBr = breaks.filter((b) => b.paid);
+  const workIv = subtract(segs, unpaid);
+  const d0 = dayNum(date);
+  const pieces = [];
+  for (const iv of workIv) {
+    for (let d = Math.floor(iv.start / 1440); d * 1440 < iv.end; d++) {
+      const a = Math.max(iv.start, d * 1440), b = Math.min(iv.end, (d + 1) * 1440);
+      if (b <= a) continue;
+      const iso = isoOf(d0 + d);
+      pieces.push({ date: iso, start: a, end: b, min: b - a, night: windowMin(a, b, ns, ne), evening: ev ? windowMin(a, b, ev[0], ev[1]) : 0, holiday: hol.has(iso) ? b - a : 0 });
+    }
+  }
+  const sum = (k, list = pieces) => list.reduce((s, p) => s + p[k], 0);
+  const work = sum('min');
+  const extra = (tpl.extra || []).reduce((s, x) => s + (Number(x.min) || 0), 0);
+  const paidBreaks = paidBr.reduce((s, b) => s + (b.end - b.start), 0);
+  const paid = work + extra;
+  const months = {};
+  for (const p of pieces) { const m = monthOf(p.date); const o = (months[m] ||= { work: 0, night: 0, evening: 0, holiday: 0 }); o.work += p.min; o.night += p.night; o.evening += p.evening; o.holiday += p.holiday; }
+  const gaps = []; for (let i = 1; i < segs.length; i++) if (segs[i].start > segs[i - 1].end) gaps.push({ start: segs[i - 1].end, end: segs[i].start, min: segs[i].start - segs[i - 1].end });
+  const span = segs.length ? segs[segs.length - 1].end - segs[0].start : 0;
+  const norm = tpl.norm_paid_min != null && tpl.norm_paid_min !== '' ? Number(tpl.norm_paid_min) : null;
+  const diff = norm != null ? norm - paid : 0;
+  if (norm != null && diff !== 0) issues.push(`Нормативная оплачиваемая длительность ${fmtH(norm)}, а по интервалам ${fmtH(paid)} — расхождение ${fmtH(diff)}. Внесите оплачиваемый интервал (приёмка, сдача) или документированную поправку.`);
+  const beforeMid = pieces.filter((p) => p.date === date).reduce((s, p) => s + p.min, 0);
+  return { date, segs, breaks, pieces, work, paid, extra, paidBreaks, night: sum('night'), evening: sum('evening'), holiday: sum('holiday'), gaps, gapMin: gaps.reduce((s, g) => s + g.min, 0), span, norm, normDiff: diff, beforeMid, afterMid: work - beforeMid, months, issues, cross: segs.some((s) => s.end > 1440) };
+}
+
+/** Подходит ли шаблон к дате (дни применения, период действия, праздник) */
+export function tplMatches(t, date, holidays = new Set()) {
+  if (t.valid_from && date < t.valid_from) return false;
+  if (t.valid_to && date > t.valid_to) return false;
+  const days = Array.isArray(t.days) ? t.days : ['any'];
+  if (!days.length || days.includes('any')) return true;
+  const w = dow(date), isHol = holidays.has(date);
+  const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  return days.some((d) => (d === 'holiday' && isHol) || (d === 'weekday' && !isHol && w >= 1 && w <= 5) || (d === 'weekend' && (w === 0 || w === 6)) || d === names[w]);
+}
+/** Варианты кода на дату: если подходит несколько — вернуть все (машинисту показываются различия) */
+export function variantsFor(templates, code, date, holidays) {
+  return templates.filter((t) => t.code === code && t.status !== 'draft' && tplMatches(t, date, holidays));
+}
+export const DAY_LABEL = { any: 'любой день', weekday: 'будни', weekend: 'выходные', holiday: 'праздники', mon: 'пн', tue: 'вт', wed: 'ср', thu: 'чт', fri: 'пт', sat: 'сб', sun: 'вс' };
+
+/** Месячный итог по записям календаря. entries: [{date, kind, data:{segments,breaks,extra,norm_paid_min,code,category}}] */
+export function monthTotals(ym, entries, opts = {}) {
+  const t = { shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [] };
+  const own = new Set(entries.filter((e) => e.kind === 'dayoff').map((e) => e.date));
+  for (const e of entries) {
+    if (e.kind === 'dayoff') { if (monthOf(e.date) === ym) { t.dayoffs++; t.filled++; } continue; }
+    const r = calcShift(e.date, e.data || {}, opts);
+    const m = r.months[ym];
+    if (monthOf(e.date) === ym) { t.shifts++; t.filled++; if (r.gaps.length) { t.split++; t.gapMin += r.gapMin; } }
+    if (!m) continue;
+    const share = r.work ? m.work / r.work : 0;
+    t.work += m.work; t.paid += Math.round(r.paid * share); t.night += m.night; t.evening += m.evening; t.holiday += m.holiday;
+    if (own.has(e.date)) t.dayoffWork += m.work;
+    if (opts.splitMatch && opts.splitMatch(e.data)) t.splitBase += Math.round(r.paid * share);
+    t.rows.push({ date: e.date, code: e.data?.code, r, month: m });
+    for (const i of r.issues) t.issues.push(`${e.date} (${e.data?.code || '—'}): ${i}`);
+  }
+  t.preliminary = t.filled < t.days;
+  return t;
+}
+
+/** Длительность операций разъяснения смены: проверка последовательности, разрывов и пересечений */
+export function checkOps(ops, total) {
+  const out = [], rows = [];
+  let base = 0, prev = null;
+  for (const [i, o] of ops.entries()) {
+    if (o.group_head) { rows.push({ ...o, i }); continue; }
+    let a = toMin(o.start), b = toMin(o.end);
+    if (a == null || b == null) { out.push({ i, msg: 'Не задано время' }); rows.push({ ...o, i, min: null }); continue; }
+    a += base; if (prev != null && a < prev - 720) { a += 1440; base += 1440; }
+    b += base; if (b < a) { b += 1440; base += 1440; }
+    if (prev != null && a > prev) out.push({ i, msg: `Разрыв ${a - prev} мин перед строкой` });
+    if (prev != null && a < prev) out.push({ i, msg: `Пересечение ${prev - a} мин с предыдущей строкой` });
+    rows.push({ ...o, i, a, b, min: b - a, nextDay: a >= 1440 });
+    prev = b;
+  }
+  const timed = rows.filter((r) => r.min != null && !r.group_head);
+  const first = timed[0]?.a, last = timed[timed.length - 1]?.b;
+  const sum = timed.reduce((s, r) => s + r.min, 0);
+  if (total != null && first != null && last - first !== total) out.push({ i: null, msg: `Сумма по строкам ${fmtH(last - first)} отличается от общего времени смены ${fmtH(total)}` });
+  return { rows, issues: out, first, last, span: first != null ? last - first : 0, sum };
+}

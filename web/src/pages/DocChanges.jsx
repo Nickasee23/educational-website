@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { Icon, fmtDate } from '../ui.jsx';
 export function DocChangesStrip() {
   const [items, setItems] = useState([]);
-  useEffect(() => { api('/api/metro/changes?limit=3').then((r) => setItems(r.items)).catch(() => {}); }, []);
+  useEffect(() => { api('/api/metro/work/changes?limit=3').then((r) => setItems(r.items)).catch(() => {}); }, []);
   if (!items.length) return null;
   return (<div class="changes-strip glass-card">
     <div class="row"><Icon name="history" size={18} /><b class="grow">Что изменилось в инструкциях</b><a href="#/metro/changes">Все</a></div>
