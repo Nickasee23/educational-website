@@ -645,3 +645,7 @@ html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .til
 .list-item { flex-wrap: wrap; } .list-item > .row, .list-item .actions { flex-wrap: wrap; min-width: 0; }
 .subhead { flex-wrap: wrap; gap: 8px; } .fb-btn { min-height: 40px; } input.mono { min-height: 40px; }
 .table-wrap, .tbl-scroll { overflow-x: auto; max-width: 100%; }
+/* t25: бейджи команд и статус соперника */
+.mc-badge { font-size: 15px; letter-spacing: .02em; box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,.25); }
+.mc-badge-empty { background: #64748b !important; }
+.opp-st { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--bg); color: var(--text); } .opp-st.ok { background: #dcfce7; color: #14532d; } .opp-st.warn { background: #fef3c7; color: #78350f; }

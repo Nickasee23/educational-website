@@ -4,23 +4,43 @@ import { useState, useEffect } from 'preact/hooks';
 import { api, mediaUrl, uploadFile } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { tx } from '../lib/texts.js';
+import { matchTeams } from '../lib/teams.js';
 /** надписи владельца (Администрирование → Надписи) */
 const T = (k) => tx(window.__ucSettings, k);
 import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, SampleBadge, Icon, toast, navigate, fmtDate, ROLE_FB, MediaImg, Markdown, ImagePicker } from '../ui.jsx';
 
 const ekb = (iso, o = { dateStyle: 'medium', timeStyle: 'short' }) => (iso ? new Intl.DateTimeFormat('ru-RU', { ...o, timeZone: 'Asia/Yekaterinburg' }).format(new Date(iso)) : '—');
-const split = (m) => { const t = (m.teams || m.title || '').split(/\s[—–-]\s|\svs\s/i); return [m.meta?.home || t[0] || m.title, m.meta?.away || t[1] || '']; };
+const split = (m) => { const t = m.opp || matchTeams(m); return [t.home || m.title, t.away || '']; };
+/** Цвет бейджа команды: стабильный по названию, насыщенный (белая буква — контраст ≥ 4.5:1) */
+const TEAM_COLORS = ['#1d4ed8', '#047857', '#b91c1c', '#7c3aed', '#c2410c', '#0e7490', '#be185d', '#4d7c0f', '#4338ca', '#a16207'];
+export const teamColor = (name) => (/^урал/i.test(name || '') ? '#e35205' : TEAM_COLORS[[...String(name || '')].reduce((s, ch) => s + ch.charCodeAt(0), 0) % TEAM_COLORS.length]);
+const initials = (name) => String(name || '').replace(/[«»"]/g, '').split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+/** Бейдж команды: логотип → цветной кружок с инициалами; если команда не указана — понятная подпись вместо «?» */
+export function TeamBadge({ name, logo }) {
+  if (logo) return <img src={logo} alt="" />;
+  if (!name) return <span class="mc-badge mc-badge-empty" title="Соперник не указан">—</span>;
+  return <span class="mc-badge" style={{ background: teamColor(name) }} aria-hidden="true">{initials(name)}</span>;
+}
+/** Строка «соперник распознан / не распознан» для организаторов */
+export function OppStatus({ opp }) {
+  if (!opp) return null;
+  if (!opp.name) return <span class="opp-st warn">Соперник не указан — откройте «Оформление матча» и выберите команду из списка</span>;
+  if (opp.found) return <span class="opp-st ok">✓ Соперник распознан: {opp.name}{opp.rank ? ` (${opp.rank}-е место)` : ''}</span>;
+  if (opp.custom) return <span class="opp-st">Соперник «{opp.name}» — своя команда (нет в таблице лиги, прогноз без статистики)</span>;
+  return <span class="opp-st warn">Соперник «{opp.name}» не найден в таблице лиги — выберите команду из списка в «Оформлении матча» или добавьте свою</span>;
+}
 
 /** A46: широкая цветная карточка матча (вертикально на телефоне), клик по всей карточке */
-export function MatchCard({ m, href, my }) {
+export function MatchCard({ m, href, my, showOpp }) {
   const [h, a] = split(m), me = m.meta || {};
   const past = Date.parse(m.starts_at) < Date.now() - 3 * 3600e3;
   return (
     <a class={`mcard ${past ? 'past' : ''}`} href={href} style={{ '--hc': me.home_color || 'var(--accent)', '--ac': me.away_color || '#64748b', ...(me.accent ? { '--accent': me.accent } : {}) }}>
-      <span class="mc-team mc-h">{me.home_logo ? <img src={me.home_logo} alt="" /> : <span class="mc-badge">{h.slice(0, 1)}</span>}<b>{h}</b></span>
+      <span class="mc-team mc-h"><TeamBadge name={h} logo={me.home_logo} /><b>{h}</b></span>
       <span class="mc-mid"><span class="mc-date">{ekb(m.starts_at, { day: 'numeric', month: 'long' })}</span><span class="mc-time">{ekb(m.starts_at, { hour: '2-digit', minute: '2-digit' })}</span>
         <span class="muted small">{m.venue || 'Екатеринбург Арена'}</span>{me.tournament && <span class="muted small">{me.tournament}{me.season ? ` · ${me.season}` : ''}</span>}</span>
-      <span class="mc-team mc-a">{me.away_logo ? <img src={me.away_logo} alt="" /> : <span class="mc-badge">{(a || '?').slice(0, 1)}</span>}<b>{a}</b></span>
+      <span class="mc-team mc-a"><TeamBadge name={a} logo={me.away_logo} /><b>{a || <span class="muted">соперник не указан</span>}</b></span>
+      {showOpp && <span class="mc-foot"><OppStatus opp={m.opp} /></span>}
       {(my?.length > 0 || m.is_sample || m.status === 'draft') && <span class="mc-foot">{my?.map((p) => <Badge key={p.position_id} tone={p.src === 'perm' ? 'green' : 'blue'}>{p.position} · {ROLE_FB[p.role] || p.role}{p.src === 'perm' ? ' · постоянно' : ''}</Badge>)}<SampleBadge show={m.is_sample} />{m.status === 'draft' && <Badge tone="gray">черновик</Badge>}</span>}
     </a>
   );
@@ -44,9 +64,9 @@ export function MatchLists() {
     <div class="row wrap filters"><div class="search grow"><Icon name="search" size={18} /><input placeholder="Команда или матч" value={q} onInput={(e) => setQ(e.target.value)} /></div>
       {seasons.length > 0 && <select value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Сезон"><option value="">Все сезоны</option>{seasons.map((s) => <option key={s}>{s}</option>)}</select>}</div>
     <h3 class="on-bg">Ближайшие</h3>
-    {up.length ? <div class="mcards">{up.map((m) => <MatchCard key={m.id} m={m} my={m.my} href={href(m)} />)}</div> : <Empty>{tab === 'mine' ? 'Ближайших матчей по вашим позициям нет' : 'Ближайших матчей нет'}</Empty>}
+    {up.length ? <div class="mcards">{up.map((m) => <MatchCard key={m.id} m={m} my={m.my} href={href(m)} showOpp={d.lead} />)}</div> : <Empty>{tab === 'mine' ? 'Ближайших матчей по вашим позициям нет' : 'Ближайших матчей нет'}</Empty>}
     {old.length > 0 && <><button class="linklike on-bg" onClick={() => setArch(!arch)}>{arch ? 'Скрыть архив' : `Архив (${old.length})`}</button>
-      {arch && <div class="mcards">{old.map((m) => <MatchCard key={m.id} m={m} my={m.my} href={href(m)} />)}</div>}</>}
+      {arch && <div class="mcards">{old.map((m) => <MatchCard key={m.id} m={m} my={m.my} href={href(m)} showOpp={d.lead} />)}</div>}</>}
   </>);
 }
 
@@ -393,29 +413,74 @@ export function AdminPerm() {
     <Card><h3>Применить постоянные к матчу</h3><div class="list">{ms.items.filter((m) => Date.parse(m.starts_at) > Date.now()).map((m) => <div class="list-item" key={m.id}><span class="grow">{m.title} <span class="muted small">{ekb(m.starts_at)}</span></span><Btn kind="secondary" onClick={() => apply(m.id)}>Применить</Btn></div>)}</div></Card>
   </>);
 }
+/** Таблица лиги и прогноз: автозагрузка с Sports.ru + понятный ручной ввод (вставка из буфера с предпросмотром) */
 export function AdminForecast() {
   const r = useAsync(() => api('/api/football/x/forecast/settings'), []);
-  const [v, setV] = useState(null);
+  const st = useAsync(() => api('/api/football/x/forecast/status'), []);
+  const [v, setV] = useState(null), [prev, setPrev] = useState(null), [busy, setBusy] = useState(false);
   useEffect(() => { if (r.data) setV({ ...r.data, map_text: Object.entries(r.data.team_map || {}).map(([a, b]) => `${a} = ${b}`).join('\n') }); }, [r.data]);
   if (!v) return <Loading />;
   const w = v.model?.weights || {};
   const setM = (p) => setV({ ...v, model: { ...v.model, ...p } });
-  const save = async () => { try { const team_map = Object.fromEntries(v.map_text.split('\n').map((l) => l.split('=').map((x) => x.trim())).filter((x) => x.length === 2 && x[0] && x[1])); await api('/api/football/x/forecast/settings', { method: 'PUT', body: { ...v, team_map } }); toast('Сохранено'); } catch (e) { toast(e.message, 'err'); } };
-  const refresh = async () => { try { const x = await api('/api/football/x/forecast/refresh', { method: 'POST' }); toast(x.note); } catch (e) { toast(e.message, 'err'); } };
-  return (<Card>
-    <h3>Источник</h3>
-    <p class="muted small">TheSportsDB, бесплатный ключ (без регистрации): таблица (только верх), последние матчи. Обновление раз в 6 часов; «Обновить сейчас» сбрасывает кэш. Полная таблица — вставьте вручную ниже.</p>
-    <div class="row wrap">{[['team_id', 'id «Урала»'], ['league', 'id лиги'], ['season', 'Сезон'], ['cup', 'id кубка']].map(([k, t]) => <Field key={k} label={t}><input value={v[k] || ''} onInput={(e) => setV({ ...v, [k]: e.target.value })} style="width:130px" /></Field>)}</div>
-    <Field label="Сопоставление клубов (строка: «как в матче = как в источнике»)"><textarea rows="3" value={v.map_text} onInput={(e) => setV({ ...v, map_text: e.target.value })} placeholder="Шинник = Shinnik Yaroslavl" /></Field>
-    <Field label="Таблица вручную (строка: место;клуб;И;В;Н;П;забито;пропущено;очки;форма)"><textarea rows="5" value={v.manual_table || ''} onInput={(e) => setV({ ...v, manual_table: e.target.value })} /></Field>
-    <h3>Формула</h3>
-    <div class="row wrap">{[['season', 'Вес сезона'], ['last5', 'Вес 5 матчей'], ['venue', 'Вес дом/выезд']].map(([k, t]) => <Field key={k} label={t}><input type="number" step="0.05" value={w[k]} onInput={(e) => setM({ weights: { ...w, [k]: Number(e.target.value) } })} style="width:100px" /></Field>)}
-      <Field label="Порог «явного фаворита»"><input type="number" step="0.05" value={v.model.threshold} onInput={(e) => setM({ threshold: Number(e.target.value) })} style="width:100px" /></Field>
-      <Field label="Преимущество хозяев"><input type="number" step="0.05" value={v.model.home_adv} onInput={(e) => setM({ home_adv: Number(e.target.value) })} style="width:100px" /></Field>
-      <Field label="Мин. игр"><input type="number" value={v.model.min_games} onInput={(e) => setM({ min_games: Number(e.target.value) })} style="width:80px" /></Field></div>
-    <div class="row wrap"><Btn onClick={save}>Сохранить</Btn><Btn kind="secondary" onClick={refresh}>Обновить сейчас</Btn></div>
-  </Card>);
+  const save = async () => { try { const team_map = Object.fromEntries(v.map_text.split('\n').map((l) => l.split('=').map((x) => x.trim())).filter((x) => x.length === 2 && x[0] && x[1])); await api('/api/football/x/forecast/settings', { method: 'PUT', body: { ...v, team_map } }); toast('Сохранено'); st.reload(); } catch (e) { toast(e.message, 'err'); } };
+  const refresh = async () => { setBusy(true); try { const x = await api('/api/football/x/forecast/refresh', { method: 'POST' }); st.setData ? st.setData(x) : st.reload(); toast(x.mode === 'auto' ? `Таблица обновлена с сайта: ${x.rows.length} команд` : `С сайта не загрузилось: ${x.auto_error}`, x.mode === 'auto' ? 'ok' : 'err'); st.reload(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  const preview = async (text) => { try { setPrev(text.trim() ? await api('/api/football/x/forecast/parse', { method: 'POST', body: { text } }) : null); } catch (e) { toast(e.message, 'err'); } };
+  const s = st.data;
+  const leagues = s?.leagues || [{ id: '1liga', title: 'Лига PARI (Первая лига)' }, { id: 'rfpl', title: 'Мир РПЛ (Премьер-лига)' }];
+  return (<>
+    <Card class="fc-src">
+      <h3>Таблица лиги</h3>
+      {st.loading ? <Loading /> : s && <div class={`fc-state ${s.mode}`}>
+        <b>{s.mode === 'auto' ? '✓ Автоматически' : s.mode === 'manual' ? 'Вручную' : 'Нет данных'}</b> · {s.source}{s.season ? ` · сезон ${s.season}` : ''}{s.fetched_at ? ` · обновлено ${ekb(s.fetched_at)}` : ''} · команд: {s.rows.length}
+        {s.auto_error && <div class="small">Автозагрузка не удалась: {s.auto_error}. {s.mode === 'manual' ? 'Показана ручная таблица.' : 'Вставьте таблицу вручную ниже.'}</div>}
+        {s.url && <div class="small"><a href={s.url} target="_blank" rel="noopener">Открыть таблицу на Sports.ru</a></div>}
+      </div>}
+      <div class="row wrap">
+        <Field label="Лига «Урала» в этом сезоне"><select value={v.league} onChange={(e) => setV({ ...v, league: e.target.value })}>{leagues.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}</select></Field>
+        <Field label="Сезон (подпись)"><input value={v.season || ''} placeholder={s?.season || '2026/2027'} onInput={(e) => setV({ ...v, season: e.target.value })} style="width:120px" /></Field>
+        <Field label="Откуда брать таблицу"><select value={v.mode || 'auto'} onChange={(e) => setV({ ...v, mode: e.target.value })}><option value="auto">Автоматически с Sports.ru (ручная — запасная)</option><option value="manual">Только ручная таблица</option></select></Field>
+      </div>
+      <div class="row wrap"><Btn onClick={save}>Сохранить</Btn><Btn kind="secondary" disabled={busy} onClick={refresh}><Icon name="refresh" size={18} /> Обновить с сайта</Btn></div>
+      <p class="muted small">Сайт перечитывает таблицу раз в 6 часов. Если Sports.ru недоступен или изменил вёрстку (не то число команд или колонок), прогноз сам берёт ручную таблицу, а причина видна здесь.</p>
+      {s?.rows?.length > 0 && <details><summary>Текущая таблица ({s.rows.length})</summary><div class="loy-scroll"><table class="table small"><thead><tr><th>#</th><th>Команда</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>Мячи</th><th>О</th></tr></thead>
+        <tbody>{s.rows.map((x) => <tr key={x.team}><td>{x.rank}</td><td>{x.team}</td><td>{x.played}</td><td>{x.win}</td><td>{x.draw}</td><td>{x.loss}</td><td>{x.gf}–{x.ga}</td><td><b>{x.points}</b></td></tr>)}</tbody></table></div></details>}
+    </Card>
+    <Card>
+      <h3>Ручная таблица (запасной вариант)</h3>
+      <ol class="help-list small"><li>Откройте таблицу лиги на Sports.ru, выделите строки таблицы мышью и скопируйте (Ctrl+C).</li><li>Вставьте сюда (Ctrl+V) — ниже появятся распознанные строки.</li><li>Проверьте и нажмите «Сохранить».</li></ol>
+      <textarea rows="7" value={v.manual_table || ''} placeholder={'1\tНижний Новгород\t19\t16\t1\t2\t56\t17\t49\n2\tТорпедо\t20\t11\t5\t4\t32\t16\t38'} onInput={(e) => { setV({ ...v, manual_table: e.target.value }); preview(e.target.value); }} />
+      {prev && <div class="small"><b>Распознано строк: {prev.rows.length}</b>{prev.skipped.length ? ` · пропущено: ${prev.skipped.length} (заголовки или непонятные строки)` : ''}
+        {prev.rows.length > 0 && <div class="loy-scroll"><table class="table small"><tbody>{prev.rows.map((x, i) => <tr key={i}><td>{x.rank}</td><td>{x.team}</td><td>{x.played} игр</td><td>{x.win}-{x.draw}-{x.loss}</td><td>{x.gf}:{x.ga}</td><td><b>{x.points} о.</b></td></tr>)}</tbody></table></div>}
+        {prev.skipped.length > 0 && <details><summary>Пропущенные строки</summary><pre class="small">{prev.skipped.slice(0, 10).join('\n')}</pre></details>}</div>}
+      <div class="row"><Btn onClick={save}>Сохранить</Btn></div>
+    </Card>
+    <Card>
+      <h3>Свои названия команд</h3>
+      <Field label="Если в матче команда названа иначе, чем в таблице: «как в матче = как в таблице»" hint="Регистр, «ё», «ФК», кавычки и опечатки в 1–2 буквы учитываются автоматически"><textarea rows="3" value={v.map_text} onInput={(e) => setV({ ...v, map_text: e.target.value })} placeholder="Шинник Ярославль = Шинник" /></Field>
+      <h3>Формула прогноза</h3>
+      <div class="row wrap">{[['season', 'Вес сезона'], ['last5', 'Вес 5 матчей'], ['venue', 'Вес дом/выезд']].map(([k, t]) => <Field key={k} label={t}><input type="number" step="0.05" value={w[k]} onInput={(e) => setM({ weights: { ...w, [k]: Number(e.target.value) } })} style="width:100px" /></Field>)}
+        <Field label="Порог «явного фаворита»"><input type="number" step="0.05" value={v.model.threshold} onInput={(e) => setM({ threshold: Number(e.target.value) })} style="width:100px" /></Field>
+        <Field label="Преимущество хозяев"><input type="number" step="0.05" value={v.model.home_adv} onInput={(e) => setM({ home_adv: Number(e.target.value) })} style="width:100px" /></Field>
+        <Field label="Мин. игр"><input type="number" value={v.model.min_games} onInput={(e) => setM({ min_games: Number(e.target.value) })} style="width:80px" /></Field></div>
+      <details><summary class="small">Последние матчи «Урала» (TheSportsDB)</summary><Field label="id «Урала» в TheSportsDB"><input value={v.team_id || ''} onInput={(e) => setV({ ...v, team_id: e.target.value })} style="width:130px" /></Field></details>
+      <Btn onClick={save}>Сохранить</Btn>
+    </Card>
+  </>);
 }
+
+/** Выбор команды: список команд турнира с поиском + «Добавить свою команду» */
+export function TeamPicker({ label, value, onChange, teams, onAdded }) {
+  const id = 'tp' + label.replace(/\W/g, '');
+  const list = teams?.items || [];
+  const known = !value || list.some((t) => t.name.toLowerCase() === value.toLowerCase());
+  const add = async () => { try { await api('/api/football/x/teams', { method: 'POST', body: { name: value } }); toast(`Команда «${value}» добавлена в список`); onAdded?.(); } catch (e) { toast(e.message, 'err'); } };
+  return (<Field label={label} hint={!known ? 'Нет в таблице лиги — выберите из списка или добавьте как свою команду' : ''}>
+    <input list={id} value={value || ''} placeholder="Начните вводить: Шинник…" onInput={(e) => onChange(e.target.value)} />
+    <datalist id={id}>{list.map((t) => <option key={t.name} value={t.name}>{t.rank ? `${t.rank}-е место` : 'своя команда'}</option>)}</datalist>
+    {!known && value && <Btn kind="ghost" onClick={add}>+ Добавить свою команду «{value}»</Btn>}
+  </Field>);
+}
+
 export function AdminNotes() {
   const r = useAsync(() => api('/api/football/x/notes'), []);
   const [cm, setCm] = useState({});
@@ -434,7 +499,9 @@ export function AdminNotes() {
 export function MatchMetaBtn({ match, onSaved }) {
   const [open, setOpen] = useState(false), [v, setV] = useState(null), [copy, setCopy] = useState(null);
   const show = () => { setV({ ...match, meta: { ...(match.meta || {}) } }); setOpen(true); };
+  const teams = useAsync(() => (open ? api('/api/football/x/teams') : Promise.resolve(null)), [open]);
   const m = v?.meta || {};
+  const auto = matchTeams({ ...(v || match), meta: {} });
   const setM = (p) => setV({ ...v, meta: { ...m, ...p } });
   const save = async () => { try { await api(`/api/football/admin/matches/${match.id}`, { method: 'PUT', body: { ...v, meta: m } }); toast('Сохранено'); setOpen(false); onSaved?.(); } catch (e) { toast(e.message, 'err'); } };
   const doCopy = async () => { try { const x = await api(`/api/football/x/admin/matches/${match.id}/copy`, { method: 'POST', body: copy }); toast(x.note); setCopy(null); onSaved?.(); } catch (e) { toast(e.message, 'err'); } };
@@ -445,12 +512,13 @@ export function MatchMetaBtn({ match, onSaved }) {
     {open && <Modal title={`Матч: ${match.title}`} onClose={() => setOpen(false)} wide>
       <div class="row wrap">
         <Field label="Статус"><select value={v.status || 'published'} onChange={(e) => setV({ ...v, status: e.target.value })}><option value="draft">Черновик</option><option value="published">Опубликован</option></select></Field>
-        <Field label="Хозяева"><input value={m.home || ''} onInput={(e) => setM({ home: e.target.value })} /></Field><Field label="Гости"><input value={m.away || ''} onInput={(e) => setM({ away: e.target.value })} /></Field>
-        <Field label="Соперник (для прогноза)"><input value={m.opponent || ''} onInput={(e) => setM({ opponent: e.target.value })} /></Field>
+        <TeamPicker label="Хозяева" value={m.home ?? auto.home} teams={teams.data} onAdded={teams.reload} onChange={(x) => setM({ home: x, opponent: undefined })} />
+        <TeamPicker label="Гости" value={m.away ?? auto.away} teams={teams.data} onAdded={teams.reload} onChange={(x) => setM({ away: x, opponent: undefined })} />
         <Field label="Турнир"><input value={m.tournament || ''} onInput={(e) => setM({ tournament: e.target.value })} /></Field><Field label="Сезон"><input value={m.season || ''} onInput={(e) => setM({ season: e.target.value })} style="width:110px" /></Field>
         <Field label="Цвет хозяев"><input type="color" value={m.home_color || '#1d4ed8'} onInput={(e) => setM({ home_color: e.target.value })} /></Field><Field label="Цвет гостей"><input type="color" value={m.away_color || '#64748b'} onInput={(e) => setM({ away_color: e.target.value })} /></Field>
         <Field label="Эмблема хозяев (адрес)"><input value={m.home_logo || ''} onInput={(e) => setM({ home_logo: e.target.value })} /></Field><Field label="Эмблема гостей (адрес)"><input value={m.away_logo || ''} onInput={(e) => setM({ away_logo: e.target.value })} /></Field>
       </div>
+      <p class="small">{(() => { const t = matchTeams({ ...v, meta: m }); return t.opponent ? <>Соперник для прогноза: <b>{t.opponent}</b> {(teams.data?.items || []).some((x) => x.name.toLowerCase() === t.opponent.toLowerCase()) ? '✓ есть в таблице' : '— нет в таблице лиги (выберите из списка или добавьте свою)'}</> : 'Выберите хозяев и гостей — соперник определится сам («Урал» — наша команда).'; })()}</p>
       <h4>Сбор и смена</h4>
       <div class="row wrap"><Field label="Время сбора (UTC ISO или местное ГГГГ-ММ-ДДTЧЧ:ММ+05:00)"><input value={m.gather_at || ''} onInput={(e) => setM({ gather_at: e.target.value })} placeholder="2026-12-05T12:00:00+05:00" /></Field>
         <Field label="Место сбора"><input value={m.gather_place || ''} onInput={(e) => setM({ gather_place: e.target.value, gather_version: (Number(m.gather_version) || 1) + 1 })} /></Field></div>
