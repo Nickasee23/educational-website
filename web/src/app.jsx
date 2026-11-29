@@ -36,6 +36,8 @@ const rep = () => import('./pages/Repeat.jsx');
 const arep = () => import('./pages/AdminRepeat.jsx');
 const ahol = () => import('./pages/AdminHolidays.jsx');
 const asite = () => import('./pages/AdminSite.jsx');
+const astr = () => import('./pages/AdminStructure.jsx');
+const nodes = () => import('./pages/Nodes.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
@@ -49,7 +51,7 @@ const ROUTES = [
   ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
   ['/admin/metro', L(am, 'AdminMetro')], ['/admin/metro/doc/:id', L(am, 'AdminDoc')], ['/admin/questions/:section', L(am, 'AdminQuestions')], ['/admin/ai', L(ac, 'AdminAI')], ['/admin/results', L(am, 'AdminResults')],
   ['/admin/topics', L(ac, 'AdminTopics')], ['/admin/metro/repeat', L(arep, 'AdminRepeat')], ['/admin/metro/repeat/:id', L(arep, 'RepeatEditor')],
-  ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/admin/site', L(asite, 'AdminSite')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
+  ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/admin/site', L(asite, 'AdminSite')], ['/admin/structure', L(astr, 'AdminStructure')], ['/s/:id', L(nodes, 'NodePage')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
   ['/admin/football', L(af, 'AdminFootball')], ['/admin/football/:tab', L(af, 'AdminFootball')],
 ];
 const PUBLIC = [['/login', Login], ['/forgot', Forgot], ['/reset/:token', Reset]];

@@ -10,6 +10,7 @@ import { testingRoutes, finalizeExpired } from './testing.js';
 import { reportRoutes } from './reports.js';
 import { aiRoutes } from './ai.js';
 import { widgetRoutes } from './widgets.js';
+import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 
@@ -33,7 +34,9 @@ app.get('/', (c) => c.text('Учебный центр API'));
 app.get('/api/health', (c) => c.json({ ok: true, service: 'aged-fog-8d3d' }));
 app.route('/api/auth', authRoutes);
 app.route('/api/settings', settingsPublic);
+app.route('/api/admin/nodes', nodeAdminRoutes);
 app.route('/api/admin', adminRoutes);
+app.route('/api/nodes', nodeRoutes);
 app.route('/api/media', mediaRoutes);
 app.route('/api/metro', metroRoutes);
 app.route('/api/football', footballRoutes);

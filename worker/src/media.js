@@ -48,6 +48,7 @@ export async function canAccessMedia(env, user, m, pre = {}) {
       .bind(JSON.stringify(items), JSON.stringify(asg.map((a) => [a.match_id, a.position_id]))).first();
     return !!hit;
   }
+  if (/^n\d+$/.test(m.section || '')) { const { nodeAccessible } = await import('./nodes.js'); return nodeAccessible({ env, req: { url: 'https://x/' }, set() {}, executionCtx: null }, user, m.section.slice(1)); }
   return user.sections.has(m.section);
 }
 

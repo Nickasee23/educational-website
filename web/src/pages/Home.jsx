@@ -79,7 +79,8 @@ export function Home() {
   const { user, settings } = useApp();
   const cfg = homeCfg(settings);
   const tiles = settings.tiles?.home || [];
-  const nodes = (settings.nodes || []).filter((n) => n.parent === 'root' && (user.sections.includes('admin') || (user.nodes || []).includes(n.id)));
+  const [nodes, setNodes] = useState([]);
+  useEffect(() => { api('/api/nodes/menu?parent=root').then((r) => setNodes(r.items)).catch(() => {}); }, []);
   const title = (id) => tiles.find((t) => t.id === id && t.title)?.title;
   const visible = (id) => tiles.find((t) => t.id === id)?.visible !== false;
   const order = (tiles.length ? tiles.map((t) => t.id) : Object.keys(CARDS)).filter((id) => CARDS[id] && user.sections.includes(id) && visible(id));
@@ -113,8 +114,8 @@ export function Home() {
                 ))}
                 {nodes.map((n) => (
                   <button class="home-card" key={n.id} onClick={() => navigate('/s/' + n.id)} style={n.accent ? { '--accent': n.accent } : null}>
-                    <span class="home-card-icon" style={{ background: n.icon_bg || n.accent || undefined, color: n.icon_color || undefined }}>{n.image_url ? <img src={n.image_url} alt="" /> : <Icon name={n.icon || 'tb:folder'} size={34} />}</span>
-                    <span class="home-card-title">{n.title}</span>
+                    <span class="home-card-icon" style={{ background: n.icon_bg || n.accent || undefined, color: n.icon_color || undefined }}>{n.image_url ? <img src={n.image_url} alt="" /> : <Icon name={n.icon || 'tb:folder'} size={String(n.icon || '').startsWith('train:') ? 54 : 34} />}</span>
+                    <span class="home-card-title">{n.title}{n.status !== 'published' && <span class="badge badge-gray" style="margin-left:6px">черновик</span>}</span>
                     {(n.labels || []).length > 0 && <ul>{n.labels.map((x) => <li key={x.text}>{x.text}</li>)}</ul>}
                     <span class="home-card-go">Открыть →</span>
                   </button>

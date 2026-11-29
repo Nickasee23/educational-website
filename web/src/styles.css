@@ -515,3 +515,20 @@ video.video-wall-media { opacity: 0; transition: opacity .6s; } video.video-wall
 @supports not (container-type: inline-size) { .sp-desk iframe { transform: scale(.5); } }
 .fav-tab { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px 10px 0 0; min-width: 240px; font-size: 13px; border: 1px solid rgba(0,0,0,.15); }
 .fav-tab small { margin-left: auto; opacity: .7; }
+/* ===== структура сайта ===== */
+.tree { padding: 6px; } .tree-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; min-height: 44px; }
+.tree-row.sys { background: color-mix(in srgb, var(--accent) 6%, transparent); } .tree-row.sub { color: var(--muted); font-size: 14px; min-height: 36px; }
+.tree-ic { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; }
+.tree-ic img { width: 100%; height: 100%; object-fit: cover; }
+.tree-title { font-weight: 600; min-width: 120px; } .tree-act { display: flex; gap: 4px; flex-wrap: wrap; }
+@media (max-width: 700px) { .tree-act { width: 100%; padding-left: 40px; } }
+.node-ed { display: grid; grid-template-columns: 1fr 360px; gap: 18px; } @media (max-width: 900px) { .node-ed { grid-template-columns: 1fr; } }
+.node-prev { position: sticky; top: 0; align-self: start; }
+.phone-frame { width: 100%; max-width: 360px; height: 560px; overflow: auto; border: 8px solid #111; border-radius: 28px; background: var(--bg); margin-top: 8px; }
+.chip.on { background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-color: var(--accent); }
+label.chip { cursor: pointer; } label.chip input { display: none; }
+.nb-title { display: flex; align-items: center; gap: 8px; font-size: calc(18px * var(--h-scale)); margin: 4px 0 10px; }
+.nb-img { max-width: 100%; border-radius: 10px; margin: 8px 0; display: block; }
+.crumbs { margin: -8px 0 10px; }
+.changes-strip { border-radius: 14px; padding: 10px 14px; margin: 0 0 14px; display: flex; flex-direction: column; gap: 6px; color: var(--text); }
+.ch-item { display: flex; flex-direction: column; color: var(--text); padding: 4px 0; border-top: 1px solid var(--line); }
