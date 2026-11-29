@@ -105,6 +105,7 @@ export function Forecast({ id }) {
     </Card>
     <Card>
       <div class="row wrap"><h3 class="grow">Таблица</h3><span class="muted small">{d.table?.source}{d.table?.fetched_at ? `, синхр. ${ekb(d.table.fetched_at)}` : ''}{d.table?.stale ? ' — данные устарели' : ''}</span></div>
+      {d.table?.source_error && !d.table?.rows?.length && <div class="note small">Источник статистики сейчас не ответил ({d.table.source_error}). Владелец может вставить таблицу вручную в «Футбол → Прогноз».</div>}
       {d.table?.partial && <p class="muted small">Бесплатный источник отдаёт только верх таблицы. Полную таблицу владелец может вставить в «Футбол → Прогноз».</p>}
       <div class="fc-table">{shown.map((x) => (
         <div key={x.team} class={`fc-row ${hl.has(x.team) ? 'hl' : ''}`} onClick={() => setOpen(open === x.team ? null : x.team)}>

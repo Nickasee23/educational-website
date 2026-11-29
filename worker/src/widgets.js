@@ -19,6 +19,8 @@ export async function edgeJson(c, key, ttl, producer) {
   const now = Date.now();
   const m = MEM.get(key);
   if (m && now - m.t < ttl * 1000) return { data: m.data, fetched_at: new Date(m.t).toISOString(), cache: 'mem' };
+  // источник недавно отказал — не долбим его повторно 5 минут (ответ без данных, с причиной)
+  if (m?.err && now - m.errAt < 300e3) return { data: m.data ?? null, error: m.err, stale: true, cache: 'neg' };
   let kv = null;
   try { kv = await c.env.KV.get('ext:' + key, 'json'); } catch {}
   if (kv && now - Date.parse(kv.fetched_at) < ttl * 1000) { MEM.set(key, { data: kv.data, t: Date.parse(kv.fetched_at) }); return { ...kv, cache: 'kv' }; }
@@ -31,7 +33,8 @@ export async function edgeJson(c, key, ttl, producer) {
     try { c.executionCtx.waitUntil(p); } catch { await p; }
     return { ...rec, cache: 'miss' };
   } catch (e) {
-    const old = kv || (m && { data: m.data, fetched_at: new Date(m.t).toISOString() });
+    MEM.set(key, { ...(m || { data: null, t: 0 }), err: String(e.message || e), errAt: now });
+    const old = kv || (m && m.t && { data: m.data, fetched_at: new Date(m.t).toISOString() });
     if (old) return { ...old, stale: true, error: String(e.message || e) };
     return { data: null, error: String(e.message || e), stale: true };
   }
