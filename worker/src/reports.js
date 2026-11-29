@@ -27,8 +27,9 @@ const pctOf = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const ptsOf = (it) => Number(it.manual_points ?? it.auto_points ?? 0);
 
 /** Правильный ответ текстом (для разбора вопросов) */
+const ot = (x) => (x && typeof x === 'object' ? (x.text || (x.media_id ? '[изображение]' : '')) : x);
 export function correctText(type, b) {
-  const o = b.options || [];
+  const o = (b.options || []).map(ot);
   switch (type) {
     case 'single': return o[b.correct] ?? '—';
     case 'multi': return (b.correct || []).map((i) => o[i]).join('; ');
@@ -38,13 +39,15 @@ export function correctText(type, b) {
     case 'slider': return Array.isArray(b.range) ? `${b.range[0]}–${b.range[1]}` : String(b.value);
     case 'order': return (b.items || []).join(' → ');
     case 'point': return 'точка в заданной зоне изображения';
+    case 'match': return (b.pairs || []).map((p) => `${p.left} — ${p.right}`).join('; ');
     default: return b.reference || 'проверяется вручную по критериям';
   }
 }
 /** Ответ участника текстом */
 export function givenText(type, b, a) {
   if (a === null || a === undefined || a === '' || (Array.isArray(a) && !a.length)) return '— (без ответа)';
-  const o = b.options || [];
+  const o = (b.options || []).map(ot);
+  if (type === 'match') return a.map((r, i) => `${(b.pairs || [])[i]?.left ?? i} — ${(b.pairs || [])[r]?.right ?? '—'}`).join('; ');
   if (type === 'single') return o[a] ?? String(a);
   if (type === 'multi') return a.map((i) => o[i] ?? i).join('; ');
   if (type === 'order') return a.map((i) => (b.items || [])[i] ?? i).join(' → ');

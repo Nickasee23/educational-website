@@ -4,6 +4,8 @@ import { useApp, can } from '../app.jsx';
 import { NodeTiles } from './Nodes.jsx';
 import { DocChangesStrip } from './DocChanges.jsx';
 import { RepeatTeaser } from './RepeatTeaser.jsx';
+import { TestCatalog } from '../lib/testcatalog.jsx';
+import { FeedbackButton } from '../lib/feedback.jsx';
 import { HolidayScene } from '../lib/holiday.jsx';
 import { Tiles, navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, StatusBadge, VideoPlayer, Icon, toast, Toc, ActiveFilters, DIFF, SectionBg } from '../ui.jsx';
 
@@ -136,7 +138,9 @@ export function DocPage({ id }) {
       </Card>
       <div class="tabs">{[['lecture', 'Лекция'], ['summary', 'Конспект']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
       {text && <Toc md={text} />}
-      <Card class="reading">{text ? <Markdown text={text} /> : <Empty>{tab === 'lecture' ? 'Лекция готовится' : 'Конспект готовится'}</Empty>}</Card>
+      <Card class="reading">{text ? <Markdown text={text} /> : <Empty>{tab === 'lecture' ? 'Лекция готовится' : 'Конспект готовится'}</Empty>}
+        <FeedbackButton kind="lecture" refId={d.id} version={d.edition || null} context={{ title: `${d.code} ${d.title}`, tab }} /></Card>
+      <TestCatalog docId={d.id} title="Тесты по документу" />
       {(videos.length > 0 || memos.length > 0 || groups.length > 0 || relations.length > 0) && <h3>Связанные материалы</h3>}
       <div class="related">
         {relations.map((x) => <a class="rel" key={`r${x.id}`} href={relHref(x)}><span class="badge badge-blue">{KIND_RU[x.kind]}</span> {x.title}</a>)}
@@ -166,6 +170,7 @@ export function Testing() {
         </div>
         <Btn onClick={() => start({ kind: 'all' })}>Итоговый тест по всем материалам</Btn>
       </Card>
+      <TestCatalog title="Готовые тесты" />
       {groups.data?.items.length > 0 && <><h3>Группы документов</h3><div class="row wrap">{groups.data.items.map((g) => <Btn kind="secondary" key={g.id} onClick={() => start({ kind: 'group', group_id: g.id })}>{g.title}</Btn>)}</div></>}
       <h3>Выбрать документы</h3>
       <div class="search"><Icon name="search" size={18} /><input placeholder="Найти документ" value={q} onInput={(e) => setQ(e.target.value)} /></div>

@@ -9,7 +9,28 @@ import { mins } from './RepeatTeaser.jsx';
 
 const href = (link) => (link ? `#${link}` : null);
 
+/** «По моим ошибкам» (B1): ошибки прошлых попыток по документам, прогресс исправления, запуск повтора */
+export function MyMistakes({ open: initOpen }) {
+  const [m, setM] = useState(null), [open, setOpen] = useState(!!initOpen);
+  useEffect(() => { api('/api/tests/mistakes').then(setM, () => setM({ total: 0, groups: [] })); }, []);
+  if (!m) return null;
+  const go = async (document_id) => { try { const x = await api('/api/tests/start', { method: 'POST', body: { kind: 'mistakes', document_id } }); navigate(`/attempt/${x.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <Card class="mistake-box">
+      <div class="row wrap"><h3 class="grow">По моим ошибкам</h3>{m.total > 0 && <Btn onClick={() => go()}><Icon name="repeat" size={18} /> Повторить все ({m.total})</Btn>}</div>
+      {!m.total ? <p class="muted">Неисправленных ошибок нет{m.progress?.fixed ? ` — исправлено ${m.progress.fixed}` : ''}.</p> : <>
+        <p class="muted small">Ошибок: {m.total} · исправлено повтором: {m.progress?.fixed || 0} из {m.progress?.tried || 0}. Повтор даёт другой вопрос на то же правило, если он есть.</p>
+        <button class="linklike" onClick={() => setOpen(!open)}>{open ? 'Свернуть' : `По документам (${m.groups.length})`}</button>
+        {open && <div class="list">{m.groups.map((g) => (
+          <div class="list-item" key={g.document_id || 0}><span class="grow"><b>{g.doc_code || ''} {g.doc_title}</b><br /><span class="muted small">{g.count} ош.{g.topics.length ? ` · ${g.topics.slice(0, 3).join(', ')}` : ''}</span></span>
+            {g.document_id && <a class="btn btn-ghost" href={`#/metro/doc/${g.document_id}`}>Лекция</a>}<Btn kind="secondary" onClick={() => go(g.document_id)}>Повторить</Btn></div>))}</div>}
+      </>}
+    </Card>
+  );
+}
+
 export function RepeatPage() {
+  const { query } = useApp();
   const [d, setD] = useState(null), [err, setErr] = useState(null), [test, setTest] = useState(null), [result, setResult] = useState(null);
   const load = () => api('/api/metro/review').then((x) => { setD(x); if (x.progress?.finished) api('/api/metro/review/start', { method: 'POST' }).then((r) => r.finished && setResult(r)).catch(() => {}); }, setErr);
   useEffect(() => { load(); }, []);
@@ -24,7 +45,9 @@ export function RepeatPage() {
     <div class="container narrow repeat-page">
       <Header title={d.label} back="/metro" />
       {d.replaced && <div class="notice">Прежний материал стал недоступен — тема заменена.</div>}
+      {query?.mode === 'mistakes' && <MyMistakes open />}
       <RepeatCard card={c} />
+      {query?.mode !== 'mistakes' && <MyMistakes />}
       {!test && !result && (
         <div class="repeat-actions">
           <Btn kind={p.viewed ? 'secondary' : 'primary'} onClick={viewed} disabled={p.viewed}>{p.viewed ? '✓ Повторил' : 'Повторил'}</Btn>

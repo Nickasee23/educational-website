@@ -6,6 +6,7 @@ import { HolidayLayer } from './lib/holiday.jsx';
 import { applyLook, applyFavicon } from './lib/look.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home } from './pages/Home.jsx';
+import { SearchButton } from './lib/search.jsx';
 
 export const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -40,6 +41,7 @@ const astr = () => import('./pages/AdminStructure.jsx');
 const nodes = () => import('./pages/Nodes.jsx');
 const mw = () => import('./pages/MetroWork.jsx');
 const amw = () => import('./pages/AdminMetroWork.jsx');
+const mt = () => import('./pages/MetroTests.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
@@ -48,6 +50,7 @@ const ROUTES = [
   ['/metro/tickets', L(metro2, 'Tickets')], ['/metro/ticket/:id', L(metro2, 'TicketPage')], ['/metro/ticket/:id/:mode', L(metro2, 'TicketPage')],
   ['/metro/videos', L(metro2, 'MetroVideos')], ['/metro/video/:id', L(metro2, 'VideoPage')], ['/metro/memos', L(metro2, 'Memos')], ['/metro/memo/:id', L(metro2, 'MemoPage')],
   ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
+  ['/metro/test/:id', L(mt, 'TestStart')], ['/admin/metro/tests', L(mt, 'AdminTests')], ['/admin/metro/test/:id', L(mt, 'AdminTestEditor')], ['/admin/feedback', L(mt, 'AdminFeedback')],
   ['/attempt/:id', L(att, 'AttemptPage')],
   ['/football', L(fb, 'FootballHome')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
   ['/football/match/:id/lesson/:item', L(fb, 'LessonPage')], ['/football/match/:id/video/:item', L(fb, 'FbVideoPage')],
@@ -126,6 +129,7 @@ function TopBar() {
     <header class="topbar">
       <a class="brand" href="#/">{settings.image_urls?.logo && <img src={settings.image_urls.logo} alt="" />}{settings.site?.title || 'Учебный центр'}</a>
       <div class="grow" />
+      <SearchButton />
       {reviewer && <a class="top-link" href="#/review" title="Проверка"><Icon name="review" size={22} /><span>Проверка</span></a>}
       <a class="top-link" href="#/profile" title="Личный кабинет"><Avatar user={user} size={28} /><span>{user.first_name || user.full_name.split(' ')[1] || user.full_name.split(' ')[0]}</span></a>
       <button class="top-link" onClick={logout} title="Выйти"><Icon name="logout" size={22} /></button>

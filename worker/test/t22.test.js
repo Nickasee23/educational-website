@@ -93,3 +93,39 @@ describe('внешние данные', () => {
     expect(predict({ season: { n: 1 } }, weak).outcome).toBe('nodata');
   });
 });
+
+// ===== Тестирование: сопоставление, варианты с изображениями, ручная длительность (ТЗ 29.11) =====
+import { grade as g2, publicBody as pb2, validateQuestion as vq2, attemptDeadline as ad2 } from '../src/grading.js';
+describe('t22 вопросы', () => {
+  const body = { text: 'Сопоставьте', pairs: [{ left: 'ГД', right: 'Горячий резерв' }, { left: 'ПЗ', right: 'Занятия' }, { left: 'РЛ', right: 'Резерв ЛП' }] };
+  it('сопоставление: всё верно / частично / публичное тело без ключа', () => {
+    expect(g2('match', body, [0, 1, 2], 3).auto).toBe(3);
+    expect(g2('match', body, [0, 2, 1], 3).auto).toBe(0);
+    expect(g2('match', { ...body, partial: true }, [0, 2, 1], 3).auto).toBe(1);
+    expect(g2('match', body, [null, null, null], 3).skipped).toBe(true);
+    const p = pb2('match', body, 5);
+    expect(p.pairs).toBeUndefined(); expect(p.left.map((x) => x.text)).toEqual(['ГД', 'ПЗ', 'РЛ']);
+    expect(p.right.map((x) => x.id).sort()).toEqual([0, 1, 2]); expect(p.right.map((x) => x.id)).not.toEqual([0, 1, 2]);
+    expect(vq2('match', body)).toEqual([]);
+    expect(vq2('match', { text: 'x', pairs: [{ left: 'a', right: 'b' }] }).length).toBeGreaterThan(0);
+  });
+  it('варианты с изображением проверяются как обычные', () => {
+    const b = { text: 'Какой сигнал?', options: [{ text: '', media_id: 5 }, { text: 'Жёлтый', media_id: 6 }], correct: 1 };
+    expect(vq2('single', b)).toEqual([]);
+    expect(g2('single', b, 1, 1).auto).toBe(1);
+    expect(vq2('single', { ...b, options: [{ text: '' }, 'a'] })).toContain('Пустой вариант ответа');
+  });
+  it('ручная длительность заменяет правило N минут', () => {
+    const now = Date.parse('2026-11-29T10:00:00Z');
+    expect(ad2(10, null, now)).toBe('2026-11-29T10:10:00.000Z');
+    expect(ad2(10, null, now, 25)).toBe('2026-11-29T10:25:00.000Z');
+  });
+});
+
+import { normQ } from '../src/home.js';
+describe('t22 поиск', () => {
+  it('нормализация кодов и написаний', () => {
+    expect(normQ('35P')).toBe('35п'); expect(normQ('35 п')).toBe('35п'); expect(normQ('Ёлка «Гейт»')).toBe('елка гейт');
+    expect(normQ('где сбор 5 гейт')).toBe('где сбор 5 гейт');
+  });
+});

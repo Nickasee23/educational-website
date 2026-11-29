@@ -67,6 +67,9 @@ questionRoutes.get('/', async (c) => {
   const w = ['q.section=?'], b = [section];
   for (const f of ['document_id', 'ticket_id']) if (c.req.query(f)) { w.push(`q.${f}=?`); b.push(Number(c.req.query(f))); }
   if (c.req.query('status')) { w.push('q.status=?'); b.push(c.req.query('status')); }
+  if (c.req.query('ids')) { w.push('q.id IN (SELECT value FROM json_each(?))'); b.push(JSON.stringify(c.req.query('ids').split(',').map(Number).filter(Boolean).slice(0, 300))); }
+  if (c.req.query('difficulty')) { w.push('q.difficulty=?'); b.push(c.req.query('difficulty')); }
+  if (c.req.query('topic')) { w.push('q.topic=?'); b.push(c.req.query('topic')); }
   if (c.req.query('q')) { w.push('v.body LIKE ?'); b.push(`%${c.req.query('q')}%`); }
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200), offset = Math.max(Number(c.req.query('offset')) || 0, 0);
   const [items, cnt] = await Promise.all([

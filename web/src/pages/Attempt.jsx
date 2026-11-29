@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Header, Card, Btn, useAsync, Loading, ErrorBox, Markdown, MediaImg, StatusBadge, fmtDate, toast, navigate, useMediaUrl, Badge, RefSource, Icon } from '../ui.jsx';
 import { AppearanceButton } from '../lib/look.jsx';
+import { FeedbackButton } from '../lib/feedback.jsx';
 import { useApp } from '../app.jsx';
 
 /** Поле ответа для любого типа вопроса (используется и в предпросмотре конструктора) */
@@ -16,7 +17,7 @@ function Opt({ kind, checked, disabled, onChange, text, correct, review }) {
   return (
     <label class={`opt ${st}`}>
       <input type={kind} disabled={disabled} checked={checked} onChange={onChange} />
-      <span class="grow">{text}</span>
+      <span class="grow">{text && typeof text === 'object' ? <>{text.media_id && <MediaImg id={text.media_id} class="opt-img" />}{text.text}</> : text}</span>
       {tag && <span class={`opt-tag opt-tag-${st}`}>{{ sel: '✓', ok: '✓', miss: '→', bad: '✕' }[st]} {tag}</span>}
     </label>
   );
@@ -48,6 +49,8 @@ export function QuestionInput({ type, body, value, onChange, disabled, review })
     }
     case 'order':
       return <OrderInput items={body.items || []} value={value} onChange={set} disabled={disabled} />;
+    case 'match':
+      return <MatchInput left={body.left || []} right={body.right || []} value={value} onChange={set} disabled={disabled} />;
     case 'point':
       return <PointInput mediaId={body.image_media_id} value={value} onChange={set} disabled={disabled} />;
     case 'case_map':
@@ -57,6 +60,23 @@ export function QuestionInput({ type, body, value, onChange, disabled, review })
     default:
       return <textarea class="answer-input" rows="6" disabled={disabled} placeholder="Развёрнутый ответ" value={value || ''} onInput={(e) => set(e.target.value)} />;
   }
+}
+
+/** Сопоставление: для каждой левой части выбрать правую из списка (на телефоне — обычный выпадающий список, без перетаскивания). */
+function MatchInput({ left, right, value, onChange, disabled }) {
+  const v = Array.isArray(value) ? value : left.map(() => null);
+  const used = new Set(v.filter((x) => x !== null && x !== undefined));
+  return (
+    <div class="match">{left.map((l, i) => (
+      <label class="match-row" key={i}>
+        <span class="match-l">{l.media_id && <MediaImg id={l.media_id} class="opt-img" />}{l.text}</span>
+        <select disabled={disabled} value={v[i] ?? ''} onChange={(e) => { const x = [...v]; x[i] = e.target.value === '' ? null : Number(e.target.value); onChange(x); }}>
+          <option value="">— выберите —</option>
+          {right.map((r) => <option key={r.id} value={r.id}>{used.has(r.id) && v[i] !== r.id ? '· ' : ''}{r.text}</option>)}
+        </select>
+      </label>))}
+    </div>
+  );
 }
 
 function OrderInput({ items, value, onChange, disabled }) {
@@ -85,10 +105,12 @@ export function PointInput({ mediaId, value, onChange, disabled, zone }) {
   );
 }
 
+const optT = (o) => (o && typeof o === 'object' ? o.text || '[изображение]' : o);
 function correctText(type, body) {
   switch (type) {
-    case 'single': return body.options?.[body.correct];
-    case 'multi': return (body.correct || []).map((i) => body.options?.[i]).join('; ');
+    case 'single': return optT(body.options?.[body.correct]);
+    case 'multi': return (body.correct || []).map((i) => optT(body.options?.[i])).join('; ');
+    case 'match': return (body.pairs || []).map((p) => `${p.left} — ${p.right}`).join('; ');
     case 'text': case 'fragment': return (body.accepted || []).join(' / ');
     case 'blanks': return (body.blanks || []).map((b, i) => `${i + 1}) ${b.join(' / ')}`).join('; ');
     case 'number': return body.value !== undefined ? `${body.value}${body.tolerance ? ' ± ' + body.tolerance : ''} ${body.unit || ''}` : `от ${body.min} до ${body.max} ${body.unit || ''}`;
@@ -101,6 +123,24 @@ function correctText(type, body) {
 const THEMES = { blue: 'Синий', light: 'Светлый', photo: 'Фотография' };
 const LS = (id) => `uc_att_${id}`;
 const fmtLeft = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+/** После сдачи: «Повторить N тем» — ошибки, пояснение, лекция/пункт; новая попытка берёт другой вопрос на то же правило (B1) */
+function MistakesBox({ a, items }) {
+  const wrong = items.filter((it) => !it.needs_review && !it.skipped && Number(it.manual_points ?? it.auto_points ?? 0) < it.max_points);
+  const skipped = items.filter((it) => it.skipped);
+  const all = [...wrong, ...skipped];
+  if (!all.length || a.mode === 'trial') return null;
+  const topics = new Set(all.map((it) => it.doc_code || it.source_ref || it.idx)).size;
+  const go = async () => { try { const x = await api('/api/tests/start', { method: 'POST', body: { kind: 'mistakes', attempt_id: a.mode === 'mistakes' ? undefined : a.id } }); navigate(`/attempt/${x.attempt_id}`); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <Card class="mistake-box">
+      <h3>Ошибки этой попытки: {all.length}</h3>
+      <ul class="small">{all.slice(0, 12).map((it) => <li key={it.idx}>Вопрос {it.idx + 1}{it.skipped ? ' (без ответа)' : ''}{it.source_ref ? ` · ${it.source_ref}` : ''}{it.document_id && <> · <a href={`#/metro/doc/${it.document_id}`}>лекция {it.doc_code || ''}</a></>}{it.body?.explanation ? ` — ${it.body.explanation.slice(0, 120)}` : ''}</li>)}</ul>
+      <Btn onClick={go}><Icon name="repeat" size={18} /> Повторить {topics} {topics % 10 === 1 && topics % 100 !== 11 ? 'тему' : topics % 10 >= 2 && topics % 10 <= 4 && (topics % 100 < 10 || topics % 100 >= 20) ? 'темы' : 'тем'}</Btn>
+      <p class="muted small">Будут другие вопросы на те же правила (если в банке есть), результат — отдельно от этой попытки. Все ошибки собраны в «Повторении дня» → «По моим ошибкам».</p>
+    </Card>
+  );
+}
 
 export function AttemptPage({ id }) {
   const { settings, user, setUser } = useApp();
@@ -179,9 +219,12 @@ export function AttemptPage({ id }) {
           <span>Вопросов: <b>{items.length}</b> · Отвечено: <b>{answered}</b> · Максимум: <b>{items.reduce((s, i) => s + i.max_points, 0)}</b> б. · Порог: {a.pass_pct}%</span>
           {left !== null && <span class={`timer ${left < 120000 ? 'timer-warn' : ''}`} role="timer" aria-live="off"><Icon name="clock" size={18} /> Осталось {fmtLeft(left)}</span>}
           <span class="muted small">{saved ? `Сохранено ${fmtDate(saved, { timeStyle: 'medium' })}` : 'Ответы сохраняются автоматически'}</span>
-          <div class="muted small">Время на попытку: {minutes} мин ({items.length} вопр. — {items.length} мин{a.section === 'football' && minutes < items.length ? '; ограничено временем закрытия теста' : ''}). Завершится {fmtDate(a.deadline_at)} (Екб). Введённые ответы будут учтены, пустые — отмечены как пропущенные.</div>
+          <div class="muted small">Время на попытку: {minutes} мин ({minutes !== items.length && a.section === 'metro' ? 'задано для этого теста' : `${items.length} вопр. — ${items.length} мин`}{a.section === 'football' && minutes < items.length ? '; ограничено временем закрытия теста' : ''}). Завершится {fmtDate(a.deadline_at)} (Екб). Введённые ответы будут учтены, пустые — отмечены как пропущенные.</div>
         </Card>
       ) : (
+        <>{a.mode === 'trial' && <div class="note">Пробная попытка редактора: в результаты участников не входит.</div>}{a.mode === 'mistakes' && <div class="note">Повторение ошибок: результат хранится отдельно и не меняет оценку исходной попытки.</div>}</>
+      )}
+      {!open && (
         <Card class={`result ${result.pending ? 'result-pending' : result.passed ? 'result-ok' : 'result-bad'}`}>
           <div class="result-big">{result.score} / {result.max} · {result.pct}%</div>
           <div>{result.pending ? 'Часть ответов ожидает ручной проверки — итог обновится после оценки.' : result.passed ? `Порог ${a.pass_pct}% пройден` : `Порог ${a.pass_pct}% не пройден`}</div>
@@ -190,11 +233,12 @@ export function AttemptPage({ id }) {
       )}
       {items.map((it) => (
         <Card key={it.idx} class="question">
+          <div class="q-fb"><FeedbackButton compact kind="question" refId={it.question_id} version={it.qv} context={{ title: a.title, idx: it.idx + 1, source: it.source_ref }} /></div>
           <div class="src">Вопрос {it.idx + 1} из {items.length} · {it.max_points} б.{it.source_ref ? ` · ${it.source_ref}` : ''}{it.document_id && <> · <a href={`#/metro/doc/${it.document_id}`}>к документу</a></>}</div>
           <h3>{it.body.text}</h3>
           {it.body.image_media_id && it.type !== 'point' && it.type !== 'case_map' && <MediaImg id={it.body.image_media_id} class="q-img" />}
           {it.body.image_media_id && it.body.image_caption && it.type !== 'point' && <div class="muted small">{it.body.image_caption}{it.body.image_page ? ` (стр. ${it.body.image_page})` : ''}</div>}
-          <QuestionInput type={it.type} review={!open} body={open ? it.body : { ...it.body, items: it.type === 'order' ? (it.body.items || []).map((t, i) => ({ id: i, text: t })) : it.body.items, blank_count: (it.body.blanks || []).length }} value={answers[it.idx]} onChange={(v) => change(it.idx, v)} disabled={!open} />
+          <QuestionInput type={it.type} review={!open} body={open ? it.body : { ...it.body, items: it.type === 'order' ? (it.body.items || []).map((t, i) => ({ id: i, text: t })) : it.body.items, blank_count: (it.body.blanks || []).length, ...(it.type === 'match' ? { left: (it.body.pairs || []).map((p) => ({ text: p.left })), right: (it.body.pairs || []).map((p, i) => ({ id: i, text: p.right })) } : {}) }} value={answers[it.idx]} onChange={(v) => change(it.idx, v)} disabled={!open} />
           {!open && (
             <div class="review-box">
               <div><b>Баллы:</b> {it.needs_review && it.manual_points === null ? <Badge tone="orange">ожидает проверки</Badge> : `${it.manual_points ?? it.auto_points ?? 0} из ${it.max_points}`} {it.skipped && <Badge>пропущен</Badge>}</div>
@@ -208,6 +252,7 @@ export function AttemptPage({ id }) {
         </Card>
       ))}
       {open && <div class="sticky-actions"><Btn disabled={busy} onClick={submit}>{busy ? 'Отправка…' : 'Завершить и отправить'}</Btn></div>}
+      {!open && a.section === 'metro' && <MistakesBox a={a} items={items} />}
       {!open && <div class="row"><Btn kind="secondary" onClick={() => navigate('/profile')}>К истории обучения</Btn></div>}
     </div>
     </div>

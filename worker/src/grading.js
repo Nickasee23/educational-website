@@ -25,6 +25,7 @@ export const QUESTION_TYPES = {
   number: 'Число',
   slider: 'Ползунок',
   order: 'Последовательность',
+  match: 'Сопоставление пар',
   point: 'Точка на фото / схеме',
   essay: 'Развёрнутый ответ / кейс',
   case_map: 'Практический кейс с картой',
@@ -62,11 +63,12 @@ export function textMatches(body, answer) {
 }
 
 /** Типы, которые проверяются без человека. Только их можно публиковать в футбольных тестах. */
-export const AUTO_TYPES = new Set(['single', 'multi', 'text', 'blanks', 'fragment', 'number', 'slider', 'order', 'point']);
+export const AUTO_TYPES = new Set(['single', 'multi', 'text', 'blanks', 'fragment', 'number', 'slider', 'order', 'point', 'match']);
 
 /** Правило времени: N выданных вопросов = N минут на всю попытку; для футбола — не позже закрытия теста. */
-export function attemptDeadline(n, closesAt = null, now = Date.now()) {
-  let t = now + Math.max(1, n) * 60_000;
+export function attemptDeadline(n, closesAt = null, now = Date.now(), durationMin = null) {
+  // durationMin — ручная длительность теста из конструктора (ТЗ 29.11): заменяет правило «N вопросов = N минут»
+  let t = now + (Number(durationMin) > 0 ? Number(durationMin) : Math.max(1, n)) * 60_000;
   if (closesAt) t = Math.min(t, Date.parse(closesAt));
   return new Date(t).toISOString();
 }
@@ -88,6 +90,7 @@ const inZone = (pt, z) =>
 export function isEmptyAnswer(type, a) {
   if (a === null || a === undefined) return true;
   if (type === 'multi' || type === 'order') return !Array.isArray(a) || a.length === 0;
+  if (type === 'match') return !Array.isArray(a) || a.every((x) => x === null || x === undefined || x === '');
   if (type === 'blanks') return !Array.isArray(a) || a.every((x) => !String(x ?? '').trim());
   if (type === 'point') return typeof a !== 'object' || typeof a.x !== 'number';
   if (type === 'case_map') return !a || (typeof a.point?.x !== 'number' && !String(a.text ?? '').trim());
@@ -143,6 +146,14 @@ export function grade(type, body, answer, max) {
     }
     case 'point':
       return { auto: inZone(answer, body.zone) ? max : 0, review: false };
+    case 'match': {
+      // Сопоставление (ТЗ 29.11, A35): answer[i] — номер правой части, выбранной для i-й левой; верно, если answer[i] === i.
+      // body.partial — доля баллов за каждую верную пару, иначе всё или ничего.
+      const n = (body.pairs || []).length;
+      if (!n) return { auto: 0, review: false };
+      const ok = Array.from({ length: n }, (_, i) => Number(answer[i]) === i && answer[i] !== null && answer[i] !== '').filter(Boolean).length;
+      return { auto: body.partial ? round((max * ok) / n) : ok === n ? max : 0, review: false };
+    }
     case 'essay':
       return { auto: 0, review: true };
     case 'case_map': {
@@ -170,6 +181,16 @@ export function publicBody(type, body, seed = 1) {
     b.items = idx.map((i) => ({ id: i, text: body.items[i] }));
   }
   if (type === 'case_map') b.point_points = body.point_points;
+  if (type === 'match') {
+    const pairs = body.pairs || [];
+    const idx = pairs.map((_, i) => i);
+    shuffle(idx, mulberry(seed + 7));
+    if (idx.length > 1 && idx.every((x, i) => x === i)) idx.reverse();
+    b.left = pairs.map((p) => ({ text: p.left, media_id: p.left_media_id || null }));
+    b.right = idx.map((i) => ({ id: i, text: pairs[i].right, media_id: pairs[i].right_media_id || null }));
+    b.partial = !!body.partial;
+    delete b.pairs;
+  }
   return b;
 }
 
@@ -203,6 +224,13 @@ export function validateQuestion(type, body) {
   if (type === 'number' && body.value === undefined && (body.min === undefined || body.max === undefined)) e.push('Нужно значение или интервал');
   if (type === 'slider' && (body.min === undefined || body.max === undefined || (body.value === undefined && !body.range))) e.push('Нужны min/max и значение или диапазон');
   if (type === 'order' && (body.items || []).length < 2) e.push('Нужно ≥2 элемента');
+  if (type === 'match') {
+    const pr = body.pairs || [];
+    if (pr.length < 2) e.push('Нужно ≥2 пары');
+    if (pr.some((p) => !String(p.left ?? '').trim() && !p.left_media_id || !String(p.right ?? '').trim() && !p.right_media_id)) e.push('У каждой пары должны быть обе части');
+    if (new Set(pr.map((p) => String(p.right ?? '').trim().toLowerCase())).size < pr.length) e.push('Правые части пар не должны повторяться');
+  }
+  if ((type === 'single' || type === 'multi') && opts.some((o) => (typeof o === 'object' ? !o?.media_id && !String(o?.text ?? '').trim() : !String(o ?? '').trim()))) e.push('Пустой вариант ответа');
   if ((type === 'point' || type === 'case_map') && (!body.zone || !body.image_media_id)) e.push('Нужны изображение и зона');
   if ((type === 'essay' || type === 'case_map') && !body.criteria) e.push('Нужны критерии оценки');
   return e;

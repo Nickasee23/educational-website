@@ -13,14 +13,14 @@ testingRoutes.use('*', requireAuth());
 // Правило времени (замечания 28.11): N выданных вопросов = N минут на всю попытку. Срок хранится на сервере (deadline_at),
 // поэтому переживает перезагрузку страницы; по истечении ответы сохраняются и попытка завершается (при запросе или cron).
 // Для футбола срок — не позже закрытия теста.
-async function createAttempt(env, { title, section, user_id, test_id = null, test_version = null, match_id = null, position_id = null, pass_pct = 70, closes_at = null, mode = 'practice', weights = null }, qids) {
-  const deadline_at = attemptDeadline(qids.length, closes_at);
+async function createAttempt(env, { title, section, user_id, test_id = null, test_version = null, match_id = null, position_id = null, pass_pct = 70, closes_at = null, mode = 'practice', weights = null, duration_min = null, points = null }, qids) {
+  const deadline_at = attemptDeadline(qids.length, closes_at, Date.now(), duration_min);
   const [ar] = await env.DB.batch([
     env.DB.prepare('INSERT INTO attempts (test_id, test_version, title, section, user_id, match_id, position_id, pass_pct, deadline_at, time_limit_sec, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *')
-      .bind(test_id, test_version, title, section, user_id, match_id, position_id, pass_pct, deadline_at, qids.length * 60, mode),
+      .bind(test_id, test_version, title, section, user_id, match_id, position_id, pass_pct, deadline_at, Math.round((Date.parse(deadline_at) - Date.now()) / 1000), mode),
     env.DB.prepare(`INSERT INTO attempt_items (attempt_id, idx, question_version_id, max_points)
-      SELECT (SELECT last_insert_rowid()), CAST(j.key AS INTEGER), v.id, COALESCE(json_extract(?2, '$.' || q.difficulty), v.max_points) FROM json_each(?1) j
-      JOIN questions q ON q.id=j.value JOIN question_versions v ON v.id=q.current_version_id`).bind(JSON.stringify(qids), JSON.stringify(weights || {})),
+      SELECT (SELECT last_insert_rowid()), CAST(j.key AS INTEGER), v.id, COALESCE(?3, json_extract(?2, '$.' || q.difficulty), v.max_points) FROM json_each(?1) j
+      JOIN questions q ON q.id=j.value JOIN question_versions v ON v.id=q.current_version_id`).bind(JSON.stringify(qids), JSON.stringify(weights || {}), Number(points) > 0 ? Number(points) : null),
   ]);
   return ar.results[0];
 }
@@ -71,10 +71,35 @@ testingRoutes.post('/start', async (c) => {
     return c.json({ attempt_id: a.id, ticket: t });
   }
 
+  if (b.kind === 'mistakes') {
+    // «Повторить мои ошибки» (ТЗ «Что добавить», B1): по каждой ошибке — другой вопрос на то же правило (тот же документ и тема), иначе тот же вопрос
+    if (!u.sections.has('metro')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
+    const list = await mistakesOf(env, u, b.attempt_id ? Number(b.attempt_id) : null, b.document_id ? Number(b.document_id) : null);
+    if (!list.length) return c.json({ error: 'Ошибок для повторения нет' }, 400);
+    const picks = await pickRetries(env, list.slice(0, Math.min(count, 30)));
+    const a = await createAttempt(env, { title: 'Повторение моих ошибок', section: 'metro', user_id: u.id, mode: 'mistakes' }, picks.map((p) => p.retry));
+    await env.DB.prepare(`INSERT INTO mistake_retries (user_id, origin_qid, retry_qid, ok) SELECT ?1, json_extract(value,'$.o'), json_extract(value,'$.r'), NULL FROM json_each(?2) WHERE true
+      ON CONFLICT(user_id, origin_qid) DO UPDATE SET retry_qid=excluded.retry_qid, ok=NULL WHERE mistake_retries.retry_qid IS NOT excluded.retry_qid OR mistake_retries.ok IS NOT NULL`)
+      .bind(u.id, JSON.stringify(picks.map((p) => ({ o: p.origin, r: p.retry })))).run();
+    return c.json({ attempt_id: a.id });
+  }
+
   if (b.kind === 'test') {
     const t = await env.DB.prepare('SELECT * FROM tests WHERE id=?').bind(Number(b.test_id)).first();
-    if (!t || t.status !== 'published') return c.json({ error: 'Тест недоступен' }, 404);
+    const trial = !!b.trial && can(u, 'metro.questions');
+    if (!t || (t.status !== 'published' && !(trial && t.section === 'metro'))) return c.json({ error: 'Тест недоступен' }, 404);
     const cfg = J(t.config, {});
+    if (t.section === 'metro' && t.kind !== 'football') {
+      if (!trial) {
+        if (cfg.node_id) { const { nodeAccessible } = await import('./nodes.js'); if (!(await nodeAccessible(c, u, Number(cfg.node_id)))) return c.json({ error: 'Тест недоступен' }, 403); }
+        else if (!u.sections.has('metro')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
+        if ((cfg.role_ids || []).length && !u.is_owner && !(cfg.role_ids || []).some((r) => u.roles.some((x) => x.id === Number(r)))) return c.json({ error: 'Тест предназначен для других ролей' }, 403);
+      }
+      const ids = await metroTestQuestionIds(env, u, cfg, trial);
+      if (!ids.length) return c.json({ error: 'В тесте пока нет опубликованных вопросов' }, 400);
+      const a = await createAttempt(env, { title: trial ? `${t.title} — пробная попытка` : t.title, section: 'metro', user_id: u.id, test_id: t.id, test_version: t.version || 1, pass_pct: Number(cfg.pass_pct) || 70, mode: trial ? 'trial' : 'exam', duration_min: cfg.duration_min, points: cfg.points }, ids);
+      return c.json({ attempt_id: a.id });
+    }
     if (t.section !== 'football') return c.json({ error: 'Неизвестный тип теста' }, 400);
     const now = nowIso();
     const { results: asgs } = await env.DB.prepare('SELECT * FROM assignments WHERE user_id=? AND match_id=? AND starts_at<=? AND ends_at>?').bind(u.id, cfg.match_id, now, now).all();
@@ -94,6 +119,57 @@ testingRoutes.post('/start', async (c) => {
     return c.json({ attempt_id: a.id });
   }
   return c.json({ error: 'Неизвестный вид теста' }, 400);
+});
+
+/** Вопросы теста из конструктора: фиксированный список (в заданном порядке) или случайная выборка из документов/тем. В пробной попытке допускаются черновики. */
+export async function metroTestQuestionIds(env, user, cfg, trial = false) {
+  const st = trial ? "q.status IN ('published','draft')" : "q.status='published'";
+  if (cfg.mode !== 'random') {
+    const ids = (cfg.question_ids || []).map(Number);
+    if (!ids.length) return [];
+    const { results } = await env.DB.prepare(`SELECT q.id FROM questions q WHERE ${st} AND q.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
+    const ok = new Set(results.map((r) => r.id));
+    return ids.filter((x) => ok.has(x));
+  }
+  const docIds = (cfg.doc_ids || []).map(Number);
+  const { results } = await env.DB.prepare(`SELECT q.id FROM questions q LEFT JOIN documents d ON d.id=q.document_id
+    WHERE ${st} AND q.ticket_id IS NULL AND (d.id IS NULL OR d.status='published')
+      AND (?1 = '[]' OR q.document_id IN (SELECT value FROM json_each(?1)))
+      AND (?2 IS NULL OR q.difficulty=?2) AND (?3 IS NULL OR q.topic=?3)
+    ORDER BY RANDOM() LIMIT ?4`).bind(JSON.stringify(docIds), cfg.difficulty || null, cfg.topic || null, Math.min(Math.max(Number(cfg.count) || 10, 1), 200)).all();
+  return results.map((r) => r.id);
+}
+
+/** Ошибки машиниста (неверные автопроверяемые ответы в завершённых попытках метро), ещё не исправленные повтором */
+export async function mistakesOf(env, user, attemptId = null, documentId = null) {
+  const { results } = await env.DB.prepare(`SELECT v.question_id qid, q.document_id, q.topic, d.code doc_code, d.title doc_title, v.source_ref, MAX(a.id) last_attempt
+    FROM attempt_items ai JOIN attempts a ON a.id=ai.attempt_id JOIN question_versions v ON v.id=ai.question_version_id JOIN questions q ON q.id=v.question_id
+    LEFT JOIN documents d ON d.id=q.document_id
+    WHERE a.user_id=?1 AND a.section='metro' AND a.status='graded' AND COALESCE(a.mode,'') NOT IN ('mistakes','trial') AND ai.needs_review=0
+      AND COALESCE(ai.manual_points, ai.auto_points, 0) < ai.max_points AND q.status='published'
+      AND (?2 IS NULL OR a.id=?2) AND (?3 IS NULL OR q.document_id=?3)
+      AND NOT EXISTS (SELECT 1 FROM mistake_retries m WHERE m.user_id=?1 AND m.origin_qid=v.question_id AND m.ok=1 AND m.at >= a.submitted_at)
+    GROUP BY v.question_id ORDER BY last_attempt DESC LIMIT 200`).bind(user.id, attemptId, documentId).all();
+  return results;
+}
+async function pickRetries(env, list) {
+  // по одному запросу на всю выборку: для каждой ошибки — случайный другой опубликованный вопрос того же документа и темы
+  const { results } = await env.DB.prepare(`SELECT o.qid origin, COALESCE((SELECT q2.id FROM questions q2 WHERE q2.status='published' AND q2.ticket_id IS NULL AND q2.id<>o.qid
+      AND q2.document_id IS o.doc AND COALESCE(q2.topic,'') = COALESCE(o.topic,'') ORDER BY RANDOM() LIMIT 1), o.qid) retry
+    FROM (SELECT json_extract(value,'$.q') qid, json_extract(value,'$.d') doc, json_extract(value,'$.t') topic FROM json_each(?)) o`)
+    .bind(JSON.stringify(list.map((m) => ({ q: m.qid, d: m.document_id, t: m.topic })))).all();
+  const seen = new Set();
+  return results.filter((r) => (seen.has(r.retry) ? false : seen.add(r.retry)));
+}
+
+testingRoutes.get('/mistakes', async (c) => {
+  const u = c.get('user');
+  if (!u.sections.has('metro')) return c.json({ items: [], groups: [], total: 0 });
+  const list = await mistakesOf(c.env, u, c.req.query('attempt_id') ? Number(c.req.query('attempt_id')) : null);
+  const groups = {};
+  for (const m of list) { const k = m.document_id || 0; (groups[k] ||= { document_id: m.document_id, doc_code: m.doc_code, doc_title: m.doc_title || 'Без документа', topics: new Set(), count: 0 }); groups[k].count++; if (m.topic) groups[k].topics.add(m.topic); }
+  const { results: prog } = await c.env.DB.prepare('SELECT COUNT(*) n, SUM(ok=1) fixed FROM mistake_retries WHERE user_id=?').bind(u.id).all();
+  return c.json({ total: list.length, groups: Object.values(groups).map((g) => ({ ...g, topics: [...g.topics] })), items: list.slice(0, 50).map((m) => ({ qid: m.qid, document_id: m.document_id, doc_code: m.doc_code, topic: m.topic, source_ref: m.source_ref })), progress: { tried: prog[0]?.n || 0, fixed: prog[0]?.fixed || 0 } });
 });
 
 async function loadAttempt(env, id) {
@@ -137,7 +213,7 @@ function attemptView(a) {
     attempt: { id: a.id, title: a.title, section: a.section, status: a.status, mode: a.mode, started_at: a.started_at, submitted_at: a.submitted_at, deadline_at: a.deadline_at, time_limit_sec: a.time_limit_sec, server_now: nowIso(), pass_pct: a.pass_pct, user_id: a.user_id, full_name: a.full_name, match_id: a.match_id, position_id: a.position_id },
     result: open ? null : { ...s, passed: !s.pending && s.pct >= a.pass_pct },
     items: a.items.map((it) => ({
-      id: it.id, idx: it.idx, type: it.type, source_ref: it.source_ref, doc_code: it.doc_code, document_id: it.document_id, max_points: it.max_points, answer: it.answer,
+      id: it.id, idx: it.idx, question_id: it.question_id, qv: it.question_version_id, type: it.type, source_ref: it.source_ref, doc_code: it.doc_code, document_id: it.document_id, max_points: it.max_points, answer: it.answer,
       body: open ? publicBody(it.type, it.body, a.id * 1000 + it.idx) : it.body,
       ...(open ? {} : { auto_points: it.auto_points, manual_points: it.manual_points, needs_review: !!it.needs_review, review_comment: it.review_comment, skipped: !!it.skipped }),
     })),
@@ -195,6 +271,9 @@ export async function finalizeAttempt(env, id) {
       (SELECT json_extract(value,'$.id') id, json_extract(value,'$.a') a, json_extract(value,'$.r') r, json_extract(value,'$.s') s FROM json_each(?)) x
       WHERE attempt_items.id=x.id`).bind(JSON.stringify(rows)),
     env.DB.prepare('UPDATE attempts SET status=?, score=?, max_score=?, submitted_at=? WHERE id=?').bind(a.status, a.score, a.max_score, a.submitted_at, id),
+    // повтор ошибок: отметить исправленные (результат хранится отдельно от основной попытки)
+    ...(a.mode === 'mistakes' ? [env.DB.prepare(`UPDATE mistake_retries SET ok=x.ok, at=?3 FROM (SELECT json_extract(value,'$.q') q, json_extract(value,'$.ok') ok FROM json_each(?2)) x
+      WHERE mistake_retries.user_id=?1 AND mistake_retries.retry_qid=x.q AND mistake_retries.ok IS NULL`).bind(a.user_id, JSON.stringify(a.items.map((it) => ({ q: it.question_id, ok: it.auto_points >= it.max_points && !it.needs_review ? 1 : 0 }))), a.submitted_at)] : []),
   ]);
   return a;
 }
