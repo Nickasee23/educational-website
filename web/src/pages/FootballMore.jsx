@@ -3,6 +3,9 @@
 import { useState, useEffect } from 'preact/hooks';
 import { api, mediaUrl, uploadFile } from '../api.js';
 import { useApp, can } from '../app.jsx';
+import { tx } from '../lib/texts.js';
+/** надписи владельца (Администрирование → Надписи) */
+const T = (k) => tx(window.__ucSettings, k);
 import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, SampleBadge, Icon, toast, navigate, fmtDate, ROLE_FB, MediaImg, Markdown, ImagePicker } from '../ui.jsx';
 
 const ekb = (iso, o = { dateStyle: 'medium', timeStyle: 'short' }) => (iso ? new Intl.DateTimeFormat('ru-RU', { ...o, timeZone: 'Asia/Yekaterinburg' }).format(new Date(iso)) : '—');
@@ -36,7 +39,7 @@ export function MatchLists() {
   const seasons = [...new Set([...d.mine, ...d.all].map((m) => m.meta?.season).filter(Boolean))];
   const href = (m) => `#/football/match/${m.id}${m.my?.[0] ? `?pos=${m.my[0].position_id}` : ''}`;
   return (<>
-    {d.lead && <div class="tabs on-bg">{[['mine', 'Материалы моей позиции'], ['all', 'Все матчи']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>}
+    {d.lead && <div class="tabs on-bg">{[['mine', T('fb.tl.my')], ['all', T('fb.tl.all')]].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>}
     {tab === 'all' && <p class="small on-bg">Список виден руководителям; материалы матча открываются по вашим правам на него.</p>}
     <div class="row wrap filters"><div class="search grow"><Icon name="search" size={18} /><input placeholder="Команда или матч" value={q} onInput={(e) => setQ(e.target.value)} /></div>
       {seasons.length > 0 && <select value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Сезон"><option value="">Все сезоны</option>{seasons.map((s) => <option key={s}>{s}</option>)}</select>}</div>
@@ -54,7 +57,7 @@ export function MatchWeather({ id }) {
   if (!d || d.hidden || r.error) return null;
   const one = (w, label, at) => {
     if (!w?.data) return <div class="mw-cell"><b>{label}</b><span class="muted small">нет данных{w?.error ? ` (${w.error})` : ''}</span></div>;
-    if (w.data.beyond) return <div class="mw-cell"><b>{label}</b><span class="muted small">Прогноз появится ближе к матчу (за 16 дней)</span></div>;
+    if (w.data.beyond) return <div class="mw-cell"><b>{label}</b><span class="muted small">{T('fb.weather.beyond')} (прогноз — за 16 дней)</span></div>;
     if (w.data.past) return <div class="mw-cell"><b>{label}</b><span class="muted small">Время прошло</span></div>;
     return <div class="mw-cell"><b>{label} · {ekb(at, { hour: '2-digit', minute: '2-digit' })}</b><span class="mw-t">{Math.round(w.data.t)}°</span><span class="small">{w.data.text}, ощущается {Math.round(w.data.feels)}°, ветер {Math.round(w.data.wind)} м/с{w.data.pop != null ? `, осадки ${w.data.pop}%` : ''}</span></div>;
   };
@@ -71,7 +74,7 @@ export function TeamCard({ id }) {
   if (!r.data) return null;
   const d = r.data;
   return (
-    <Card class="team-card"><div class="row"><Icon name="users" /><b class="grow">Ваша команда</b></div>
+    <Card class="team-card"><div class="row"><Icon name="users" /><b class="grow">{T('fb.team.title')}</b></div>
       {d.leaders.length ? d.leaders.map((l, i) => <div key={i} class="team-row"><b>{l.name}</b> <span class="muted small">{ROLE_FB[l.role] || l.role} · {l.position}</span>
         {l.contact ? <div class="small">{/^https?:|^tg:|^mailto:|^tel:/.test(l.contact) ? <a href={l.contact} target="_blank" rel="noopener">{l.contact.replace(/^https?:\/\//, '')}</a> : l.contact}</div> : <div class="muted small">Канал связи не указан</div>}</div>)
         : <p class="muted">{d.empty_text}</p>}
@@ -139,7 +142,7 @@ function NoteForm({ id, pos }) {
   const [v, setV] = useState({ worked: '', confusion: '', change: '' }), [busy, setBusy] = useState(false);
   const send = async () => { setBusy(true); try { await api(`/api/football/x/matches/${id}/notes`, { method: 'POST', body: { ...v, position_id: pos } }); toast('Заметка сохранена — организаторы увидят её при подготовке следующего матча'); setV({ worked: '', confusion: '', change: '' }); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
   return (
-    <details class="card"><summary><b>Что учесть на следующем матче</b></summary>
+    <details class="card"><summary><b>{T('fb.notes')}</b></summary>
       <Field label="Что сработало"><textarea rows="2" value={v.worked} onInput={(e) => setV({ ...v, worked: e.target.value })} /></Field>
       <Field label="Что вызвало путаницу"><textarea rows="2" value={v.confusion} onInput={(e) => setV({ ...v, confusion: e.target.value })} /></Field>
       <Field label="Что изменить"><textarea rows="2" value={v.change} onInput={(e) => setV({ ...v, change: e.target.value })} /></Field>
@@ -179,7 +182,7 @@ export function MyShift({ id }) {
         {img('gather_photo_media_id')}
         {v.map_media_id && <details onToggle={(e) => e.target.open && seen()}><summary>Схема / карта (версия {v.map_version})</summary>{img('map_media_id')}</details>}
         <div class="muted small">Версия {v.version} · сформировано {ekb(v.generated_at)}</div>
-        <div class="row wrap">{d && <Btn kind="secondary" onClick={save}><Icon name="download" size={18} /> Сохранить для офлайн-просмотра</Btn>}{d && <Btn onClick={ok}>Время и место сбора подтверждаю</Btn>}</div>
+        <div class="row wrap">{d && <Btn kind="secondary" onClick={save}><Icon name="download" size={18} /> {T('fb.offline.save')}</Btn>}{d && <Btn onClick={ok}>Время и место сбора подтверждаю</Btn>}</div>
       </Card>
     </div>
   );

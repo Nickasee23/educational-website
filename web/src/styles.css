@@ -635,3 +635,8 @@ html[data-theme="dark"] .diff-old { background: #3a1d1d; } html[data-theme="dark
 .top-link, .icon-btn { min-width: 40px; min-height: 40px; } .tabs button { min-height: 40px; } .btn { min-height: 40px; }
 .btn { max-width: 100%; } .myshift .btn, .card .btn { white-space: normal; text-align: center; }
 .ready-box { text-align: left; }
+/* t22: праздничные темы — фон/видеообои, поздравление, крупные подписи (День пожилых) */
+.hol-wall { position: fixed; inset: 0; z-index: -1; pointer-events: none; } .hol-wall .bg-pause { pointer-events: auto; }
+.hol-greet { position: relative; z-index: 3; margin: 8px auto 0; max-width: 960px; width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: var(--card); color: var(--text); border: 2px solid var(--hol-glow, var(--accent)); box-shadow: var(--shadow); font-weight: 600; }
+.hol-greet span { flex: 1; } .hol-greet button { min-width: 40px; min-height: 40px; border: 0; background: transparent; font-size: 22px; cursor: pointer; color: inherit; }
+html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .tile-title, html[data-hol-large="1"] .btn { font-size: 1.06em; }
