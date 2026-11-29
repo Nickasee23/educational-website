@@ -3,6 +3,7 @@ import { useEffect, useState, useContext } from 'preact/hooks';
 import { api, setToken, getToken, setUnauthorizedHandler } from './api.js';
 import { Icon, Toasts, navigate, Loading, ErrorBox, Avatar } from './ui.jsx';
 import { HolidayLayer } from './lib/holiday.jsx';
+import { applyLook, applyFavicon } from './lib/look.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home } from './pages/Home.jsx';
 
@@ -34,6 +35,7 @@ const ac = () => import('./pages/AdminContent.jsx');
 const rep = () => import('./pages/Repeat.jsx');
 const arep = () => import('./pages/AdminRepeat.jsx');
 const ahol = () => import('./pages/AdminHolidays.jsx');
+const asite = () => import('./pages/AdminSite.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
@@ -47,7 +49,7 @@ const ROUTES = [
   ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
   ['/admin/metro', L(am, 'AdminMetro')], ['/admin/metro/doc/:id', L(am, 'AdminDoc')], ['/admin/questions/:section', L(am, 'AdminQuestions')], ['/admin/ai', L(ac, 'AdminAI')], ['/admin/results', L(am, 'AdminResults')],
   ['/admin/topics', L(ac, 'AdminTopics')], ['/admin/metro/repeat', L(arep, 'AdminRepeat')], ['/admin/metro/repeat/:id', L(arep, 'RepeatEditor')],
-  ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
+  ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/admin/site', L(asite, 'AdminSite')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
   ['/admin/football', L(af, 'AdminFootball')], ['/admin/football/:tab', L(af, 'AdminFootball')],
 ];
 const PUBLIC = [['/login', Login], ['/forgot', Forgot], ['/reset/:token', Reset]];
@@ -71,7 +73,10 @@ const parseHash = () => {
 export function App() {
   const [route, setRoute] = useState(parseHash());
   const [user, setUser] = useState(undefined);
-  const [settings, setSettings] = useState(null);
+  const [rawSettings, setSettings] = useState(null);
+  // черновик владельца для предпросмотра (?draft=1): виден только в этом браузере, пока не опубликован
+  let settings = rawSettings;
+  if (rawSettings && route.query.draft && user && can(user, 'admin.design')) { try { settings = { ...rawSettings, ...JSON.parse(localStorage.getItem('uc_draft') || '{}') }; } catch {} }
 
   const loadSettings = () => api('/api/settings').then(setSettings).catch(() => setSettings({ site: { title: 'Учебный центр' }, images: {}, image_urls: {}, tiles: {} }));
   useEffect(() => {
@@ -85,7 +90,9 @@ export function App() {
     return () => removeEventListener('hashchange', on);
   }, []);
 
-  if (user === undefined || !settings) return <Loading />;
+  useEffect(() => { if (settings) applyLook(user?.prefs || {}, settings.site || {}); }, [user?.prefs, settings]);
+  useEffect(() => { if (settings) applyFavicon(settings); }, [settings?.favicon]);
+  if (user === undefined || !rawSettings) return <Loading />;
   const ctx = { user, setUser, settings, setSettings, reloadSettings: loadSettings, query: route.query, logout: async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch {} setToken(null); setUser(null); navigate('/login'); } };
 
   const pub = match(PUBLIC, route.path);

@@ -9,7 +9,7 @@ export const mins = (c) => (c.format === 'video' && c.video?.duration_sec ? `${M
 /** Карточка-приглашение (до открытия: тема, формат и примерное время) */
 export function RepeatTeaser() {
   const { user } = useApp();
-  const [d, setD] = useState(null);
+  const [d, setD] = useState(null), [open, setOpen] = useState(false);
   const metro = (user.sections || []).includes('metro');
   useEffect(() => { if (metro) api('/api/metro/review').then(setD).catch(() => setD(null)); }, []);
   if (!metro || !d || !d.available) return null;
@@ -18,12 +18,16 @@ export function RepeatTeaser() {
       {d.owner_reason && <div class="small muted">{d.owner_reason} <a href={`#${d.editor_link}`}>Открыть редактор</a></div>}</div>
   );
   const c = d.card, p = d.progress;
+  // Спокойная компактная полоса (ТЗ 29.11, стр. 4): маленькая обложка, тема и «Открыть»; подробности — по нажатию
   return (
-    <a class="repeat-teaser glass" href="#/metro/repeat">
-      <div class="repeat-label"><Icon name={FMT_ICON[c.format] || 'doc'} size={18} /> {d.label}{p.finished ? <Badge tone="green">{p.score} из {p.max_score}</Badge> : p.viewed ? <Badge tone="green">Повторено</Badge> : <Badge tone="blue">Новое</Badge>}</div>
-      <div class="repeat-title">{c.title}</div>
-      <div class="repeat-meta">{c.topic} · {d.format_label} · {mins(c)}</div>
-    </a>
+    <div class={`repeat-strip ${open ? 'open' : ''}`}>
+      <button class="rs-main" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span class="rs-cover" style={c.cover_url ? { backgroundImage: `url(${c.cover_url})` } : null}>{!c.cover_url && <Icon name={FMT_ICON[c.format] || 'doc'} size={18} />}</span>
+        <span class="rs-text"><span class="rs-label">{d.label}</span><span class="rs-title">{c.title}</span></span>
+        {p.finished ? <Badge tone="green">{p.score}/{p.max_score}</Badge> : p.viewed ? <Badge tone="green">Повторено</Badge> : null}
+      </button>
+      <a class="btn btn-secondary rs-open" href="#/metro/repeat">Открыть</a>
+      {open && <div class="rs-more">{c.topic} · {d.format_label} · {mins(c)}{d.has_quiz !== false && ' · есть добровольный мини-тест'}<div class="row" style="gap:8px;margin-top:6px"><a href="#/metro/repeat">Открыть тему дня</a><a href="#/metro/repeat?mode=mistakes">По моим ошибкам</a></div></div>}
+    </div>
   );
 }
-

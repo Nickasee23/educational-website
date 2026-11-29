@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'preact/hooks';
 import { api, setToken } from '../api.js';
 import { useApp } from '../app.jsx';
 import { navigate, Btn, Field, Icon } from '../ui.jsx';
+import { wallFor, VideoWall } from '../lib/look.jsx';
 
 /** Фон входа: по умолчанию — сплошной цвет (без фото). Владелец может выбрать изображение 4K или короткое видео без звука;
  *  у видео есть кнопка паузы, до загрузки показывается сплошной фон. */
@@ -25,15 +26,26 @@ export function LoginBackdrop({ site = {}, urls = {}, preview = false }) {
   );
 }
 
+export const ABOUT_DEFAULT = { title: 'Что это за сайт?', button: 'Что это за сайт?', pos: 'bottom', text: 'Учебный центр помогает сотрудникам и волонтёрам готовиться к работе. Здесь можно изучать материалы своего направления, повторять пройденное и проверять знания. После входа вы увидите разделы, к которым вам открыл доступ администратор.' };
+
 function Shell({ children }) {
   const { settings } = useApp();
   const site = settings.site || {};
+  const about = { ...ABOUT_DEFAULT, ...(settings.home?.about || {}) };
+  const [open, setOpen] = useState(false);
+  const wall = wallFor(settings, 'login');
+  const btn = about.enabled !== false && <button type="button" class="about-btn" onClick={() => setOpen(true)}><Icon name="info" size={16} /> {about.button || ABOUT_DEFAULT.button}</button>;
+  // Надписи «Арена» и «Метрополитен» до входа не показываются (ТЗ 29.11, стр. 2): только название, форма и восстановление пароля
   return (
     <div class="login">
-      <LoginBackdrop site={site} urls={settings.image_urls || {}} />
-      <div class="login-bar"><div class="login-title">{site.title || 'Учебный центр'}</div>{site.subtitle && <div class="login-sub">{site.subtitle}</div>}</div>
-      <div class="login-center"><div class="login-card">{children}</div></div>
+      {wall ? <VideoWall wall={wall} /> : <LoginBackdrop site={site} urls={settings.image_urls || {}} />}
+      <div class="login-bar"><div class="login-title">{site.title || 'Учебный центр'}</div></div>
+      <div class="login-center"><div class="login-card">{about.pos === 'top' && <div class="about-wrap">{btn}</div>}{children}{about.pos !== 'top' && <div class="about-wrap">{btn}</div>}</div></div>
       <div class="login-author">{site.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div>
+      {open && <div class="about-pop" role="dialog" aria-modal="true" aria-label={about.title} onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
+        <div class="about-box"><div class="row"><h3 style="margin:0">{about.title}</h3><div class="grow" /><button class="icon-btn" aria-label="Закрыть" onClick={() => setOpen(false)}>✕</button></div>
+          <p style="white-space:pre-line">{about.text}</p><Btn onClick={() => setOpen(false)} style="width:100%">Понятно, продолжить вход</Btn></div>
+      </div>}
     </div>
   );
 }

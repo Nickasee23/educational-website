@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Header, Card, Btn, useAsync, Loading, ErrorBox, Markdown, MediaImg, StatusBadge, fmtDate, toast, navigate, useMediaUrl, Badge, RefSource, Icon } from '../ui.jsx';
+import { AppearanceButton } from '../lib/look.jsx';
 import { useApp } from '../app.jsx';
 
 /** Поле ответа для любого типа вопроса (используется и в предпросмотре конструктора) */
@@ -102,7 +103,7 @@ const LS = (id) => `uc_att_${id}`;
 const fmtLeft = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 export function AttemptPage({ id }) {
-  const { settings } = useApp();
+  const { settings, user, setUser } = useApp();
   const r = useAsync(() => api(`/api/tests/attempts/${id}`), [id]);
   const [answers, setAnswers] = useState({});
   const [saved, setSaved] = useState(null);
@@ -172,7 +173,7 @@ export function AttemptPage({ id }) {
     <div class={`test-theme test-${theme}`}>
       {theme === 'photo' && <div class="test-photo-bg" style={bg ? { backgroundImage: `url(${bg})` } : null} />}
     <div class="container narrow">
-      <Header title={a.title} back right={<select class="theme-pick" value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('uc_test_theme', e.target.value); }} aria-label="Тема теста">{Object.entries(THEMES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>} />
+      <Header title={a.title} back right={<><AppearanceButton user={user} setUser={setUser} compact /><select class="theme-pick" value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('uc_test_theme', e.target.value); }} aria-label="Тема теста">{Object.entries(THEMES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></>} />
       {open ? (
         <Card class="attempt-head">
           <span>Вопросов: <b>{items.length}</b> · Отвечено: <b>{answered}</b> · Максимум: <b>{items.reduce((s, i) => s + i.max_points, 0)}</b> б. · Порог: {a.pass_pct}%</span>

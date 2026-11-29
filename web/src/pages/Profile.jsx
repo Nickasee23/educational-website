@@ -2,6 +2,7 @@ import { useState, useRef } from 'preact/hooks';
 import { api, compressImage } from '../api.js';
 import { useApp } from '../app.jsx';
 import { navigate, Header, Card, Btn, Field, useAsync, Loading, ErrorBox, fmtDate, StatusBadge, toast, Empty, ROLE_FB, Avatar } from '../ui.jsx';
+import { AppearanceButton } from '../lib/look.jsx';
 
 const pct = (a) => (a.max_score ? Math.round((a.score / a.max_score) * 100) : null);
 
@@ -42,7 +43,7 @@ export function Profile() {
 
   return (
     <div class="container">
-      <Header title="Личный кабинет" back="/" />
+      <Header title="Личный кабинет" back="/" right={<AppearanceButton user={user} setUser={setUser} />} />
       <div class="profile-head card">
         <Avatar user={user} size={84} />
         <div class="grow">
