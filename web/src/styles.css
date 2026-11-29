@@ -649,3 +649,17 @@ html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .til
 .mc-badge { font-size: 15px; letter-spacing: .02em; box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,.25); }
 .mc-badge-empty { background: #64748b !important; }
 .opp-st { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--bg); color: var(--text); } .opp-st.ok { background: #dcfce7; color: #14532d; } .opp-st.warn { background: #fef3c7; color: #78350f; }
+/* t25: три раздела футбола */
+.fb-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; }
+.fb-sec { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 18px; background: var(--card); color: var(--text); text-decoration: none; border: 1px solid var(--line); box-shadow: var(--shadow); min-height: 96px; border-left: 6px solid var(--sc); }
+.fb-sec:hover { transform: translateY(-1px); } .fb-sec-ic { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: var(--sc); color: #fff; flex: none; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.2); }
+.fb-sec-t { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; } .fb-sec-t b { font-size: 18px; } .fb-sec-t span { font-size: 14px; color: var(--muted); }
+.fb-next { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--card); color: var(--text); text-decoration: none; border: 1px solid var(--line); margin: 10px 0; }
+.fb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.fb-group { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer; min-height: 56px; text-align: left; }
+.fb-group .fb-sec-ic { width: 40px; height: 40px; border-radius: 12px; } .fb-group.active { border-color: var(--sc); box-shadow: 0 0 0 2px var(--sc) inset; }
+.tabs.steps .step-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; margin-right: 6px; }
+.fb-hint { display: flex; gap: 8px; align-items: flex-start; background: #eff6ff; color: #1e3a8a; border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.fb-next > svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
+.container select, .container input, .container textarea { max-width: 100%; }
+.field { min-width: 0; max-width: 100%; } .field select { width: 100%; text-overflow: ellipsis; }

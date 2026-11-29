@@ -4,7 +4,7 @@ import { useApp } from '../app.jsx';
 import { Tiles, SectionBg, navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, SampleBadge, VideoPlayer, fmtDate, toast, ROLE_FB, DIFF, MediaImg, Cover, VideoCover, Icon } from '../ui.jsx';
 import { NodeTiles } from './Nodes.jsx';
 import { HolidayScene } from '../lib/holiday.jsx';
-import { MatchLists, MatchWeather, TeamCard, Forecast, Ready, MyShift, Handbook } from './FootballMore.jsx';
+import { FootballHub, MatchWeather, TeamCard, Forecast, Ready, MyShift, Handbook } from './FootballMore.jsx';
 
 export function FootballHome() {
   const { settings } = useApp();
@@ -12,11 +12,10 @@ export function FootballHome() {
     <div class="section-page">
       <SectionBg url={settings.image_urls?.football_bg} mobileUrl={settings.image_urls?.football_bg_mobile} />
       <div class="container">
-        <Header title="Екатеринбург Арена" back="/" />
+        <Header title="Футбол · Екатеринбург Арена" back="/" />
         <HolidayScene settings={settings} section="football" />
         <NodeTiles parent="football" />
-        <MatchLists />
-        <p><a class="btn btn-secondary" href="#/football/loyalty"><Icon name="star" size={18} /> Система лояльности</a></p>
+        <FootballHub />
       </div>
     </div>
   );
@@ -29,7 +28,7 @@ export function MatchPage({ id, tab }) {
   const { settings, query } = useApp();
   const r = useAsync(() => api(`/api/football/matches/${id}${posQ(query)}`), [id, query.pos]);
   if (r.loading) return <Loading />;
-  if (r.error) return <div class="container"><Header title="Матч" back="/football" /><ErrorBox error={r.error} /></div>;
+  if (r.error) return <div class="container"><Header title="Матч" back="/football/matches" /><ErrorBox error={r.error} /></div>;
   const d = r.data;
   const base = `/football/match/${id}`;
   const go = (t) => navigate(`${base}/${t}${posH(query)}`);
@@ -46,7 +45,7 @@ export function MatchPage({ id, tab }) {
     <div class="section-page">
       {hero ? <div class="page-bg"><MediaImg id={hero} /><div class="page-bg-dim" /></div> : <SectionBg url={settings.image_urls?.football_bg} mobileUrl={settings.image_urls?.football_bg_mobile} />}
       <div class="container">
-        <Header title={d.match.title} back={tab ? `${base}${posH(query)}` : '/football'} />
+        <Header title={d.match.title} back={tab ? `${base}${posH(query)}` : '/football/matches'} />
         <Card class="match-head">
           <b>{fmtDate(d.match.starts_at)}</b> · {d.match.venue} <SampleBadge show={d.match.is_sample} />
           {d.position && <div>Позиция: <b>{d.position.title}</b>{d.assignment?.role && <> · Роль: <b>{ROLE_FB[d.assignment.role]}</b></>}</div>}

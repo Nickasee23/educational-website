@@ -1,10 +1,10 @@
-import { useState } from 'preact/hooks';
+import { useState, useEffect } from 'preact/hooks';
 import { api, downloadBlob } from '../api.js';
-import { Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, StatusBadge, toast, navigate, fmtDate, toEkbInput, fromEkbInput, ROLE_FB, DIFF } from '../ui.jsx';
+import { Icon, Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Empty, Badge, StatusBadge, toast, navigate, fmtDate, toEkbInput, fromEkbInput, ROLE_FB, DIFF } from '../ui.jsx';
 import { CrudTable, FormFields } from './AdminCore.jsx';
 import { QuestionBuilder, FrameCoverBtn } from './AdminMetro.jsx';
 import { ReportView } from './Football.jsx';
-import { AdminPerm, AdminForecast, AdminNotes, Handbook, MatchMetaBtn } from './FootballMore.jsx';
+import { AdminPerm, AdminForecast, AdminNotes, Handbook, MatchMetaBtn, LoyaltyPage } from './FootballMore.jsx';
 
 const SAMPLE = { key: 'is_sample', label: 'Пример', type: 'checkbox' };
 const AUD = (mOpts, pOpts) => ({ key: 'audience', label: 'Адресаты: матчи и позиции', type: 'audience', mOpts, pOpts });
@@ -22,11 +22,21 @@ export function AdminFootball({ tab = 'matches' }) {
   const positions = useAsync(() => api('/api/football/admin/positions?lite=1'), []);
   const mOpts = (matches.data?.items || []).map((m) => [m.id, `${m.title} (${fmtDate(m.starts_at, { dateStyle: 'short' })})`]);
   const pOpts = (positions.data?.items || []).map((p) => [p.id, p.title]);
-  const T = [['matches', 'Календарь'], ['positions', 'Позиции'], ['assignments', 'Назначения'], ['announcements', 'Информация'], ['lessons', 'Уроки'], ['videos', 'Видео'], ['faq', 'Вопросы и ответы'], ['questions', 'Банк вопросов'], ['tests', 'Тесты и отчёты'], ['perm', 'Постоянные позиции'], ['handbook', 'Справочник позиции'], ['forecast', 'Прогноз'], ['notes', 'Заметки тимлидеров'], ['loyalty', 'Лояльность']];
+  // T25: три раздела; адреса /admin/football/<вкладка> прежние (старые ссылки работают)
+  const G = [
+    { id: 'matches', title: 'Матчи для волонтёров', icon: 'stadium', color: '#1d4ed8', tabs: [['matches', 'Календарь матчей', 'Создайте матч: дата, время, команды. Затем — «Оформление»: соперник из списка, сбор, карта.'], ['positions', 'Позиции', 'Проверьте справочник позиций (вход, сектор, гейт…).'], ['assignments', 'Назначения на матч', 'Назначьте волонтёров на матч и позицию — им откроются материалы.'], ['announcements', 'Информация', 'Опубликуйте схемы, ДРО, важные сообщения для назначенных.'], ['lessons', 'Уроки', 'Уроки к матчу: текст, картинки, файлы.'], ['videos', 'Видео', 'Видео к матчу (файл или ссылка).'], ['faq', 'Вопросы и ответы', 'Частые вопросы волонтёров.'], ['questions', 'Банк вопросов', 'Вопросы для теста (автопроверка).'], ['tests', 'Тесты и отчёты', 'Соберите тест, проверьте ключи, опубликуйте; после матча — сводка и PDF.'], ['forecast', 'Таблица и прогноз', 'Таблица лиги загружается с Sports.ru сама; если нет — вставьте вручную.']] },
+    { id: 'loyalty', title: 'Система лояльности', icon: 'trophy', color: '#b45309', tabs: [['loyalty', 'Правила, реестр, рейтинг', 'Откройте правила волонтёрам, отмечайте посещения, начисляйте баллы.']] },
+    { id: 'leads', title: 'База данных тимлидеров', icon: 'users', color: '#047857', tabs: [['perm', 'Постоянные позиции', 'Закрепите тимлидеров и волонтёров за позициями — они будут подставляться на каждый матч.'], ['handbook', 'Справочник позиций', 'Скрипты, фото, карты, правила по позиции.'], ['notes', 'Заметки тимлидеров', 'Что учесть на следующем матче: разберите и отметьте «Учтено».']] },
+  ];
+  const grp = G.find((g) => g.tabs.some(([k]) => k === tab)) || G[0];
+  const cur = grp.tabs.find(([k]) => k === tab) || grp.tabs[0];
+  useEffect(() => { const el = document.querySelector('.tabs.steps .active'); el?.scrollIntoView?.({ block: 'nearest', inline: 'center' }); }, [tab]);
   return (
     <div class="container wide">
       <Header title="Футбол" back="/admin" />
-      <div class="tabs scroll">{T.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => navigate(`/admin/football/${k}`)}>{t}</button>)}</div>
+      <div class="fb-groups">{G.map((g) => <button key={g.id} class={`fb-group ${g.id === grp.id ? 'active' : ''}`} style={{ '--sc': g.color }} onClick={() => navigate(`/admin/football/${g.tabs[0][0]}`)}><span class="fb-sec-ic"><Icon name={g.icon} size={22} /></span><b>{g.title}</b></button>)}</div>
+      <div class="tabs scroll steps">{grp.tabs.map(([k, t], i) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => navigate(`/admin/football/${k}`)}>{grp.tabs.length > 1 ? <span class="step-n">{i + 1}</span> : null}{t}</button>)}</div>
+      <p class="fb-hint"><Icon name="bulb" size={18} /> <span>{grp.tabs.length > 1 && <b>Шаг {grp.tabs.indexOf(cur) + 1} из {grp.tabs.length}. </b>}{cur[2]}</span></p>
       {tab === 'matches' && <><CrudTable title="Матчи (время — по Екатеринбургу)" path="/api/football/admin/matches" onSaved={matches.reload} extraActions={(it) => <MatchMetaBtn match={it} onSaved={matches.reload} />}
         fields={[{ key: 'title', label: 'Название' }, { key: 'teams', label: 'Команды' }, { key: 'starts_at', label: 'Дата и время', type: 'datetime' }, { key: 'venue', label: 'Место' }, { key: 'hero_media_id', label: 'Фото Арены для главной матча', type: 'image', section: 'football' }, SAMPLE]} />
         <ImportMatches onDone={matches.reload} /></>}
@@ -36,7 +46,7 @@ export function AdminFootball({ tab = 'matches' }) {
       {tab === 'handbook' && <HandbookAdmin pOpts={pOpts} />}
       {tab === 'forecast' && <AdminForecast />}
       {tab === 'notes' && <AdminNotes />}
-      {tab === 'loyalty' && <p><a class="btn btn-primary" href="#/football/loyalty">Открыть систему лояльности</a></p>}
+      {tab === 'loyalty' && <LoyaltyPage embedded />}
       {tab === 'announcements' && <CrudTable title="Публикации «Информация» (без адресатов — остаётся черновиком)" path="/api/football/admin/announcements" newDefaults={{ status: 'draft', media_ids: [], links: [], audience: [] }} extraCols={AUD_COL}
         fields={[{ key: 'title', label: 'Заголовок' }, AUD(mOpts, pOpts), { key: 'body', label: 'Текст', type: 'markdown' },
           { key: 'media_ids_one', label: 'Файл (схема, ДРО…)', type: 'media', section: 'football' }, { key: 'links_text', label: 'Ссылки (по одной на строку)', type: 'textarea', rows: 2 }, STATUS, SAMPLE]}
