@@ -42,6 +42,7 @@ const nodes = () => import('./pages/Nodes.jsx');
 const mw = () => import('./pages/MetroWork.jsx');
 const amw = () => import('./pages/AdminMetroWork.jsx');
 const mt = () => import('./pages/MetroTests.jsx');
+const fbm = () => import('./pages/FootballMore.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
@@ -52,7 +53,7 @@ const ROUTES = [
   ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
   ['/metro/test/:id', L(mt, 'TestStart')], ['/admin/metro/tests', L(mt, 'AdminTests')], ['/admin/metro/test/:id', L(mt, 'AdminTestEditor')], ['/admin/feedback', L(mt, 'AdminFeedback')],
   ['/attempt/:id', L(att, 'AttemptPage')],
-  ['/football', L(fb, 'FootballHome')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
+  ['/football', L(fb, 'FootballHome')], ['/football/loyalty', L(fbm, 'LoyaltyPage')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
   ['/football/match/:id/lesson/:item', L(fb, 'LessonPage')], ['/football/match/:id/video/:item', L(fb, 'FbVideoPage')],
   ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
   ['/admin/metro', L(am, 'AdminMetro')], ['/admin/metro/doc/:id', L(am, 'AdminDoc')], ['/admin/questions/:section', L(am, 'AdminQuestions')], ['/admin/ai', L(ac, 'AdminAI')], ['/admin/results', L(am, 'AdminResults')],

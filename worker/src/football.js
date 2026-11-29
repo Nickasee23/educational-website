@@ -41,11 +41,12 @@ async function matchContext(c, matchId, positionId) {
   const u = c.get('user');
   const staff = isFootballStaff(u);
   const [mr, ar] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT id, title, teams, starts_at, venue, hero_media_id, is_sample FROM matches WHERE id=?').bind(matchId),
+    c.env.DB.prepare('SELECT id, title, teams, starts_at, venue, hero_media_id, is_sample, status, meta FROM matches WHERE id=?').bind(matchId),
     c.env.DB.prepare('SELECT id, match_id, position_id, role, starts_at, ends_at FROM assignments WHERE user_id=? AND match_id=?').bind(u.id, matchId),
   ]);
   const match = mr.results[0];
   if (!match) return { error: 'Матч не найден', status: 404 };
+  match.meta = J(match.meta, {});
   if (staff) return { match, staff: true, asg: positionId ? { match_id: matchId, position_id: positionId, role: 'admin' } : null };
   const now = nowIso();
   const list = ar.results;

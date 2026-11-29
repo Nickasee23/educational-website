@@ -4,11 +4,10 @@ import { useApp } from '../app.jsx';
 import { Tiles, SectionBg, navigate, Header, Card, Btn, useAsync, Loading, ErrorBox, Empty, Markdown, Badge, SampleBadge, VideoPlayer, fmtDate, toast, ROLE_FB, DIFF, MediaImg, Cover, VideoCover, Icon } from '../ui.jsx';
 import { NodeTiles } from './Nodes.jsx';
 import { HolidayScene } from '../lib/holiday.jsx';
+import { MatchLists, MatchWeather, TeamCard, Forecast, Ready, MyShift, Handbook } from './FootballMore.jsx';
 
 export function FootballHome() {
   const { settings } = useApp();
-  const r = useAsync(() => api('/api/football/my'), []);
-  const label = { active: ['Идёт', 'green'], upcoming: ['Скоро', 'blue'], finished: ['Завершено', 'gray'] };
   return (
     <div class="section-page">
       <SectionBg url={settings.image_urls?.football_bg} mobileUrl={settings.image_urls?.football_bg_mobile} />
@@ -16,23 +15,8 @@ export function FootballHome() {
         <Header title="Екатеринбург Арена" back="/" />
         <HolidayScene settings={settings} section="football" />
         <NodeTiles parent="football" />
-        {r.loading ? <Loading /> : <ErrorBox error={r.error} />}
-        {r.data && <>
-          <h3 class="on-bg">Мои назначения</h3>
-          <div class="list">
-            {r.data.assignments.map((a) => (
-              <a class={`list-item glass-card ${a.state === 'active' ? '' : 'dim'}`} key={a.id} href={a.state === 'active' ? `#/football/match/${a.match_id}?pos=${a.position_id}` : undefined} onClick={(e) => { if (a.state !== 'active') { e.preventDefault(); toast(a.state === 'upcoming' ? `Материалы откроются ${fmtDate(a.starts_at)} (Екб)` : 'Назначение завершено. Результаты — в личном кабинете.', 'info'); } }}>
-                <span class="grow"><b>{a.match_title}</b> <SampleBadge show={a.is_sample} /><br /><span class="muted">{fmtDate(a.match_starts_at)} · {a.position_title} · {ROLE_FB[a.role]}</span></span>
-                <Badge tone={label[a.state][1]}>{label[a.state][0]}</Badge>
-              </a>
-            ))}
-            {!r.data.assignments.length && <Empty>Назначений пока нет</Empty>}
-          </div>
-          {r.data.staff && <>
-            <h3 class="on-bg">Все матчи (администратор)</h3>
-            <div class="list">{r.data.staff_matches.map((m) => <a class="list-item glass-card" key={m.id} href={`#/football/match/${m.id}`}><span class="grow"><b>{m.title}</b> <SampleBadge show={m.is_sample} /><br /><span class="muted">{fmtDate(m.starts_at)} · {m.venue}</span></span></a>)}</div>
-          </>}
-        </>}
+        <MatchLists />
+        <p><a class="btn btn-secondary" href="#/football/loyalty"><Icon name="star" size={18} /> Система лояльности</a></p>
       </div>
     </div>
   );
@@ -49,7 +33,14 @@ export function MatchPage({ id, tab }) {
   const d = r.data;
   const base = `/football/match/${id}`;
   const go = (t) => navigate(`${base}/${t}${posH(query)}`);
-  const tiles = (settings.tiles?.football || []).filter((t) => t.id !== 'results' || d.supervisor);
+  // плитки матча (A47): общие из «Оформления» + новые (прогноз, справочник, моя смена, готовность); владелец меняет подписи/порядок/видимость в «Оформлении матча»
+  const lead = d.supervisor || ['teamlead', 'supervisor', 'manager'].includes(d.assignment?.role);
+  const EXTRA = [{ id: 'forecast', title: 'Прогноз', icon: 'chart' }, { id: 'handbook', title: 'Справочник позиции', icon: 'book' }, { id: 'myshift', title: 'Моя смена на Арене', icon: 'pin' }, { id: 'ready', title: 'Готовность', icon: 'check' }];
+  const mt = d.match.meta?.tiles || {};
+  const tiles = [...(settings.tiles?.football || []), ...EXTRA.filter((x) => !(settings.tiles?.football || []).some((t) => t.id === x.id))]
+    .filter((t) => (t.id !== 'results' || d.supervisor) && (t.id !== 'ready' || lead) && mt[t.id]?.hidden !== true)
+    .map((t, i) => ({ ...t, title: mt[t.id]?.title || t.title, _s: mt[t.id]?.sort ?? i, ...(mt[t.id]?.accent ? { icon_bg: mt[t.id].accent } : {}) }))
+    .sort((a, b) => a._s - b._s);
   const hero = d.match.hero_media_id;
   return (
     <div class="section-page">
@@ -61,6 +52,8 @@ export function MatchPage({ id, tab }) {
           {d.position && <div>Позиция: <b>{d.position.title}</b>{d.assignment?.role && <> · Роль: <b>{ROLE_FB[d.assignment.role]}</b></>}</div>}
           {d.assignment?.ends_at && <div class="muted small">Доступ до {fmtDate(d.assignment.ends_at)} (Екб)</div>}
         </Card>
+        {!tab && <MatchWeather id={id} />}
+        {!tab && !d.staff && <TeamCard id={id} />}
         {!tab && <Tiles tiles={tiles} layout={settings.site?.tile_layout} size={settings.site?.tile_size} onOpen={(t) => go(t.id)} />}
         {tab === 'info' && <Info items={d.announcements} />}
         {tab === 'lessons' && (d.lessons.length ? <div class="lesson-list">{d.lessons.map((l) => (
@@ -70,6 +63,10 @@ export function MatchPage({ id, tab }) {
         {tab === 'tests' && <Tests tests={d.tests} />}
         {tab === 'faq' && (d.faq.length ? d.faq.map((f) => <details class="card faq" key={f.id}><summary>{f.question}</summary><p>{f.answer}</p></details>) : <Empty>Вопросов пока нет</Empty>)}
         {tab === 'results' && d.supervisor && <Results tests={d.tests} positionId={query.pos} />}
+        {tab === 'forecast' && <Forecast id={id} />}
+        {tab === 'handbook' && <Handbook matchId={Number(id)} pos={Number(query.pos) || d.position?.id || null} />}
+        {tab === 'myshift' && <MyShift id={id} />}
+        {tab === 'ready' && <Ready id={id} pos={Number(query.pos) || null} />}
       </div>
     </div>
   );
