@@ -48,11 +48,13 @@ export function AdminDesign() {
     <div class="container wide design">
       <Header title="Оформление" back="/admin" right={<Btn onClick={saveAll} disabled={!dirty || busy}>{busy ? 'Публикую…' : 'Сохранить и опубликовать'}</Btn>} />
       {dirty && <p class="muted small">Есть несохранённые изменения. Справа — предпросмотр; после сохранения изменения сразу видны всем.</p>}
-      <div class="tabs scroll">{TABS.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}<button onClick={() => navigate('/admin/holidays')}>Праздничные темы →</button></div>
+      <div class="tabs scroll">{TABS.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}<button onClick={() => navigate('/admin/site')}>Главная, вход, значок, видеообои →</button><button onClick={() => navigate('/admin/holidays')}>Праздничные темы →</button></div>
       <div class="design-grid">
         <div>
           {tab === 'theme' && <Card>
-            <FormFields value={S} onChange={setSite} fields={[{ key: 'title', label: 'Название сайта' }, { key: 'subtitle', label: 'Подзаголовок' }]} />
+            <FormFields value={S} onChange={setSite} fields={[{ key: 'title', label: 'Название сайта' }]} />
+            <Field label="Подсветка карточек и плиток (наведение, фокус, нажатие)"><select value={S.glow || 'normal'} onChange={(e) => set({ glow: e.target.value })}>{[['off', 'Выключена'], ['low', 'Слабая'], ['normal', 'Обычная'], ['high', 'Сильная'], ['static', 'Статическая (без движения)']].map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+            <label class="color-pick"><input type="color" value={S.glow_color || '#e3b341'} onInput={(e) => set({ glow_color: e.target.value })} /><span>Цвет подсветки (в праздничной теме берётся цвет темы)</span></label>
             <Field label="Шрифт"><select value={S.font} onChange={(e) => set({ font: e.target.value })}>{Object.entries(FONTS).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></Field>
             <Field label={`Размер заголовков: ${Math.round(S.heading_scale * 100)}%`}><input type="range" min="0.8" max="1.4" step="0.05" value={S.heading_scale} onInput={(e) => set({ heading_scale: Number(e.target.value) })} /></Field>
             <div class="color-grid">
@@ -124,7 +126,7 @@ export function AdminDesign() {
           <div class="row"><b class="grow">Предпросмотр</b>
             <div class="seg"><button class={device === 'phone' ? 'active' : ''} onClick={() => setDevice('phone')} aria-label="Телефон"><Icon name="phone" size={16} /></button><button class={device === 'desktop' ? 'active' : ''} onClick={() => setDevice('desktop')} aria-label="Компьютер"><Icon name="monitor" size={16} /></button></div></div>
           <div class={device === 'phone' ? 'phone' : 'desktop'} style={themeVars(S)} data-tiles={S.tile_size}>
-            {tab === 'login' ? <div class="prev-login"><LoginBackdrop site={S} urls={settings.image_urls || {}} preview /><div class="prev-login-card glass"><b>{S.title || 'Учебный центр'}</b><div class="small">{S.subtitle}</div><div class="fake-input" /><div class="fake-input" /><span class="btn">Войти</span></div><div class="login-author">{S.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div></div>
+            {tab === 'login' ? <div class="prev-login"><LoginBackdrop site={S} urls={settings.image_urls || {}} preview /><div class="prev-login-card glass"><b>{S.title || 'Учебный центр'}</b><div class="fake-input" /><div class="fake-input" /><span class="btn">Войти</span></div><div class="login-author">{S.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div></div>
               : <div class="prev-page">
                 <div class="prev-head" style={{ background: 'var(--header)' }}>{S.title || 'Учебный центр'}</div>
                 <h2 class="prev-h">{tab === 'tiles' ? SECT[sect] : 'Метрополитен'}</h2>

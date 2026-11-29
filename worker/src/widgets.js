@@ -1,6 +1,5 @@
 // Внешние данные для виджетов (погода, новости, футбольная статистика).
-// Кэш — в Cache API Cloudflare (caches.default): не тратит лимит записей KV (1 000/сутки) и D1.
-// Хранятся две копии: свежая (TTL) и резервная (в 12 раз дольше) — при сбое источника отдаём резервную с пометкой давности.
+// Кэш — память изолята + KV с TTL (записи только при обновлении источника). При сбое источника отдаём прежние данные с пометкой давности.
 // Вход и разделы сайта от этих запросов не зависят: клиент запрашивает виджеты отдельно и при ошибке просто скрывает блок.
 import { Hono } from 'hono';
 import { requireAuth } from './auth.js';
@@ -10,23 +9,30 @@ import { J } from './util.js';
 export const EKB = { lat: 56.8389, lon: 60.6057 };
 const UA = { 'User-Agent': 'UchebnyCentr/1.0 (+https://nickasee23.github.io/educational-website/)' };
 
+const MEM = new Map(); // L1: память изолята
+/**
+ * Внешние данные с кэшем: L1 память изолята → KV (одна запись на обновление, TTL ×12 как резервная копия).
+ * На workers.dev Cache API не сохраняет данные, поэтому общим уровнем служит KV: погода ~48 записей/сутки,
+ * новости ~4, футбольная статистика ~10 — далеко от лимита 1 000 записей KV в сутки.
+ */
 export async function edgeJson(c, key, ttl, producer) {
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const fresh = new Request(`https://edge.invalid/f/${encodeURIComponent(key)}`), backup = new Request(`https://edge.invalid/b/${encodeURIComponent(key)}`);
-  if (cache) { try { const r = await cache.match(fresh); if (r) return { ...(await r.json()), cache: 'hit' }; } catch {} }
+  const now = Date.now();
+  const m = MEM.get(key);
+  if (m && now - m.t < ttl * 1000) return { data: m.data, fetched_at: new Date(m.t).toISOString(), cache: 'mem' };
+  let kv = null;
+  try { kv = await c.env.KV.get('ext:' + key, 'json'); } catch {}
+  if (kv && now - Date.parse(kv.fetched_at) < ttl * 1000) { MEM.set(key, { data: kv.data, t: Date.parse(kv.fetched_at) }); return { ...kv, cache: 'kv' }; }
   try {
     const data = await producer();
-    const body = JSON.stringify({ data, fetched_at: new Date().toISOString() });
-    if (cache) {
-      const p = Promise.all([
-        cache.put(fresh, new Response(body, { headers: { 'Cache-Control': `max-age=${ttl}`, 'Content-Type': 'application/json' } })),
-        cache.put(backup, new Response(body, { headers: { 'Cache-Control': `max-age=${ttl * 12}`, 'Content-Type': 'application/json' } })),
-      ]).catch(() => {});
-      try { c.executionCtx.waitUntil(p); } catch { await p; }
-    }
-    return { data, fetched_at: JSON.parse(body).fetched_at, cache: 'miss' };
+    const rec = { data, fetched_at: new Date().toISOString() };
+    MEM.set(key, { data, t: now });
+    if (MEM.size > 200) MEM.delete(MEM.keys().next().value);
+    const p = c.env.KV.put('ext:' + key, JSON.stringify(rec), { expirationTtl: Math.max(120, ttl * 12) }).catch(() => {});
+    try { c.executionCtx.waitUntil(p); } catch { await p; }
+    return { ...rec, cache: 'miss' };
   } catch (e) {
-    if (cache) { try { const r = await cache.match(backup); if (r) return { ...(await r.json()), stale: true, error: String(e.message || e) }; } catch {} }
+    const old = kv || (m && { data: m.data, fetched_at: new Date(m.t).toISOString() });
+    if (old) return { ...old, stale: true, error: String(e.message || e) };
     return { data: null, error: String(e.message || e), stale: true };
   }
 }
