@@ -13,12 +13,13 @@ const WRITES = !!args.writes;
 if (WRITES && !/localhost|127\.0\.0\.1/.test(API) && !args.yes) { console.error('--writes против удалённого API расходует квоту записей D1. Добавьте --yes, если это осознанно.'); process.exit(2); }
 const call = async (path, { token, method = 'GET', body, etag } = {}) => {
   const t0 = performance.now();
-  const r = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(etag ? { 'If-None-Match': etag } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(API + path, { method, headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(etag ? { 'If-None-Match': etag } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {}
   if (r.status >= 500 && (globalThis.__e = (globalThis.__e || 0) + 1) <= 3) console.log('ERR', path.slice(0, 40), r.status, text.slice(0, 200).replace(/\s+/g, ' '));
   return { status: r.status, ms: performance.now() - t0, q: Number(r.headers.get('x-d1-queries') ?? NaN), trips: Number(r.headers.get('x-d1-trips') ?? NaN), j, etag: r.headers.get('etag'), bytes: text.length };
 };
-const owner = await call('/api/auth/login', { method: 'POST', body: { login: process.env.IMPORT_LOGIN, password: process.env.IMPORT_PASSWORD } });
+// OWNER_TOKEN — готовый токен владельца (локально), иначе вход по IMPORT_LOGIN/IMPORT_PASSWORD
+const owner = process.env.OWNER_TOKEN ? { j: { token: process.env.OWNER_TOKEN } } : await call('/api/auth/login', { method: 'POST', body: { login: process.env.IMPORT_LOGIN, password: process.env.IMPORT_PASSWORD } });
 if (!owner.j?.token) { console.error('Вход владельца не удался'); process.exit(1); }
 const ot = owner.j.token;
 const roles = (await call('/api/admin/roles', { token: ot })).j.roles;
@@ -49,6 +50,12 @@ const scenarios = [
   ['GET /metro/tickets', (u) => call('/api/metro/tickets', u)],
   ['GET /metro/groups', (u) => call('/api/metro/groups', u)],
   ['GET /tests/my', (u) => call('/api/tests/my', u)],
+  // t22
+  ['GET /home/search', (u) => call(`/api/home/search?q=${encodeURIComponent(pick(['35П', 'пожар', 'давление', 'где сбор', 'тормоз']))}`, u)],
+  ['GET /home/action', (u) => call('/api/home/action', u)],
+  ['GET /metro/tests (каталог)', (u) => call('/api/metro/tests', u)],
+  ['GET /tests/mistakes', (u) => call('/api/tests/mistakes', u)],
+  ['GET /feedback/mine', (u) => call('/api/feedback/mine', u)],
   ['POST /tests/start+submit (20 вопр.)', async (u) => {
     const s = await call('/api/tests/start', { ...u, method: 'POST', body: { kind: 'doc', doc_id: pick(pubDocs).id, count: 20 } });
     rec('  └ POST /tests/start', s);
@@ -76,4 +83,4 @@ console.log('\n| Страница | n | p50 мс | p95 мс | max мс | оши�
 for (const r of rows) console.log(`| ${r.name} | ${r.n} | ${r.p50} | ${r.p95} | ${r.max} | ${r.err} | ${r.codes} | ${r.d1} | ${r.kb} |`);
 const all = Object.values(stats).flat();
 console.log(`\nвсего запросов: ${all.length}, за ${(total / 1000).toFixed(1)} с (${(all.length / (total / 1000)).toFixed(1)} запр/с), ошибок: ${all.filter((r) => r.status === 0 || r.status >= 400).length}`);
-if (!args.keep) { const list = (await call('/api/admin/users?q=lt_user_&limit=100', { token: ot })).j.users; for (const x of list.filter((x) => x.login.startsWith('lt_user_'))) await call(`/api/admin/users/${x.id}`, { token: ot, method: 'PUT', body: { ...x, active: false, roles: x.roles.map((r) => ({ role_id: r.role_id })) } }); console.log('тестовые пользователи отключены'); }
+if (!args.keep) { const list = (await call('/api/admin/users?q=lt_user_&limit=100', { token: ot })).j.users || []; let del = 0; for (const x of list.filter((x) => x.login.startsWith('lt_user_'))) { const r = await call(`/api/admin/users/${x.id}`, { token: ot, method: 'DELETE' }); if (r.status === 200) del++; } console.log(`временных пользователей удалено: ${del}`); }

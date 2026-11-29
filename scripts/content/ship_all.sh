@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Выкладка t18 + t19 одним заходом:
-#   тесты → сборка → выгрузка прода (только чтение) и сухой прогон записей → миграции → контент t18, t19
+# Выкладка (t22: миграции 0007_t22 + 0008_t22_indexes, контент t22_samples.sql — только «Пример», is_sample=1):
+#   тесты → сборка → выгрузка прода (только чтение) и сухой прогон записей → миграции → контент
 #   → деплой воркера → сброс версии кэша → проверка API → push → ожидание GitHub Pages.
 # Запуск (после 00:00 UTC, когда сброшен дневной лимит записи D1):  bash scripts/content/ship_all.sh
 # Токены только из окружения: Cloudflare — $CLOUDFLARE_API_TOKEN или $GH_TOKEN, GitHub — $GITHUB_PUSH_TOKEN.
 # Токены не печатаются и никуда не сохраняются (set -x не используется).
-# Переменные: SKIP_DRYRUN=1 — пропустить сухой прогон (не рекомендуется); DRY=1 — остановиться после сухого прогона.
+# Переменные: SKIP_DRYRUN=1 — пропустить сухой прогон (не рекомендуется); DRY=1 — остановиться после сухого прогона;
+#   CONTENT="a.sql b.sql" — файлы контента из scripts/content (по умолчанию t22_samples.sql; t18/t19 уже на проде).
+CONTENT="${CONTENT:-t22_samples.sql}"
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 API="https://aged-fog-8d3d.nickase4.workers.dev"
@@ -42,7 +44,8 @@ if [ "${SKIP_DRYRUN:-}" != 1 ]; then
   mkdir -p "$DUMPDIR" && chmod 700 "$DUMPDIR"
   DUMP="$DUMPDIR/prod-$(date +%Y%m%d-%H%M).sql"
   w d1 export uchebny-centr --remote --output "$DUMP" >/dev/null && chmod 600 "$DUMP"   # только чтение; в выгрузке данные пользователей — вне репозитория
-  python3 ../scripts/dryrun-writes.py --dump "$DUMP" --budget "$BUDGET" ../scripts/content/t18_content.sql ../scripts/content/t19_content.sql \
+  FILES=(); for f in $CONTENT; do FILES+=("../scripts/content/$f"); done
+  python3 ../scripts/dryrun-writes.py --dump "$DUMP" --budget "$BUDGET" "${FILES[@]}" \
     || { echo "СТОП: ожидаемая запись больше бюджета ($BUDGET строк). Дождитесь сброса лимита в 00:00 UTC."; exit 1; }
 fi
 [ "${DRY:-}" = 1 ] && { echo "DRY=1 — дальше не идём"; exit 0; }
@@ -50,9 +53,8 @@ fi
 step "3. Миграции (удалённо)"
 w d1 migrations apply uchebny-centr --remote
 
-step "4. Контент t18, t19 (пишутся только изменения)"
-w d1 execute uchebny-centr --remote --file=../scripts/content/t18_content.sql --yes
-w d1 execute uchebny-centr --remote --file=../scripts/content/t19_content.sql --yes
+step "4. Контент ($CONTENT; пишутся только изменения)"
+for f in $CONTENT; do w d1 execute uchebny-centr --remote --file="../scripts/content/$f" --yes; done
 
 step "5. Деплой воркера"
 w deploy
@@ -62,7 +64,9 @@ w kv key put cv "ship$(date +%s)" --binding KV --remote >/dev/null && echo "ве
 step "6. Проверка API"
 for i in 1 2 3 4 5 6; do code="$(curl -s -o /dev/null -w '%{http_code}' "$API/api/settings")"; [ "$code" = 200 ] && break; sleep 5; done
 echo "GET /api/settings → $code"; [ "$code" = 200 ] || { echo "API не отвечает — push не выполняем"; exit 1; }
-code="$(curl -s -o /dev/null -w '%{http_code}' "$API/api/metro/review")"; echo "GET /api/metro/review без входа → $code (ожидается 401)"
+for pth in /api/metro/review /api/football/x/matches /api/home/search?q=test /api/metro/tests; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' "$API$pth")"; echo "GET $pth без входа → $code (ожидается 401)"
+done
 
 step "7. Push в GitHub"
 cd "$ROOT"
