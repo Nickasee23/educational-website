@@ -21,12 +21,12 @@ export async function loadUser(env, uid) {
     const now = nowIso();
     const [ur, rr, pr, ar] = await env.DB.batch([
       env.DB.prepare(`SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password,
-        first_name, position, org, city, about, avatar_media_id FROM users WHERE id=?`).bind(uid),
+        first_name, position, org, city, about, avatar_media_id, prefs FROM users WHERE id=?`).bind(uid),
       env.DB.prepare(`SELECT r.id, r.section, r.code, r.title, ur.expires_at FROM user_roles ur JOIN roles r ON r.id=ur.role_id
         WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
       env.DB.prepare(`SELECT DISTINCT rp.perm FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
         WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
-      env.DB.prepare('SELECT COUNT(*) n FROM assignments WHERE user_id=?').bind(uid),
+      env.DB.prepare("SELECT (SELECT COUNT(*) FROM assignments WHERE user_id=?1) + (SELECT COUNT(*) FROM fb_perm WHERE user_id=?1 AND (ends_on IS NULL OR ends_on >= substr(?2,1,10))) n").bind(uid, now),
     ]);
     raw = { u: ur.results[0] || null, roles: rr.results, perms: pr.results.map((r) => r.perm), asg: ar.results[0]?.n || 0, exp: Date.now() + USER_TTL_MS };
     if (userMemo.size > 500) userMemo.clear();
@@ -88,6 +88,7 @@ export const publicUser = (u) => ({
   id: u.id, login: u.login, phone: u.phone, email: u.email, full_name: u.full_name, is_owner: !!u.is_owner,
   must_change_password: !!u.must_change_password,
   first_name: u.first_name, position: u.position, org: u.org, city: u.city, about: u.about, birth_date: u.birth_date, avatar_media_id: u.avatar_media_id,
+  prefs: (() => { try { return JSON.parse(u.prefs || '{}'); } catch { return {}; } })(),
   roles: u.roles.map((r) => ({ id: r.id, section: r.section, code: r.code, title: r.title, expires_at: r.expires_at })), perms: [...u.perms], sections: [...u.sections],
 });
 
@@ -195,6 +196,16 @@ const PROFILE_FIELDS = { full_name: 120, first_name: 60, position: 120, org: 160
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 authRoutes.get('/profile', requireAuth(), (c) => c.json({ user: publicUser(c.get('user')) }));
+// Личное оформление: тема, размер текста, декор — хранится в аккаунте; запись только при изменении
+authRoutes.put('/prefs', requireAuth(), async (c) => {
+  const u = c.get('user'); const b = await c.req.json().catch(() => ({}));
+  const ok = { theme: ['light', 'dark', 'contrast', 'calm'], text: ['s', 'm', 'l', 'xl'], decor: ['off', 'low', 'normal', 'high'], motion: ['on', 'off'] };
+  const prefs = {}; for (const [k, vals] of Object.entries(ok)) if (vals.includes(b[k])) prefs[k] = b[k];
+  const v = JSON.stringify(prefs);
+  await c.env.DB.prepare('UPDATE users SET prefs=? WHERE id=? AND prefs IS NOT ?').bind(v, u.id, v).run();
+  forgetUser(u.id);
+  return c.json({ prefs });
+});
 
 authRoutes.put('/profile', requireAuth(), async (c) => {
   const u = c.get('user');

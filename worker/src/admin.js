@@ -29,9 +29,16 @@ export const PERMISSIONS = {
 // ===== публичные настройки (нужны до входа: название, фон экрана входа) =====
 export const settingsPublic = new Hono();
 // Источники фото (photo_credits) обычным пользователям не показываются: они есть только в админке (GET /api/admin/settings) и в данных.
-settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; return s; }), { maxAge: 30 }));
+settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; for (const k of PRIVATE_KEYS) delete s[k]; return s; }), { maxAge: 30 }));
 
-export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library', 'holidays', 'review'];
+export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library', 'holidays', 'review',
+  'home', 'texts', 'favicon', 'search', 'pay', 'work_calendar', 'shift_types', 'forecast', 'loyalty', 'fb_tabs', 'wallpapers', 'nav'];
+// закрытые ключи: не отдаются в публичных настройках (у них свои эндпоинты с проверкой прав)
+export const PRIVATE_KEYS = ['pay', 'loyalty', 'photo_library'];
+// поля с медиа в новых настройках: *_media_id → *_url (публичные ссылки)
+const MEDIA_KEYS = ['home', 'favicon', 'wallpapers', 'nav'];
+const mediaFieldIds = (v, out = []) => { if (Array.isArray(v)) v.forEach((x) => mediaFieldIds(x, out)); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/(^|_)media_id$/.test(k) && Number(x) > 0) out.push(Number(x)); else if (x && typeof x === 'object') mediaFieldIds(x, out); } return out; };
+const mediaFieldUrls = (v, url) => { if (Array.isArray(v)) v.forEach((x) => mediaFieldUrls(x, url)); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/(^|_)media_id$/.test(k)) v[k.replace(/media_id$/, 'url')] = url(x); else if (x && typeof x === 'object') mediaFieldUrls(x, url); } };
 export async function readSettings(c) {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all();
   const s = Object.fromEntries(results.map((r) => [r.key, J(r.value, {})]));
@@ -40,7 +47,7 @@ export async function readSettings(c) {
   const blocks = s.metro_blocks.filter((b) => b && b.enabled !== false);
   const hol = Array.isArray(s.holidays?.themes) ? s.holidays.themes : [];
   const ids = [...Object.values(s.images || {}), ...Object.values(s.tiles || {}).flat().map((t) => t.image), ...s.metro_blocks.map((b) => b.media_id),
-    ...hol.flatMap((t) => Object.values(t.images || {}))].filter((x) => Number(x) > 0).map(Number);
+    ...hol.flatMap((t) => Object.values(t.images || {})), ...hol.flatMap((t) => mediaFieldIds(t)), ...MEDIA_KEYS.flatMap((k) => mediaFieldIds(s[k] || {}))].filter((x) => Number(x) > 0).map(Number);
   const rows = new Map();
   if (ids.length) {
     const { results: ms } = await c.env.DB.prepare('SELECT id, storage_key, visibility FROM media WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...new Set(ids)])).all();
@@ -51,7 +58,8 @@ export async function readSettings(c) {
   for (const group of Object.values(s.tiles || {})) if (Array.isArray(group)) for (const t of group) t.image_url = url(t.image);
   s.metro_blocks = s.metro_blocks.map((b) => ({ ...b, media_url: url(b.media_id) }));
   s.metro_blocks_active = blocks.length;
-  for (const th of hol) th.image_urls = Object.fromEntries(Object.entries(th.images || {}).map(([k, v]) => [k, url(v)]));
+  for (const th of hol) { th.image_urls = Object.fromEntries(Object.entries(th.images || {}).map(([k, v]) => [k, url(v)])); mediaFieldUrls(th, url); }
+  for (const k of MEDIA_KEYS) if (s[k]) mediaFieldUrls(s[k], url);
   delete s.photo_library;
   return s;
 }
@@ -72,8 +80,31 @@ adminRoutes.put('/settings/:key', requirePerm('admin.design'), async (c) => {
   const value = await c.req.json();
   if (key === 'holidays') { const err = holidayConflicts(value); if (err) return c.json({ error: err }, 400); }
   if (key === 'images' || key === 'tiles' || key === 'metro_blocks' || key === 'holidays') await makeReferencedPublic(c.env, key === 'holidays' ? (value.themes || []).map((t) => t.images || {}) : value);
-  await c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value IS NOT excluded.value').bind(key, JSON.stringify(value)).run();
+  if (MEDIA_KEYS.includes(key) || key === 'holidays') { const ids = mediaFieldIds(value); if (ids.length) await makeReferencedPublic(c.env, ids); }
+  await saveSetting(c, key, value);
   return c.json(await readSettings(c)); // свежие данные в ответ владельцу; версия контента поднимется после ответа (cache.js)
+});
+
+/** Запись настройки с историей: прежнее значение уходит в settings_history (хранится 10 последних версий). Пишется только при изменении. */
+export async function saveSetting(c, key, value) {
+  const v = JSON.stringify(value), uid = c.get('user')?.id || null;
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO settings_history (key, value, saved_by) SELECT key, value, ? FROM settings WHERE key=? AND value IS NOT ?').bind(uid, key, v),
+    c.env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value IS NOT excluded.value').bind(key, v),
+    c.env.DB.prepare('DELETE FROM settings_history WHERE key=? AND id <= (SELECT id FROM settings_history WHERE key=? ORDER BY id DESC LIMIT 1 OFFSET 10)').bind(key, key),
+  ]);
+}
+adminRoutes.get('/settings/:key/history', requirePerm('admin.design'), async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT h.id, h.saved_at, u.full_name saved_by_name, length(h.value) size FROM settings_history h LEFT JOIN users u ON u.id=h.saved_by WHERE h.key=? ORDER BY h.id DESC LIMIT 10').bind(c.req.param('key')).all();
+  return c.json({ items: results });
+});
+adminRoutes.post('/settings/:key/restore/:id', requirePerm('admin.design'), async (c) => {
+  const key = c.req.param('key');
+  if (!SETTING_KEYS.includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
+  const h = await c.env.DB.prepare('SELECT value FROM settings_history WHERE id=? AND key=?').bind(Number(c.req.param('id')), key).first();
+  if (!h) return c.json({ error: 'Версия не найдена' }, 404);
+  await saveSetting(c, key, J(h.value, {}));
+  return c.json(await readSettings(c));
 });
 
 adminRoutes.post('/cache/bump', requirePerm('admin.design', 'admin.users', 'metro.edit', 'football.edit'), async (c) => c.json({ version: await bumpVersion(c.env) }));
