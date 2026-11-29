@@ -12,6 +12,8 @@ import { aiRoutes } from './ai.js';
 import { widgetRoutes } from './widgets.js';
 import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { metroWork, metroWorkAdmin } from './metrowork.js';
+import { metroTestsAdmin, metroTestsPublic } from './metrotests.js';
+import { homeRoutes, feedbackRoutes } from './home.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 
@@ -41,6 +43,8 @@ app.route('/api/nodes', nodeRoutes);
 app.route('/api/media', mediaRoutes);
 app.route('/api/metro/admin/work', metroWorkAdmin); // до metroRoutes: свои проверки прав (pay.view без раздела метро)
 app.route('/api/metro/work', metroWork);
+app.route('/api/metro/admin/tests', metroTestsAdmin);
+app.route('/api/metro/tests', metroTestsPublic);
 app.route('/api/metro', metroRoutes);
 app.route('/api/football', footballRoutes);
 app.route('/api/questions', questionRoutes);
@@ -48,6 +52,8 @@ app.route('/api/tests', testingRoutes);
 app.route('/api/reports', reportRoutes);
 app.route('/api/ai', aiRoutes);
 app.route('/api/ext', widgetRoutes);
+app.route('/api/home', homeRoutes);
+app.route('/api/feedback', feedbackRoutes);
 
 app.onError((err, c) => {
   console.error(err);

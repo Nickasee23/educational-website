@@ -91,7 +91,7 @@ export function AdminQuestions({ section }) {
   );
 }
 
-const TYPES = { single: 'Один вариант', multi: 'Несколько вариантов', text: 'Слово / пропуск', blanks: 'Несколько пропусков', fragment: 'Найти фрагмент в тексте', number: 'Число', slider: 'Ползунок', order: 'Последовательность', point: 'Точка на фото / схеме', essay: 'Развёрнутый ответ / кейс', case_map: 'Практический кейс с картой' };
+const TYPES = { single: 'Один вариант', multi: 'Несколько вариантов', text: 'Слово / пропуск', blanks: 'Несколько пропусков', fragment: 'Найти фрагмент в тексте', number: 'Число', slider: 'Ползунок', order: 'Последовательность', match: 'Сопоставление пар', point: 'Точка на фото / схеме', essay: 'Развёрнутый ответ / кейс', case_map: 'Практический кейс с картой' };
 
 /** Общий конструктор вопросов для метро и футбола */
 export function QuestionBuilder({ section, filter = {}, docOptions = [] }) {
@@ -192,12 +192,16 @@ export function QuestionEditor({ q, onChange, docOptions }) {
         <div class="row wrap"><Field label="Источник (документ, часть, пункт)"><input value={q.source_ref || ''} onInput={(e) => onChange({ ...q, source_ref: e.target.value })} /></Field><Field label="Тема"><input value={q.topic || ''} onInput={(e) => onChange({ ...q, topic: e.target.value })} /></Field></div>
         {(t === 'single' || t === 'multi') && <>
           <b>Варианты</b> <span class="muted small">(отметьте правильные)</span>
-          {(b.options || []).map((o, i) => (
-            <div class="row" key={i}>
-              <input type={t === 'single' ? 'radio' : 'checkbox'} checked={t === 'single' ? b.correct === i : (b.correct || []).includes(i)} onChange={(e) => setB({ correct: t === 'single' ? i : e.target.checked ? [...(b.correct || []), i] : (b.correct || []).filter((x) => x !== i) })} />
-              <input class="grow" value={o} onInput={(e) => { const x = [...b.options]; x[i] = e.target.value; setB({ options: x }); }} />
-              <button class="icon-btn" onClick={() => setB({ options: b.options.filter((_, j) => j !== i), correct: t === 'single' ? 0 : [] })}>✕</button>
-            </div>))}
+          {(b.options || []).map((o, i) => {
+            const isObj = o && typeof o === 'object', txt = isObj ? o.text || '' : o, mid = isObj ? o.media_id || null : null;
+            const setO = (patch) => { const x = [...b.options]; const cur = { text: txt, media_id: mid, ...patch }; x[i] = cur.media_id ? cur : cur.text; setB({ options: x }); };
+            return (
+            <div class="opt-ed" key={i}><div class="row">
+              <input type={t === 'single' ? 'radio' : 'checkbox'} aria-label="Правильный" checked={t === 'single' ? b.correct === i : (b.correct || []).includes(i)} onChange={(e) => setB({ correct: t === 'single' ? i : e.target.checked ? [...(b.correct || []), i] : (b.correct || []).filter((x) => x !== i) })} />
+              <input class="grow" value={txt} onInput={(e) => setO({ text: e.target.value })} placeholder={mid ? 'подпись к изображению (необязательно)' : ''} />
+              <button class="icon-btn" aria-label="Удалить вариант" onClick={() => setB({ options: b.options.filter((_, j) => j !== i), correct: t === 'single' ? 0 : [] })}>✕</button></div>
+              <details class="small"><summary>{mid ? 'Изображение варианта' : '+ изображение к варианту'}</summary><ImagePicker label="Изображение" section={q.section || 'metro'} value={mid} onChange={(id) => setO({ media_id: id || null })} /></details>
+            </div>); })}
           <Btn kind="ghost" onClick={() => setB({ options: [...(b.options || []), ''] })}>+ вариант</Btn>
           {t === 'multi' && <label><input type="checkbox" checked={!!b.partial} onChange={(e) => setB({ partial: e.target.checked })} /> частичные баллы</label>}
         </>}
@@ -221,6 +225,18 @@ export function QuestionEditor({ q, onChange, docOptions }) {
           {['min', 'max', 'step', 'value'].map((k) => <Field key={k} label={{ min: 'Мин', max: 'Макс', step: 'Шаг', value: 'Верное значение' }[k]}><input type="number" value={b[k] ?? ''} onInput={(e) => setB({ [k]: e.target.value === '' ? undefined : Number(e.target.value) })} style="width:100px" /></Field>)}
           <Field label="или диапазон от–до"><input value={(b.range || []).join('-')} onInput={(e) => { const p = e.target.value.split('-').map(Number); setB({ range: p.length === 2 && p.every((x) => !isNaN(x)) ? p : undefined }); }} style="width:100px" /></Field></div>}
         {t === 'order' && <Field label="Элементы в ПРАВИЛЬНОМ порядке (по одному на строку)" hint="Ученику они будут перемешаны"><textarea rows="5" value={lines(b.items)} onInput={(e) => setB({ items: unlines(e.target.value) })} /></Field>}
+        {t === 'match' && <>
+          <b>Пары</b> <span class="muted small">(левая часть — правильная правая часть; ученику правые части будут перемешаны)</span>
+          {(b.pairs || []).map((p, i) => (
+            <div class="row wrap match-ed" key={i}>
+              <input class="grow" placeholder="Левая часть" value={p.left || ''} onInput={(e) => setB({ pairs: b.pairs.map((x, j) => (j === i ? { ...x, left: e.target.value } : x)) })} />
+              <span aria-hidden="true">—</span>
+              <input class="grow" placeholder="Правая часть" value={p.right || ''} onInput={(e) => setB({ pairs: b.pairs.map((x, j) => (j === i ? { ...x, right: e.target.value } : x)) })} />
+              <button class="icon-btn" aria-label="Удалить пару" onClick={() => setB({ pairs: b.pairs.filter((_, j) => j !== i) })}>✕</button>
+            </div>))}
+          <Btn kind="ghost" onClick={() => setB({ pairs: [...(b.pairs || []), { left: '', right: '' }] })}>+ пара</Btn>
+          <label><input type="checkbox" checked={!!b.partial} onChange={(e) => setB({ partial: e.target.checked })} /> баллы за каждую верную пару</label>
+        </>}
         {(t === 'point' || t === 'case_map') && <>
           <ImagePicker label="Схема / фото" section={q.section || 'metro'} value={b.image_media_id} onChange={(id) => setB({ image_media_id: id })} />
           <p class="muted small">Нажмите на схему дважды: левый верхний и правый нижний угол допустимой зоны.</p>
@@ -236,13 +252,13 @@ export function QuestionEditor({ q, onChange, docOptions }) {
         </>}
         {t !== 'point' && t !== 'case_map' && <ImagePicker label="Фото к вопросу (необязательно)" section={q.section || 'metro'} value={b.image_media_id} onChange={(id) => setB({ image_media_id: id })} />}
         {b.image_media_id && <div class="row wrap"><Field label="Подпись к изображению"><input value={b.image_caption || ''} onInput={(e) => setB({ image_caption: e.target.value })} /></Field><Field label="Страница источника"><input value={b.image_page || ''} onInput={(e) => setB({ image_page: e.target.value })} style="width:90px" /></Field></div>}
-        {['single', 'multi', 'text', 'fragment', 'blanks', 'number', 'slider', 'order'].includes(t) && <KeyCheck q={q} />}
+        {['single', 'multi', 'text', 'fragment', 'blanks', 'number', 'slider', 'order', 'match'].includes(t) && <KeyCheck q={q} />}
         <Field label="Разбор (показывается после сдачи)"><textarea rows="2" value={b.explanation || ''} onInput={(e) => setB({ explanation: e.target.value })} /></Field>
       </div>
       <div>
         <div class="muted small">Предпросмотр на телефоне</div>
         <div class="phone"><div class="card question"><div class="src">{q.source_ref}</div><h3>{b.text}</h3>
-          <QuestionInput type={t} body={{ ...b, items: t === 'order' ? (b.items || []).map((x, i) => ({ id: i, text: x })).reverse() : b.items, blank_count: (b.blanks || []).length }} value={undefined} onChange={() => {}} />
+          <QuestionInput type={t} body={{ ...b, items: t === 'order' ? (b.items || []).map((x, i) => ({ id: i, text: x })).reverse() : b.items, blank_count: (b.blanks || []).length, ...(t === 'match' ? { left: (b.pairs || []).map((p) => ({ text: p.left })), right: (b.pairs || []).map((p, i) => ({ id: i, text: p.right })).reverse() } : {}) }} value={undefined} onChange={() => {}} />
         </div></div>
       </div>
     </div>

@@ -151,7 +151,7 @@ function BlockEd({ b, nodeId, onChange, onUp, onDown, onDelete }) {
       <Btn kind="ghost" onClick={() => onChange({ items: [...(b.items || []), { title: '', md: '', files: [] }] })}>+ Урок</Btn></div>}
     {b.type === 'videos' && <Pick url="/api/metro/videos?mode=all" label="Найти видео" sel={b.video_ids || []} onChange={(v) => onChange({ video_ids: v })} map={(d) => (d.items || d).map((x) => ({ id: x.id, title: x.title }))} />}
     {b.type === 'memos' && <Pick url="/api/metro/memos?mode=all" label="Найти памятку" sel={b.memo_ids || []} onChange={(v) => onChange({ memo_ids: v })} map={(d) => (d.items || d).map((x) => ({ id: x.id, title: x.title }))} />}
-    {b.type === 'tests' && <div><Pick url="/api/admin/tests" label="Найти тест" sel={b.test_ids || []} onChange={(v) => onChange({ test_ids: v })} map={(d) => (d.items || []).map((x) => ({ id: x.id, title: x.title }))} />
+    {b.type === 'tests' && <div><Pick url="/api/metro/admin/tests" label="Найти тест" sel={b.test_ids || []} onChange={(v) => onChange({ test_ids: v })} map={(d) => (d.items || []).map((x) => ({ id: x.id, title: x.title }))} />
       {nodeId && <a class="btn btn-secondary" href={`#/admin/metro/test/new?node=${nodeId}`}>+ Создать тест для этого раздела</a>}</div>}
     {b.type === 'menu' && <p class="small muted">Показывает плитки вложенных подразделов (создаются кнопкой «＋» в дереве).</p>}
   </div>);
