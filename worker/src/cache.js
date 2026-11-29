@@ -24,10 +24,17 @@ export async function contentVersion(env) {
 }
 
 /** Любое изменение контента/прав: новая версия → весь кэш мгновенно устаревает. Одна запись в KV. */
-export async function bumpVersion(env) {
+// T25: KV разрешает не больше 1 записи в секунду в один ключ. Подряд идущие изменения (удаление нескольких
+// учётных записей, импорт) получали 429 от KV уже ПОСЛЕ записи в D1 → ответ 500, хотя действие выполнено.
+// Теперь ошибка версии не роняет запрос: повтор через ~1.1 с в фоне.
+export async function bumpVersion(env, ctx) {
   const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  await env.KV.put('cv', v);
   ver = { v, t: Date.now() };
+  try { await env.KV.put('cv', v); } catch (e) {
+    console.error('cv bump', String(e?.message || e));
+    const retry = new Promise((r) => setTimeout(r, 1100)).then(() => env.KV.put('cv', v)).catch((e2) => console.error('cv bump retry', String(e2?.message || e2)));
+    if (ctx?.waitUntil) ctx.waitUntil(retry); else await retry;
+  }
   return v;
 }
 
@@ -92,7 +99,8 @@ export async function bumpOnWrite(c, next) {
   if (c.res.status >= 400) return;
   if (!BUMP_PATH.test(new URL(c.req.url).pathname)) return;
   if (c.req.query('nobump')) return; // пакетный импорт: скрипт сам вызывает /api/admin/cache/bump в конце
-  await bumpVersion(c.env);
+  let ctx = null; try { ctx = c.executionCtx; } catch {}
+  await bumpVersion(c.env, ctx);
 }
 
 /** Middleware: ETag для любых GET-ответов JSON без собственного ETag. Повторный запрос с If-None-Match → 304 без тела.

@@ -207,3 +207,14 @@ describe('t25 соперник', () => {
     expect(findTeam('Барселона', rows)).toBe(null);
   });
 });
+
+describe('t25: версия кэша при 429 от KV', () => {
+  it('bumpVersion не роняет запрос и повторяет запись в фоне', async () => {
+    const { bumpVersion } = await import('../src/cache.js');
+    let calls = 0; const waits = [];
+    const env = { KV: { put: async () => { calls++; if (calls === 1) throw new Error('KV PUT failed: 429 Too Many Requests'); } } };
+    const v = await bumpVersion(env, { waitUntil: (p) => waits.push(p) });
+    expect(typeof v).toBe('string'); expect(waits.length).toBe(1);
+    await waits[0]; expect(calls).toBe(2);
+  });
+});
