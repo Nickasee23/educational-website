@@ -39,6 +39,12 @@ export function generatePassword(len = 12) {
   return [...r].map((x) => abc[x % abc.length]).join('');
 }
 
+/** Временный пароль, который гарантированно проходит правило для новых паролей (буквы + цифры, 14 знаков). */
+export function generateStrongPassword(len = 14) {
+  for (let i = 0; i < 50; i++) { const p = generatePassword(len); if (!passwordProblem(p)) return p; }
+  return generatePassword(len - 2) + 'k7';
+}
+
 /** Телефон → +7XXXXXXXXXX (или null, если это не телефон) */
 export function normPhone(s) {
   const d = String(s ?? '').replace(/\D/g, '');

@@ -71,41 +71,38 @@ export function Login({ preview } = {}) {
         <Field label="Пароль"><input type="password" autoComplete="current-password" value={f.password} onInput={(e) => set({ ...f, password: e.target.value })} required /></Field>
         {err && <div class="error">{err}</div>}
         <Btn type="submit" disabled={busy} style="width:100%">{busy ? 'Вход…' : 'Войти'}</Btn>
-        <a class="login-link" href="#/forgot">Забыли пароль?</a>
+        <a class="login-link" href="#/forgot">Забыли пароль? Оставьте запрос главному администратору</a>
       </form>
     </Shell>
   );
 }
 
 export function Forgot() {
-  const [login, setLogin] = useState(''), [msg, setMsg] = useState(null), [err, setErr] = useState(null);
+  const [login, setLogin] = useState(''), [msg, setMsg] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
   return (
     <Shell>
-      <form onSubmit={async (e) => { e.preventDefault(); setErr(null); try { setMsg((await api('/api/auth/forgot', { method: 'POST', body: { login } })).message); } catch (x) { setErr(x.message); } }}>
-        <h2 class="c">Восстановление пароля</h2>
-        <p class="muted">Укажите логин, телефон или почту. Одноразовая ссылка (действует 30 минут) придёт на e-mail, указанный в карточке пользователя. Логин не меняется.</p>
-        <Field label="Логин, телефон или e-mail"><input value={login} onInput={(e) => setLogin(e.target.value)} required /></Field>
+      <form onSubmit={async (e) => { e.preventDefault(); setErr(null); setBusy(true); try { setMsg((await api('/api/auth/forgot', { method: 'POST', body: { login } })).message); } catch (x) { setErr(x.message); } finally { setBusy(false); } }}>
+        <h2 class="c">Не помню пароль</h2>
+        <p class="muted">Обратитесь к главному администратору: оставьте запрос. Он задаст вам временный пароль и передаст его лично (письма на почту не отправляются). При входе с временным паролем сайт попросит придумать свой.</p>
+        <Field label="Ваш логин или телефон"><input value={login} onInput={(e) => setLogin(e.target.value)} required /></Field>
         {msg && <div class="ok">{msg}</div>}{err && <div class="error">{err}</div>}
-        <Btn type="submit" style="width:100%">Отправить ссылку</Btn>
+        <Btn type="submit" disabled={busy || !!msg} style="width:100%">{msg ? 'Запрос отправлен' : 'Оставить запрос'}</Btn>
         <a class="login-link" href="#/login">← Ко входу</a>
       </form>
     </Shell>
   );
 }
 
-export function Reset({ token }) {
-  const [f, set] = useState({ new_password: '', confirm: '' }), [err, setErr] = useState(null), [done, setDone] = useState(false);
+// Старые ссылки из писем больше не работают: письма не отправляются
+export function Reset() {
   return (
     <Shell>
-      <form onSubmit={async (e) => { e.preventDefault(); setErr(null); try { await api('/api/auth/reset', { method: 'POST', body: { token, ...f } }); setDone(true); } catch (x) { setErr(x.message); } }}>
-        <h2 class="c">Новый пароль</h2>
-        {done ? <><div class="ok">Пароль изменён. Теперь можно войти.</div><a class="btn btn-primary" href="#/login">Войти</a></> : <>
-          <Field label="Новый пароль" hint="Не короче 10 символов, нужны и буквы, и цифры. Не используйте простые пароли вроде 12345678"><input type="password" autoComplete="new-password" value={f.new_password} onInput={(e) => set({ ...f, new_password: e.target.value })} required /></Field>
-          <Field label="Повторите пароль"><input type="password" autoComplete="new-password" value={f.confirm} onInput={(e) => set({ ...f, confirm: e.target.value })} required /></Field>
-          {err && <div class="error">{err}</div>}
-          <Btn type="submit" style="width:100%">Сохранить</Btn>
-        </>}
-      </form>
+      <div>
+        <h2 class="c">Ссылка больше не работает</h2>
+        <p class="muted">Восстановление по почте отключено. Оставьте запрос на странице входа — главный администратор задаст вам временный пароль.</p>
+        <a class="btn btn-primary" href="#/forgot" style="width:100%">Оставить запрос</a>
+        <a class="login-link" href="#/login">← Ко входу</a>
+      </div>
     </Shell>
   );
 }
