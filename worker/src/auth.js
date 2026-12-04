@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { verifyPassword, hashPassword, randomToken, sha256, normPhone, nowIso } from './util.js';
+import { verifyPassword, hashPassword, passwordProblem, randomToken, sha256, normPhone, nowIso } from './util.js';
 import { sendEmail } from './email.js';
 import { contentVersion } from './cache.js';
 
@@ -115,7 +115,6 @@ async function rateLimit(env, key, limit, windowSec) {
   return true;
 }
 
-const passwordProblem = (p) => (String(p || '').length < 8 ? 'Пароль должен быть не короче 8 символов' : null);
 
 export const authRoutes = new Hono();
 

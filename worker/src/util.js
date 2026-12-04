@@ -53,3 +53,22 @@ export const fmtEkb = (iso) =>
   iso ? new Intl.DateTimeFormat('ru-RU', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso)) : '—';
 
 export const J = (s, d = null) => { try { return s == null ? d : JSON.parse(s); } catch { return d; } };
+
+// Правило для НОВЫХ паролей (создание, смена, сброс по ссылке). Вход со старыми паролями не проверяется этим правилом.
+export const PASSWORD_MIN = 10;
+const COMMON_PASSWORDS = new Set([
+  '12345678', '123456789', '1234567890', '0123456789', '1111111111', '0000000000', '1234512345', '123123123', '123123123123',
+  'password', 'password1', 'password123', 'passw0rd', 'qwerty123', 'qwertyuiop', 'qwerty12345', 'qwertyuiop1', 'qwerty1234',
+  '1q2w3e4r5t', '1qaz2wsx', 'iloveyou1', 'admin12345', 'welcome123', 'letmein123', 'abc1234567', 'abcd123456',
+  'йцукен123', 'пароль123', 'пароль1234', 'qazwsxedc123',
+]);
+/** Возвращает текст ошибки (по-русски) или null, если пароль подходит. */
+export function passwordProblem(p) {
+  const s = String(p ?? '');
+  if (s.length < PASSWORD_MIN) return `Пароль должен быть не короче ${PASSWORD_MIN} символов`;
+  if (s.length > 200) return 'Пароль слишком длинный (не больше 200 символов)';
+  if (!/\p{L}/u.test(s) || !/\d/.test(s)) return 'В пароле должны быть и буквы, и цифры';
+  const low = s.toLowerCase();
+  if (COMMON_PASSWORDS.has(low) || /^(.)\1+$/u.test(s)) return 'Этот пароль слишком простой, придумайте другой';
+  return null;
+}
