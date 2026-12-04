@@ -95,7 +95,7 @@ export function Profile() {
             <h3>Смена пароля</h3>
             <form onSubmit={async (e) => { e.preventDefault(); try { await api('/api/auth/change-password', { method: 'POST', body: pw }); toast('Пароль изменён'); setPw({ old_password: '', new_password: '', confirm: '' }); } catch (x) { toast(x.message, 'err'); } }}>
               <Field label="Старый пароль"><input type="password" autoComplete="current-password" value={pw.old_password} onInput={(e) => setPw({ ...pw, old_password: e.target.value })} required /></Field>
-              <Field label="Новый пароль" hint="Не короче 8 символов"><input type="password" autoComplete="new-password" value={pw.new_password} onInput={(e) => setPw({ ...pw, new_password: e.target.value })} required /></Field>
+              <Field label="Новый пароль" hint="Не короче 10 символов, нужны и буквы, и цифры. Не используйте простые пароли вроде 12345678"><input type="password" autoComplete="new-password" value={pw.new_password} onInput={(e) => setPw({ ...pw, new_password: e.target.value })} required /></Field>
               <Field label="Подтверждение"><input type="password" autoComplete="new-password" value={pw.confirm} onInput={(e) => setPw({ ...pw, confirm: e.target.value })} required /></Field>
               <Btn type="submit">Сменить пароль</Btn>
             </form>
