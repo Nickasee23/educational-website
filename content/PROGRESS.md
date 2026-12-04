@@ -2,7 +2,7 @@
 
 Обновлено: 28 ноября 2026, ~08:30 America/Chicago (по файлам на диске). Этот файл обновлять после каждой порции работы, чтобы при обрыве не терять ориентир.
 
-Рабочая копия всего комплекта: `/workspace/site-project/`. Репозиторий приложения: `/workspace/site-project/app` → https://github.com/Nickasee23/educational-website (ветка `main`).
+Рабочая копия всего комплекта: `/workspace/site-project/`. Репозиторий приложения: `/workspace/site-project/app` → https://github.com/Nickasee23/fxx3tdsica (ветка `main`).
 
 ## Что уже готово
 
@@ -90,10 +90,10 @@ JPEG из HEIC («Инструкции у») и «Пожарка» уже в `me
 - Новые: `scripts/upload-videos.mjs`, `scripts/seed-design.mjs`.
 - `README.md` — импорт, видео, оформление, что в репозитории лежит текст (без `original.*` и `img/`).
 
-Коммит в `main`: https://github.com/Nickasee23/educational-website/commit/7c7ac16a2f4da3dd1093626492df434bf1ddee11
+Коммит в `main`: https://github.com/Nickasee23/fxx3tdsica/commit/7c7ac16a2f4da3dd1093626492df434bf1ddee11
 (тексты документов без original/img, фото оформления, скрипты импорта/видео/оформления, Markdown-таблицы, страница /credits).
 
-Второй коммит: https://github.com/Nickasee23/educational-website/commit/44cecb481e29673671985dda15f70cfd07d6f8d1
+Второй коммит: https://github.com/Nickasee23/fxx3tdsica/commit/44cecb481e29673671985dda15f70cfd07d6f8d1
 (19 фото-документов RAW_* + обновлённый PROGRESS.md).
 
 ## Обновление 28 ноября 2026 (≈07:00–08:30 America/Chicago) — запрос клиента

@@ -1,5 +1,5 @@
 # Cloudflare Worker «Учебный центр» — вся серверная логика.
-# ID ресурсов — ЗАГЛУШКИ: замените после создания ресурсов в аккаунте заказчика (см. README).
+# ID ресурсов — ЗАГЛУШКИ: замените после создания ресурсов в аккаунте заказчика (см. docs/SETUP.md).
 name = "aged-fog-8d3d"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
@@ -7,9 +7,9 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Адрес фронтенда на GitHub Pages (для ссылок в письмах восстановления пароля)
-FRONTEND_URL = "https://nickasee23.github.io/educational-website"
+FRONTEND_URL = "https://nickasee23.github.io/fxx3tdsica"
 # Откуда отдаются файлы static:... (сборка сайта на GitHub Pages)
-STATIC_BASE = "https://nickasee23.github.io/educational-website"
+STATIC_BASE = "https://nickasee23.github.io/fxx3tdsica"
 # Видео с Яндекс Диска: proxy (поток через воркер с Range — проверено: воспроизведение и перемотка в Chrome)
 # или redirect (302 на Диск: метаданные грузятся, но перемотка ломается — Диск отвечает 403 на повторные запросы)
 VIDEO_MODE = "proxy"

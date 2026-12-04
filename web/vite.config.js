@@ -24,5 +24,5 @@ const cspMeta = {
   transformIndexHtml: (html) => html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
 };
 
-// base './' — сайт работает из подпапки GitHub Pages (/educational-website/)
+// base './' — сайт работает из подпапки GitHub Pages (/<имя-репозитория>/)
 export default defineConfig({ plugins: [preact(), cspMeta], base: './', build: { outDir: 'dist', sourcemap: false } });
