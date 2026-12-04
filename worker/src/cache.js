@@ -114,7 +114,7 @@ export async function jsonEtag(c, data, { maxAge = 15 } = {}) {
 /** Middleware: после любого успешного изменяющего запроса к админке/импорту/вопросам/медиатеке поднимает версию контента. */
 const BUMP_PATH = /^\/api\/(admin|metro\/admin|football\/admin|questions|media)(\/|$)/;
 // Эти запросы ничего не меняют в общем содержимом (или сами поднимают версию) — лишняя запись в KV не нужна
-const NO_BUMP_PATH = /^\/api\/(admin\/cache\/bump|questions\/check-key|admin\/users\/\d+\/reset-password)\/?$/;
+const NO_BUMP_PATH = /^\/api\/(admin\/cache\/bump|questions\/check-key|admin\/password-requests\/(generate|\d+\/dismiss))\/?$/;
 export async function bumpOnWrite(c, next) {
   await next();
   const m = c.req.method;
