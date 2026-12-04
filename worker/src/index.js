@@ -18,6 +18,7 @@ import { fbx } from './fbx.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
 import { securityHeaders } from './security.js';
+import { isKvError, KV_BUSY_MESSAGE } from './kvsafe.js';
 
 const app = new Hono();
 
@@ -62,6 +63,8 @@ app.route('/api/feedback', feedbackRoutes);
 
 app.onError((err, c) => {
   console.error(err);
+  // Лимит KV (429 и т.п.) — это не поломка сервера: честный 503 с понятным текстом, а не 500
+  if (isKvError(err)) return c.json({ error: KV_BUSY_MESSAGE }, 503, { 'Retry-After': '300' });
   return c.json({ error: 'Внутренняя ошибка сервера', detail: c.env.DEBUG ? String(err?.stack || err) : undefined }, 500);
 });
 
