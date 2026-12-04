@@ -1,11 +1,9 @@
 import { Hono } from 'hono';
 import { verifyPassword, hashPassword, passwordProblem, randomToken, sha256, normPhone, nowIso } from './util.js';
-import { sendEmail } from './email.js';
 import { contentVersion } from './cache.js';
 import { kvPutSoft, kvDeleteSoft, kvGetSoft } from './kvsafe.js';
 
 const SESSION_TTL = 60 * 60 * 24 * 30; // 30 дней
-const RESET_TTL = 60 * 30;             // 30 минут
 
 // Профиль + роли + права одним пакетом (1 обращение к D1 вместо 4–5) и с коротким кэшем в памяти изолята.
 // Ключ кэша включает версию контента: любое изменение ролей/пользователей из админки поднимает версию (см. cache.js),
@@ -22,7 +20,7 @@ export async function loadUser(env, uid) {
     const now = nowIso();
     const [ur, rr, pr, ar] = await env.DB.batch([
       env.DB.prepare(`SELECT id, login, phone, email, full_name, birth_date, is_owner, active, account_expires_at, must_change_password,
-        first_name, position, org, city, about, avatar_media_id, prefs FROM users WHERE id=?`).bind(uid),
+        first_name, position, org, city, about, avatar_media_id, prefs, sessions_valid_after FROM users WHERE id=?`).bind(uid),
       env.DB.prepare(`SELECT r.id, r.section, r.code, r.title, ur.expires_at FROM user_roles ur JOIN roles r ON r.id=ur.role_id
         WHERE ur.user_id=? AND (ur.expires_at IS NULL OR ur.expires_at > ?)`).bind(uid, now),
       env.DB.prepare(`SELECT DISTINCT rp.perm FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
@@ -71,6 +69,8 @@ export function requireAuth() {
     if (!sess) return c.json({ error: 'Сессия истекла, войдите снова' }, 401);
     const user = await loadUser(c.env, sess.uid);
     if (!user) return c.json({ error: 'Учётная запись недоступна' }, 401);
+    // После сброса пароля главным администратором все прежние сессии недействительны (sessions_valid_after)
+    if (user.sessions_valid_after && !(sess.at && Date.parse(sess.at) >= Date.parse(user.sessions_valid_after))) return c.json({ error: 'Сессия истекла, войдите снова' }, 401);
     c.set('user', user);
     c.set('token', token);
     await next();
@@ -111,13 +111,6 @@ async function rateHit(env, key, windowSec) {
   const n = Number((await kvGetSoft(env, k)) || 0);
   await kvPutSoft(env, k, String(n + 1), { expirationTtl: Math.max(windowSec, 60) });
 }
-async function rateLimit(env, key, limit, windowSec) {
-  if (!(await rateCheck(env, key, limit))) return false;
-  await rateHit(env, key, windowSec);
-  return true;
-}
-
-
 export const authRoutes = new Hono();
 
 authRoutes.post('/login', async (c) => {
@@ -157,39 +150,35 @@ authRoutes.post('/change-password', requireAuth(), async (c) => {
   return c.json({ ok: true });
 });
 
-// Восстановление пароля по e-mail. Ответ всегда одинаковый, чтобы не раскрывать наличие учётки.
+// Восстановление пароля БЕЗ почты. Человек оставляет запрос; видеть запросы и задавать временный пароль может только главный
+// администратор (см. /api/admin/password-requests). Ответ ВСЕГДА одинаковый — есть такая учётная запись или нет.
+// Частота ограничена через D1 (без записей в KV): не больше 5 запросов в час с одного адреса (хранится только хэш адреса).
+const RESET_PER_HOUR = 5;
 authRoutes.post('/forgot', async (c) => {
   const { login } = await c.req.json().catch(() => ({}));
-  const ip = c.req.header('CF-Connecting-IP') || 'local';
-  const generic = { ok: true, message: 'Если к учётной записи привязана почта, мы отправили на неё ссылку для восстановления. Если почты нет — обратитесь к администратору.' };
-  if (!(await rateLimit(c.env, 'forgot:' + ip, 5, 3600))) return c.json({ error: 'Слишком много запросов. Попробуйте через час.' }, 429);
-  const row = await findByLogin(c.env, login);
-  if (!row || !row.email || !row.active) return c.json(generic);
-  if (!(await rateLimit(c.env, 'forgot-u:' + row.id, 3, 3600))) return c.json(generic);
-  const token = randomToken(24);
-  // ссылка без записи в KV работать не будет — тогда письмо не отправляем (ответ остаётся «одинаковым»)
-  if (!(await kvPutSoft(c.env, 'r:' + (await sha256(token)), String(row.id), { expirationTtl: RESET_TTL }))) return c.json(generic);
-  const base = (c.env.FRONTEND_URL || '').replace(/\/$/, '');
-  const link = `${base}/#/reset/${token}`;
-  await sendEmail(c.env, {
-    to: row.email,
-    subject: 'Учебный центр: восстановление пароля',
-    text: `Здравствуйте, ${row.full_name}!\n\nЧтобы задать новый пароль, откройте ссылку (действует 30 минут):\n${link}\n\nЕсли вы не запрашивали восстановление, просто проигнорируйте письмо.`,
-  });
+  const generic = { ok: true, message: 'Запрос отправлен главному администратору. Он задаст вам временный пароль и передаст его лично. Письма на почту не отправляются.' };
+  const l = String(login || '').trim().slice(0, 200);
+  if (!l) return c.json({ error: 'Укажите логин или телефон' }, 400);
+  const ipHash = await sha256('reset:' + (c.req.header('CF-Connecting-IP') || 'local'));
+  const now = nowIso();
+  const n = (await c.env.DB.prepare('SELECT COUNT(*) n FROM reset_attempts WHERE ip_hash=? AND at>?').bind(ipHash, new Date(Date.now() - 3600e3).toISOString()).first())?.n || 0;
+  if (n >= RESET_PER_HOUR) return c.json({ error: 'Слишком много запросов. Попробуйте через час или обратитесь к главному администратору лично.' }, 429);
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO reset_attempts (ip_hash, at) VALUES (?,?)').bind(ipHash, now),
+    c.env.DB.prepare('DELETE FROM reset_attempts WHERE at<?').bind(new Date(Date.now() - 86400e3).toISOString()),
+  ]);
+  // Поиск учётной записи и заявка — в фоне: время ответа не зависит от того, есть ли такой пользователь
+  const work = (async () => {
+    const row = await findByLogin(c.env, l);
+    if (!row || !row.active || row.is_owner) return; // главному администратору просить некого — пароль меняется через seed (см. README)
+    await c.env.DB.prepare('INSERT OR IGNORE INTO password_reset_requests (user_id, login, created_at) VALUES (?,?,?)').bind(row.id, row.login, now).run(); // вторая открытая заявка отсекается индексом
+  })().catch((e) => console.error('forgot', String(e?.message || e)));
+  try { c.executionCtx.waitUntil(work); } catch { await work; }
   return c.json(generic);
 });
 
-authRoutes.post('/reset', async (c) => {
-  const { token, new_password, confirm } = await c.req.json().catch(() => ({}));
-  const key = 'r:' + (await sha256(String(token || '')));
-  const uid = await c.env.KV.get(key);
-  if (!uid) return c.json({ error: 'Ссылка недействительна или устарела. Запросите восстановление ещё раз.' }, 400);
-  if (new_password !== confirm) return c.json({ error: 'Пароли не совпадают' }, 400);
-  const p = passwordProblem(new_password); if (p) return c.json({ error: p }, 400);
-  await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=0, updated_at=? WHERE id=?').bind(await hashPassword(new_password), nowIso(), Number(uid)).run();
-  await kvDeleteSoft(c.env, key); // пароль уже сменён; ссылка в любом случае истечёт через 30 минут
-  return c.json({ ok: true });
-});
+// Вход по ссылке из письма отключён: письма не отправляются. Старые ссылки показывают понятное сообщение.
+authRoutes.post('/reset', (c) => c.json({ error: 'Восстановление по почте отключено. Оставьте запрос на странице входа («Забыли пароль?») — главный администратор задаст временный пароль.' }, 410));
 
 // ===== Личный кабинет: человек сам редактирует только свои личные данные =====
 // Белый список полей. Роли, права, группы, логин, активность и срок аккаунта здесь не меняются — только администратором.

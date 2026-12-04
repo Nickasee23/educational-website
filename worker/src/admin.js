@@ -2,8 +2,8 @@ import { mediaHref } from './media.js';
 import { cached, jsonEtag, bumpVersion } from './cache.js';
 import { Hono } from 'hono';
 import { validateHolidays as holidayConflicts } from '../../web/src/lib/holiday-core.js';
-import { requireAuth, requirePerm, can } from './auth.js';
-import { hashPassword, generatePassword, passwordProblem, normPhone, nowIso, J } from './util.js';
+import { requireAuth, requirePerm, can, forgetUser } from './auth.js';
+import { hashPassword, generatePassword, generateStrongPassword, passwordProblem, normPhone, nowIso, J } from './util.js';
 
 export const PERMISSIONS = {
   'metro.view': 'Метро: просмотр материалов и тестов',
@@ -242,10 +242,57 @@ adminRoutes.post('/users/:id/reset-password', requirePerm('admin.users'), async 
   const id = Number(c.req.param('id'));
   const target = await c.env.DB.prepare('SELECT is_owner FROM users WHERE id=?').bind(id).first();
   if (target?.is_owner && !c.get('user').is_owner) return c.json({ error: 'Недостаточно прав' }, 403);
-  const password = generatePassword();
-  await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=1, updated_at=? WHERE id=?').bind(await hashPassword(password), nowIso(), id).run();
+  const password = generateStrongPassword();
+  const now = nowIso();
+  await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=1, sessions_valid_after=?, updated_at=? WHERE id=?').bind(await hashPassword(password), now, now, id).run();
+  forgetUser(id);
   await audit(c, 'user.reset_password', { id });
   return c.json({ initial_password: password });
+});
+
+// ===== Запросы на сброс пароля (вместо почты): видит и обрабатывает ТОЛЬКО главный администратор (is_owner) =====
+const ownerOnly = async (c, next) => {
+  if (!c.get('user')?.is_owner) return c.json({ error: 'Только главный администратор' }, 403);
+  await next();
+};
+adminRoutes.get('/password-requests/count', ownerOnly, async (c) => {
+  const r = await c.env.DB.prepare("SELECT COUNT(*) n FROM password_reset_requests WHERE status='open'").first();
+  return c.json({ open: r?.n || 0 });
+});
+adminRoutes.get('/password-requests', ownerOnly, async (c) => {
+  const cols = 'r.id, r.user_id, r.login, r.status, r.created_at, r.resolved_at, u.full_name, u.phone, u.active';
+  const [o, h] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${cols} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status='open' ORDER BY r.created_at LIMIT 200`),
+    c.env.DB.prepare(`SELECT ${cols} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status<>'open' ORDER BY r.resolved_at DESC LIMIT 20`),
+  ]);
+  return c.json({ open: o.results, recent: h.results });
+});
+// Предложить надёжный временный пароль (ничего не сохраняет)
+adminRoutes.post('/password-requests/generate', ownerOnly, (c) => c.json({ password: generateStrongPassword() }));
+adminRoutes.post('/password-requests/:id/resolve', ownerOnly, async (c) => {
+  const me = c.get('user');
+  const id = Number(c.req.param('id'));
+  const b = await c.req.json().catch(() => ({}));
+  const req = await c.env.DB.prepare("SELECT id, user_id FROM password_reset_requests WHERE id=? AND status='open'").bind(id).first();
+  if (!req) return c.json({ error: 'Запрос не найден или уже обработан' }, 404);
+  const target = await c.env.DB.prepare('SELECT id, login, full_name, is_owner FROM users WHERE id=?').bind(req.user_id).first();
+  if (!target || target.is_owner) return c.json({ error: 'Для этой учётной записи пароль так не задаётся' }, 400);
+  if (b.password) { const pe = passwordProblem(b.password); if (pe) return c.json({ error: pe }, 400); }
+  const password = b.password || generateStrongPassword();
+  const now = nowIso();
+  // Пароль временный: пользователь обязан сменить его при входе (must_change_password). Старые сессии аннулируются (sessions_valid_after).
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=1, sessions_valid_after=?, updated_at=? WHERE id=?').bind(await hashPassword(password), now, now, target.id),
+    c.env.DB.prepare("UPDATE password_reset_requests SET status='done', resolved_at=?, resolved_by=? WHERE id=? AND status='open'").bind(now, me.id, id),
+    c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(me.id, 'user.reset_password_request', JSON.stringify({ id: target.id, request: id, at: now })),
+  ]);
+  forgetUser(target.id);
+  return c.json({ initial_password: password, login: target.login, full_name: target.full_name, note: 'Передайте пароль человеку лично. Он больше не будет показан; при входе потребуется сменить пароль.' });
+});
+adminRoutes.post('/password-requests/:id/dismiss', ownerOnly, async (c) => {
+  const r = await c.env.DB.prepare("UPDATE password_reset_requests SET status='dismissed', resolved_at=?, resolved_by=? WHERE id=? AND status='open'").bind(nowIso(), c.get('user').id, Number(c.req.param('id'))).run();
+  if (!r.meta?.changes) return c.json({ error: 'Запрос не найден или уже обработан' }, 404);
+  return c.json({ ok: true });
 });
 
 // Удаление учётной записи (только главный администратор; себя и других главных администраторов удалить нельзя).
