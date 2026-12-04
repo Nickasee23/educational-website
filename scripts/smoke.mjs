@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 // Сквозная проверка API на локальном wrangler dev.
-//   OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs [--api http://localhost:8787]
+//   OWNER_PHONE=+7XXXXXXXXXX OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs [--api http://localhost:8787]
 import assert from 'node:assert/strict';
 const API = (process.argv.includes('--api') ? process.argv[process.argv.indexOf('--api') + 1] : 'http://localhost:8787').replace(/\/$/, '');
+import { readFileSync } from 'node:fs';
+let OWNER_PHONE = process.env.OWNER_PHONE;
+if (!OWNER_PHONE) { try { OWNER_PHONE = /^OWNER_PHONE\s*=\s*['"]?([^'"\n]+)/m.exec(readFileSync(new URL('../worker/.dev.vars', import.meta.url), 'utf8'))?.[1]; } catch {} }
+if (!OWNER_PHONE) { console.error('Укажите OWNER_PHONE (телефон владельца, тот же, что при seed)'); process.exit(1); }
 const call = async (token, method, path, body, raw) => {
   const r = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body && !raw ? { 'Content-Type': 'application/json' } : {}) }, body: raw ? body : body ? JSON.stringify(body) : undefined });
   const ct = r.headers.get('content-type') || '';
@@ -11,15 +15,15 @@ const call = async (token, method, path, body, raw) => {
 const login = async (l, p) => { const r = await call(null, 'POST', '/api/auth/login', { login: l, password: p }); assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data.token; };
 const ok = (m) => console.log('✓', m);
 
-const bad = await call(null, 'POST', '/api/auth/login', { login: '+79002042747', password: 'wrong' });
+const bad = await call(null, 'POST', '/api/auth/login', { login: OWNER_PHONE, password: 'wrong' });
 assert.equal(bad.status, 401); ok('неверный пароль → понятная ошибка: ' + bad.data.error.slice(0, 40));
-const owner = await login('8 (900) 204-27-47', process.env.OWNER_PASSWORD); ok('вход владельца по телефону');
+const owner = await login(OWNER_PHONE, process.env.OWNER_PASSWORD); ok('вход владельца по телефону');
 const me = (await call(owner, 'GET', '/api/auth/me')).data.user;
 assert.deepEqual(me.sections.sort(), ['admin', 'football', 'metro']); ok('владелец видит три раздела');
 
 // импорт
 const { execFileSync } = await import('node:child_process');
-execFileSync('node', ['scripts/import-metro.mjs', '--api', API], { env: { ...process.env, IMPORT_LOGIN: '+79002042747', IMPORT_PASSWORD: process.env.OWNER_PASSWORD }, stdio: 'pipe' });
+execFileSync('node', ['scripts/import-metro.mjs', '--api', API], { env: { ...process.env, IMPORT_LOGIN: OWNER_PHONE, IMPORT_PASSWORD: process.env.OWNER_PASSWORD }, stdio: 'pipe' });
 const docs = (await call(owner, 'GET', '/api/metro/documents')).data;
 assert.ok(docs.items.find((d) => d.code === 'ИФИ')); ok(`импорт метро: документов ${docs.items.length}`);
 const ifi = docs.items.find((d) => d.code === 'ИФИ');
@@ -97,6 +101,6 @@ await call(owner, 'PUT', '/api/admin/settings/images', settings.images);
 // пользователи
 const nu = (await call(owner, 'POST', '/api/admin/users', { full_name: 'Тест Стажёр', phone: '+7 912 000-00-01', roles: [{ role_id: 7 }] })).data;
 assert.ok(nu.initial_password); ok('создание учётки с начальным паролем');
-const forgot = await call(null, 'POST', '/api/auth/forgot', { login: '+79002042747' });
+const forgot = await call(null, 'POST', '/api/auth/forgot', { login: OWNER_PHONE });
 assert.equal(forgot.status, 200); ok('восстановление по почте (провайдер console)');
 console.log('\nВсе проверки пройдены');
