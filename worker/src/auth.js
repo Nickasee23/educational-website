@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
-import { verifyPassword, hashPassword, randomToken, sha256, normPhone, nowIso } from './util.js';
+import { verifyPassword, hashPassword, passwordProblem, randomToken, sha256, normPhone, nowIso } from './util.js';
 import { sendEmail } from './email.js';
 import { contentVersion } from './cache.js';
+import { kvPutSoft, kvDeleteSoft, kvGetSoft } from './kvsafe.js';
 
 const SESSION_TTL = 60 * 60 * 24 * 30; // 30 дней
 const RESET_TTL = 60 * 30;             // 30 минут
@@ -101,13 +102,14 @@ async function findByLogin(env, login) {
 
 // Лимиты считаем в KV. Для входа чтение — на каждую попытку, запись — только при ошибке (успешные входы не пишут в KV
 // и не копят счётчик: 25 человек с одного адреса офиса/ТСЖ могут войти разом, лимит 1000 записей в сутки не тратится).
+// Если KV недоступен (лимит), счётчики не работают, но вход и восстановление не ломаются (ошибка KV не даёт 500).
 async function rateCheck(env, key, limit) {
-  return Number((await env.KV.get('rl:' + key)) || 0) < limit;
+  return Number((await kvGetSoft(env, 'rl:' + key)) || 0) < limit;
 }
 async function rateHit(env, key, windowSec) {
   const k = 'rl:' + key;
-  const n = Number((await env.KV.get(k)) || 0);
-  await env.KV.put(k, String(n + 1), { expirationTtl: Math.max(windowSec, 60) });
+  const n = Number((await kvGetSoft(env, k)) || 0);
+  await kvPutSoft(env, k, String(n + 1), { expirationTtl: Math.max(windowSec, 60) });
 }
 async function rateLimit(env, key, limit, windowSec) {
   if (!(await rateCheck(env, key, limit))) return false;
@@ -115,7 +117,6 @@ async function rateLimit(env, key, limit, windowSec) {
   return true;
 }
 
-const passwordProblem = (p) => (String(p || '').length < 8 ? 'Пароль должен быть не короче 8 символов' : null);
 
 export const authRoutes = new Hono();
 
@@ -138,7 +139,7 @@ authRoutes.post('/login', async (c) => {
 authRoutes.post('/logout', requireAuth(), async (c) => {
   const k = await sha256(c.get('token'));
   sessMemo.delete(k);
-  await c.env.KV.delete('s:' + k);
+  await kvDeleteSoft(c.env, 's:' + k); // не получилось удалить — сессия сама истечёт; локально пользователь всё равно выходит
   return c.json({ ok: true });
 });
 
@@ -166,7 +167,8 @@ authRoutes.post('/forgot', async (c) => {
   if (!row || !row.email || !row.active) return c.json(generic);
   if (!(await rateLimit(c.env, 'forgot-u:' + row.id, 3, 3600))) return c.json(generic);
   const token = randomToken(24);
-  await c.env.KV.put('r:' + (await sha256(token)), String(row.id), { expirationTtl: RESET_TTL });
+  // ссылка без записи в KV работать не будет — тогда письмо не отправляем (ответ остаётся «одинаковым»)
+  if (!(await kvPutSoft(c.env, 'r:' + (await sha256(token)), String(row.id), { expirationTtl: RESET_TTL }))) return c.json(generic);
   const base = (c.env.FRONTEND_URL || '').replace(/\/$/, '');
   const link = `${base}/#/reset/${token}`;
   await sendEmail(c.env, {
@@ -185,7 +187,7 @@ authRoutes.post('/reset', async (c) => {
   if (new_password !== confirm) return c.json({ error: 'Пароли не совпадают' }, 400);
   const p = passwordProblem(new_password); if (p) return c.json({ error: p }, 400);
   await c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=0, updated_at=? WHERE id=?').bind(await hashPassword(new_password), nowIso(), Number(uid)).run();
-  await c.env.KV.delete(key);
+  await kvDeleteSoft(c.env, key); // пароль уже сменён; ссылка в любом случае истечёт через 30 минут
   return c.json({ ok: true });
 });
 
@@ -268,7 +270,7 @@ authRoutes.post('/profile/avatar', requireAuth(), async (c) => {
   const stmts = [c.env.DB.prepare('UPDATE users SET avatar_media_id=?, updated_at=? WHERE id=?').bind(mid, nowIso(), u.id)];
   if (old) stmts.push(c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(old.id));
   await c.env.DB.batch(stmts);
-  if (old) await c.env.KV.delete(String(old.storage_key).replace(/^kv:/, ''));
+  if (old) await kvDeleteSoft(c.env, String(old.storage_key).replace(/^kv:/, ''));
   forgetUser(u.id);
   return c.json({ avatar_media_id: mid });
 });
@@ -277,7 +279,7 @@ authRoutes.delete('/profile/avatar', requireAuth(), async (c) => {
   if (!u.avatar_media_id) return c.json({ ok: true });
   const old = await c.env.DB.prepare("SELECT id, storage_key FROM media WHERE id=? AND section='avatar'").bind(u.avatar_media_id).first();
   await c.env.DB.batch([c.env.DB.prepare('UPDATE users SET avatar_media_id=NULL WHERE id=?').bind(u.id), ...(old ? [c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(old.id)] : [])]);
-  if (old) await c.env.KV.delete(String(old.storage_key).replace(/^kv:/, ''));
+  if (old) await kvDeleteSoft(c.env, String(old.storage_key).replace(/^kv:/, ''));
   forgetUser(u.id);
   return c.json({ ok: true });
 });

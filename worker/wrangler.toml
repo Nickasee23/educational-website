@@ -15,7 +15,7 @@ STATIC_BASE = "https://nickasee23.github.io/educational-website"
 VIDEO_MODE = "proxy"
 # Через запятую; '*' — разрешить всем (только для разработки)
 ALLOWED_ORIGINS = "https://nickasee23.github.io,http://localhost:5173"
-# console | resend | brevo   (ключ — секрет EMAIL_API_KEY)
+# console | resend | brevo   (ключ: для resend — секрет RESEND_API_KEY, для brevo — EMAIL_API_KEY)
 EMAIL_PROVIDER = "console"
 EMAIL_FROM = "Учебный центр <no-reply@example.com>"
 AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
@@ -39,4 +39,4 @@ crons = ["*/5 * * * *"]
 [observability]
 enabled = true
 
-# Секреты (wrangler secret put ...): MEDIA_SIGNING_KEY, EMAIL_API_KEY (если провайдер не console)
+# Секреты (wrangler secret put ...): MEDIA_SIGNING_KEY; RESEND_API_KEY (если EMAIL_PROVIDER=resend) или EMAIL_API_KEY (brevo)

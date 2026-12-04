@@ -100,7 +100,7 @@ export function Reset({ token }) {
       <form onSubmit={async (e) => { e.preventDefault(); setErr(null); try { await api('/api/auth/reset', { method: 'POST', body: { token, ...f } }); setDone(true); } catch (x) { setErr(x.message); } }}>
         <h2 class="c">Новый пароль</h2>
         {done ? <><div class="ok">Пароль изменён. Теперь можно войти.</div><a class="btn btn-primary" href="#/login">Войти</a></> : <>
-          <Field label="Новый пароль" hint="Не короче 8 символов"><input type="password" autoComplete="new-password" value={f.new_password} onInput={(e) => set({ ...f, new_password: e.target.value })} required /></Field>
+          <Field label="Новый пароль" hint="Не короче 10 символов, нужны и буквы, и цифры. Не используйте простые пароли вроде 12345678"><input type="password" autoComplete="new-password" value={f.new_password} onInput={(e) => set({ ...f, new_password: e.target.value })} required /></Field>
           <Field label="Повторите пароль"><input type="password" autoComplete="new-password" value={f.confirm} onInput={(e) => set({ ...f, confirm: e.target.value })} required /></Field>
           {err && <div class="error">{err}</div>}
           <Btn type="submit" style="width:100%">Сохранить</Btn>

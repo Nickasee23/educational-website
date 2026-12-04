@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { grade, publicBody, summarize, pickFootball, testWindow, validateQuestion, combineManual, mulberry } from '../src/grading.js';
 import { parseRange } from '../src/media.js';
-import { hashPassword, verifyPassword, normPhone } from '../src/util.js';
+import { hashPassword, verifyPassword, normPhone, passwordProblem, generatePassword } from '../src/util.js';
 import { ekbToUtc } from '../src/football.js';
 
 describe('автопроверка', () => {
@@ -112,8 +112,8 @@ describe('утилиты', () => {
     expect(await verifyPassword('другой', h)).toBe(false);
   });
   it('телефон', () => {
-    expect(normPhone('+7-900-204-27-47')).toBe('+79002042747');
-    expect(normPhone('8 (900) 204 27 47')).toBe('+79002042747');
+    expect(normPhone('+7-900-123-45-67')).toBe('+79001234567');
+    expect(normPhone('8 (900) 123 45 67')).toBe('+79001234567');
     expect(normPhone('abc')).toBe(null);
   });
   it('Range', () => {
@@ -162,4 +162,32 @@ describe('t18: проверка ключа на примерах', () => {
     expect(r.map((x) => x.ok)).toEqual([true, false, true, false]);
   });
   it('кейсы не автопроверяемые', () => { expect(AUTO_TYPES.has('essay')).toBe(false); expect(AUTO_TYPES.has('single')).toBe(true); });
+});
+
+describe('правило нового пароля', () => {
+  it('короткие, без цифры или без буквы — отклоняются', () => {
+    expect(passwordProblem('abc123')).toMatch(/не короче 10/);
+    expect(passwordProblem('abcdefghijkl')).toMatch(/буквы, и цифры/);
+    expect(passwordProblem('1234567890123')).toMatch(/буквы, и цифры/);
+    expect(passwordProblem('')).toMatch(/не короче/);
+    expect(passwordProblem(undefined)).toMatch(/не короче/);
+  });
+  it('частые пароли отклоняются', () => {
+    expect(passwordProblem('password123')).toMatch(/простой/);
+    expect(passwordProblem('Password123')).toMatch(/простой/);
+    expect(passwordProblem('qwerty12345')).toMatch(/простой/);
+  });
+  it('нормальные пароли проходят (в т.ч. кириллица)', () => {
+    expect(passwordProblem('Metro-2026-ok')).toBeNull();
+    expect(passwordProblem('мойпароль2026х')).toBeNull();
+    expect(passwordProblem('a1b2c3d4e5')).toBeNull();
+  });
+  it('старый пароль из 8 знаков по-прежнему проверяется при входе (verifyPassword не зависит от правила)', async () => {
+    const h = await hashPassword('12345678');
+    expect(await verifyPassword('12345678', h)).toBe(true);
+    expect(passwordProblem('12345678')).not.toBeNull();
+  });
+  it('временные пароли генерируются длиннее минимума', () => {
+    expect(generatePassword(12).length).toBeGreaterThanOrEqual(10);
+  });
 });

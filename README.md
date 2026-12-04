@@ -49,11 +49,11 @@ design/               фото оформления по умолчанию + CR
 
 ```bash
 npm install
-cp worker/.dev.vars.example worker/.dev.vars
+cp worker/.dev.vars.example worker/.dev.vars   # затем впишите в .dev.vars OWNER_PHONE (телефон владельца; файл не попадает в git)
 bash scripts/reset-local.sh            # миграции локальной D1 + seed; пароли печатаются один раз
 npm run dev:worker                     # API: http://localhost:8787
 npm run dev:web                        # сайт: http://localhost:5173
-IMPORT_LOGIN=+79002042747 IMPORT_PASSWORD='<пароль>' npm run import:metro -- --api http://localhost:8787
+IMPORT_LOGIN='<телефон владельца>' IMPORT_PASSWORD='<пароль>' npm run import:metro -- --api http://localhost:8787
 ```
 
 Проверки:
@@ -61,7 +61,7 @@ IMPORT_LOGIN=+79002042747 IMPORT_PASSWORD='<пароль>' npm run import:metro 
 ```bash
 npm test                               # модульные тесты воркера
 npm run build                          # сборка фронта + dry-run сборки воркера
-OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs   # на свежей БД после reset-local.sh
+OWNER_PHONE=+7XXXXXXXXXX OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs   # на свежей БД после reset-local.sh
 ```
 
 Письма восстановления локально не отправляются, а пишутся в лог `wrangler dev` (провайдер `console`).
@@ -78,7 +78,7 @@ npx wrangler login
 npx wrangler d1 create uchebny-centr          # вписать database_id в wrangler.toml
 npx wrangler kv namespace create KV           # вписать id в wrangler.toml
 npx wrangler secret put MEDIA_SIGNING_KEY     # длинная случайная строка
-npx wrangler secret put EMAIL_API_KEY         # если EMAIL_PROVIDER не console
+npx wrangler secret put RESEND_API_KEY        # если EMAIL_PROVIDER=resend (для brevo — секрет EMAIL_API_KEY)
 npx wrangler d1 migrations apply DB --remote
 npx wrangler deploy
 cd .. && node scripts/seed.mjs --remote --owner-email <почта владельца>   # пароль владельца выводится один раз
@@ -91,7 +91,7 @@ cd .. && node scripts/seed.mjs --remote --owner-email <почта владель
 | `FRONTEND_URL` | адрес сайта на Pages, например `https://nickasee23.github.io/educational-website` (для ссылок в письмах) |
 | `ALLOWED_ORIGINS` | откуда разрешены запросы к API: `https://nickasee23.github.io` (через запятую) |
 | `EMAIL_PROVIDER` | `console` / `resend` / `brevo` |
-| `EMAIL_FROM` | отправитель, например `Учебный центр <no-reply@ваш-домен>` |
+| `EMAIL_FROM` | отправитель на домене, подтверждённом в Resend/Brevo, например `Учебный центр <no-reply@ваш-домен>`. Пока в нём заглушка `example.com`, реальная отправка отключена (письма идут в лог). Для проверки Resend разрешает `onboarding@resend.dev` (письма только на вашу почту в Resend) |
 | `AI_MODEL` | модель Workers AI (по умолчанию `@cf/meta/llama-3.3-70b-instruct-fp8-fast`) |
 | `PDF_FONT_URL` | необязательно: адрес TTF-шрифта с кириллицей для PDF (по умолчанию DejaVu Sans с jsDelivr, кэшируется в KV) |
 | `STATIC_BASE` | откуда отдаются файлы `static:` — адрес сайта на Pages |
