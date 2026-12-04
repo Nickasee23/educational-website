@@ -17,8 +17,11 @@ import { homeRoutes, feedbackRoutes } from './home.js';
 import { fbx } from './fbx.js';
 import { dbStatMiddleware } from './dbstat.js';
 import { bumpOnWrite, etagAll } from './cache.js';
+import { securityHeaders } from './security.js';
 
 const app = new Hono();
+
+app.use('*', securityHeaders); // защитные заголовки на каждом ответе (первым, чтобы покрыть и ошибки)
 
 app.use('/api/*', dbStatMiddleware);
 app.use('/api/*', async (c, next) => {
