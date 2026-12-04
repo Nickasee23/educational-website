@@ -11,10 +11,15 @@
   `scripts/content/ship_all.sh` делает такую выгрузку перед каждой выкладкой (папка `../dryrun`, вне git).
 * **Восстановление из выгрузки** (в новую пустую базу, затем переключить binding в wrangler.toml):
   `npx wrangler d1 create uchebny-centr-restore` → `npx wrangler d1 execute uchebny-centr-restore --remote --file=prod-….sql`.
-* **Регулярный бэкап без данных в репозитории:** шаблон `docs/d1-backup.workflow.example.yml` (GitHub Actions, раз в сутки).
-  Выгрузка шифруется (gpg, симметрично) до загрузки как artifact на 14 дней. Чтобы включить, владельцу нужно:
-  1) добавить секреты репозитория `CF_API_TOKEN` (права D1:Read) и `BACKUP_PASSPHRASE`;
-  2) скопировать шаблон в `.github/workflows/d1-backup.yml`.
+* **Регулярный бэкап без данных в репозитории (включён):** `.github/workflows/d1-backup.yml`, GitHub Actions, раз в сутки (03:00 по Екатеринбургу) и вручную (Actions → d1-backup → Run workflow).
+  Выгрузка шифруется (gpg, AES-256) до загрузки как artifact на 14 дней. Работает, когда владелец добавил секреты репозитория
+  (Settings → Secrets and variables → Actions → New repository secret):
+  * `CLOUDFLARE_API_TOKEN` — токен Cloudflare с правом **Account → D1 → Edit** (право Read не подходит: Cloudflare требует Edit для выгрузки, потому что на время выгрузки база блокируется);
+  * `CLOUDFLARE_ACCOUNT_ID` — идентификатор аккаунта (Cloudflare → Workers & Pages → справа «Account ID»);
+  * `BACKUP_PASSPHRASE` — длинная парольная фраза; сохраните её отдельно (менеджер паролей): без неё копию не расшифровать.
+  Если секрета нет, задача завершится понятной ошибкой. GitHub отключает расписания в репозитории без активности 60 дней — тогда запустите workflow вручную один раз.
+  **Как открыть копию:** скачайте artifact на странице запуска, затем
+  `gpg --decrypt d1-ГГГГММДД-ЧЧММ.sql.gz.gpg | gunzip > restore.sql` (спросит парольную фразу), дальше см. «Восстановление из выгрузки» выше.
   Без шифрования не включать: artifacts публичного репозитория доступны другим пользователям GitHub.
 
 ## 2. Откат
