@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Импорт материалов метро через API воркера.
-//   IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD=... node scripts/import-metro.mjs --api http://localhost:8787 [--dir content] [--only КОД,КОД] [--chunk 8]
+//   IMPORT_LOGIN=<телефон-владельца> IMPORT_PASSWORD=... node scripts/import-metro.mjs --api http://localhost:8787 [--dir content] [--only КОД,КОД] [--chunk 8]
 // Формат каталога описан в README («Формат импорта»). Пакет отправляется частями (по документу / по N вопросов),
 // чтобы один запрос укладывался в лимит запросов к D1 на вызов воркера (50 на бесплатном тарифе).
 // Картинки и оригиналы копируются в web/public/static/metro/<хэш>.* (одинаковые файлы не дублируются), видео — ссылки на Диск.

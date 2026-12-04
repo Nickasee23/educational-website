@@ -3,7 +3,7 @@ import { cached, jsonEtag, bumpVersion } from './cache.js';
 import { Hono } from 'hono';
 import { validateHolidays as holidayConflicts } from '../../web/src/lib/holiday-core.js';
 import { requireAuth, requirePerm, can } from './auth.js';
-import { hashPassword, generatePassword, normPhone, nowIso, J } from './util.js';
+import { hashPassword, generatePassword, passwordProblem, normPhone, nowIso, J } from './util.js';
 
 export const PERMISSIONS = {
   'metro.view': 'Метро: просмотр материалов и тестов',
@@ -210,6 +210,7 @@ adminRoutes.post('/users', requirePerm('admin.users', 'football.assign'), async 
   const b = await c.req.json();
   const err = await validateUser(c.env, b); if (err) return c.json({ error: err }, 400);
   const phone = b.phone ? normPhone(b.phone) : null;
+  if (b.password) { const pe = passwordProblem(b.password); if (pe) return c.json({ error: pe }, 400); }
   const password = b.password || generatePassword();
   const r = await c.env.DB.prepare(
     `INSERT INTO users (login, phone, email, full_name, birth_date, password_hash, is_owner, account_expires_at, must_change_password)

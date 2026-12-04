@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth, can } from './auth.js';
 import { hmac, nowIso, randomToken, J } from './util.js';
+import { kvPutSoft, kvDeleteSoft, kvGetSoft } from './kvsafe.js';
 import { activeAssignments, isFootballStaff } from './football.js';
 import { docAccessibleCached } from './content.js';
 
@@ -88,7 +89,7 @@ async function yadiskHref(env, ref, fresh = false) {
   const i = ref.indexOf('#');
   const publicKey = ref.slice(0, i), path = ref.slice(i + 1);
   const ck = `yd:${await hmac('yd', ref)}`;
-  if (!fresh) { const m = ydMem.get(ck); if (m && m.t > Date.now()) return m.href; const hit = await env.KV.get(ck); if (hit) { ydMem.set(ck, { href: hit, t: Date.now() + 120000 }); return hit; } }
+  if (!fresh) { const m = ydMem.get(ck); if (m && m.t > Date.now()) return m.href; const hit = await kvGetSoft(env, ck); if (hit) { ydMem.set(ck, { href: hit, t: Date.now() + 120000 }); return hit; } }
   let j = {}, status = 0;
   for (let attempt = 0; attempt < 3 && !j.href; attempt++) { // API Диска иногда отвечает ошибкой на всплеск запросов — повторяем
     if (attempt) await new Promise((r) => setTimeout(r, 400 * attempt));
@@ -98,7 +99,7 @@ async function yadiskHref(env, ref, fresh = false) {
     if (r.status === 404) break;
   }
   if (!j.href) throw new Error(j.message || `Яндекс Диск: HTTP ${status}`);
-  await env.KV.put(ck, j.href, { expirationTtl: 1200 });
+  await kvPutSoft(env, ck, j.href, { expirationTtl: 1200 }); // это только кэш: не получилось записать — не страшно
   ydMem.set(ck, { href: j.href, t: Date.now() + 120000 });
   return j.href;
 }
@@ -243,7 +244,7 @@ mediaRoutes.delete('/:id', async (c) => {
   const m = await c.env.DB.prepare('SELECT * FROM media WHERE id=?').bind(Number(c.req.param('id'))).first();
   if (!m) return c.json({ ok: true });
   const st = storageOf(m);
-  if (st.type === 'kv') await c.env.KV.delete(st.ref); // static и yadisk лежат вне воркера — удаляется только запись
+  if (st.type === 'kv') await kvDeleteSoft(c.env, st.ref); // static и yadisk лежат вне воркера — удаляется только запись
   await c.env.DB.prepare('DELETE FROM media WHERE id=?').bind(m.id).run();
   await c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(u.id, 'media.delete', JSON.stringify({ id: m.id, filename: m.filename, at: nowIso() })).run();
   return c.json({ ok: true });

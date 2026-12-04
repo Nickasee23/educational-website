@@ -168,10 +168,10 @@ python3 content-tools/build_photo_docs.py
 # пароль владельца — строка 52 work/seed-local.txt, первое слово после «пароль:»
 #   PW=$(sed -n 52p /workspace/site-project/work/seed-local.txt | sed 's/.*пароль:\s*//' | awk '{print $1}')
 cd /workspace/site-project/app
-IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD="$PW" node scripts/import-metro.mjs --api http://localhost:8787 --dir ../content
+IMPORT_LOGIN="$OWNER_PHONE" IMPORT_PASSWORD="$PW" node scripts/import-metro.mjs --api http://localhost:8787 --dir ../content
 
 # оформление, если слоты пустые:
-IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD="$PW" node scripts/seed-design.mjs --api http://localhost:8787 --dir ../media/design
+IMPORT_LOGIN="$OWNER_PHONE" IMPORT_PASSWORD="$PW" node scripts/seed-design.mjs --api http://localhost:8787 --dir ../media/design
 ```
 
 Пуш в GitHub: из свежего `bash -c`, заголовок `Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)` через `git -c http.extraheader=...`. Токен не печатать и не сохранять. Пароли из `work/seed-local.txt` в git и в этот файл не класть.
