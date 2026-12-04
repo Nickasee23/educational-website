@@ -27,12 +27,33 @@ export async function contentVersion(env) {
 // T25: KV разрешает не больше 1 записи в секунду в один ключ. Подряд идущие изменения (удаление нескольких
 // учётных записей, импорт) получали 429 от KV уже ПОСЛЕ записи в D1 → ответ 500, хотя действие выполнено.
 // Теперь ошибка версии не роняет запрос: повтор через ~1.1 с в фоне.
+// T-sec: версия пишется в KV не чаще раза в ~1,1 с (лимит KV: 1 запись/с в ключ) и без лишних записей в серии правок:
+// первое изменение пишет сразу, все следующие в пределах секунды сливаются в ОДНУ отложенную запись (побеждает последняя версия).
+// В памяти этого изолята новая версия действует мгновенно; другие изоляты увидят её с задержкой в пару секунд (как и раньше).
+const BUMP_GAP_MS = 1100;
+let lastPut = 0, pendingV = null, pendingTimer = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function putCv(env, v) {
+  lastPut = Date.now();
+  try { await env.KV.put('cv', v); return true; } catch (e) { console.error('cv bump', String(e?.message || e)); return false; }
+}
 export async function bumpVersion(env, ctx) {
   const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   ver = { v, t: Date.now() };
-  try { await env.KV.put('cv', v); } catch (e) {
-    console.error('cv bump', String(e?.message || e));
-    const retry = new Promise((r) => setTimeout(r, 1100)).then(() => env.KV.put('cv', v)).catch((e2) => console.error('cv bump retry', String(e2?.message || e2)));
+  const wait = lastPut + BUMP_GAP_MS - Date.now();
+  if (wait > 0) {
+    if (ctx?.waitUntil) { // слить с уже запланированной записью или запланировать одну
+      pendingV = v;
+      if (!pendingTimer) {
+        pendingTimer = true;
+        ctx.waitUntil(sleep(wait).then(async () => { pendingTimer = false; const x = pendingV; pendingV = null; if (x && !(await putCv(env, x))) { await sleep(BUMP_GAP_MS); await putCv(env, x); } }));
+      }
+      return v;
+    }
+    await sleep(wait); // нет фонового контекста (вызов без ctx) — подождать до допустимого момента
+  }
+  if (!(await putCv(env, v))) { // ошибка (например, 429 по лимиту) не роняет запрос: один повтор в фоне
+    const retry = sleep(BUMP_GAP_MS).then(() => putCv(env, v));
     if (ctx?.waitUntil) ctx.waitUntil(retry); else await retry;
   }
   return v;
@@ -92,12 +113,15 @@ export async function jsonEtag(c, data, { maxAge = 15 } = {}) {
 
 /** Middleware: после любого успешного изменяющего запроса к админке/импорту/вопросам/медиатеке поднимает версию контента. */
 const BUMP_PATH = /^\/api\/(admin|metro\/admin|football\/admin|questions|media)(\/|$)/;
+// Эти запросы ничего не меняют в общем содержимом (или сами поднимают версию) — лишняя запись в KV не нужна
+const NO_BUMP_PATH = /^\/api\/(admin\/cache\/bump|questions\/check-key|admin\/users\/\d+\/reset-password)\/?$/;
 export async function bumpOnWrite(c, next) {
   await next();
   const m = c.req.method;
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return;
   if (c.res.status >= 400) return;
-  if (!BUMP_PATH.test(new URL(c.req.url).pathname)) return;
+  const path = new URL(c.req.url).pathname;
+  if (!BUMP_PATH.test(path) || NO_BUMP_PATH.test(path)) return;
   if (c.req.query('nobump')) return; // пакетный импорт: скрипт сам вызывает /api/admin/cache/bump в конце
   let ctx = null; try { ctx = c.executionCtx; } catch {}
   await bumpVersion(c.env, ctx);

@@ -3,6 +3,7 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { requireAuth, can } from './auth.js';
 import { J, fmtEkb, nowIso } from './util.js';
+import { kvPutSoft, kvGetSoft } from './kvsafe.js';
 import { renderReport } from './report-pdf.js';
 
 export const reportRoutes = new Hono();
@@ -164,13 +165,13 @@ let fontMem = null; // шрифт в памяти изолята: повторн
 export async function loadFont(env) {
   if (fontMem) return fontMem;
   const key = 'sys:font:report.ttf'; // шрифт кэшируется в KV (~750 КБ)
-  const hit = await env.KV.get(key, 'arrayBuffer');
+  const hit = await kvGetSoft(env, key, 'arrayBuffer');
   if (hit) return (fontMem = hit);
   const url = env.PDF_FONT_URL || 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf';
   const res = await fetch(url);
   if (!res.ok) throw new Error('Не удалось загрузить шрифт для PDF');
   const buf = await res.arrayBuffer();
-  await env.KV.put(key, buf);
+  await kvPutSoft(env, key, buf); // кэш шрифта; без записи просто скачаем заново в следующий раз
   return (fontMem = buf);
 }
 
