@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../app.jsx';
 import { api } from '../api.js';
-import { navigate, Card, Empty, Icon, iconTone, callName, fmtDate } from '../ui.jsx';
+import { navigate, Card, Empty, Icon, iconTone, callName, fmtDate, useAsync } from '../ui.jsx';
+
+// Главному администратору: заметное напоминание о людях, которые не помнят пароль
+function OwnerResetNotice() {
+  const r = useAsync(() => api('/api/admin/password-requests/count'), []);
+  const n = r.data?.open || 0;
+  return n ? <Card class="warn">Запросов на сброс пароля: <b>{n}</b>. <a href="#/admin/password-requests">Открыть и задать временный пароль</a>.</Card> : null;
+}
 import { wallFor, VideoWall } from '../lib/look.jsx';
 
 export const HOME_DEFAULT = {
@@ -97,6 +104,7 @@ export function Home() {
           {links.length > 0 && <div class="home-links">{links.map((l) => <a key={l.id} class="soc" href={l.url} target="_blank" rel="noopener"><Icon name={l.id === 'vk' ? 'vk' : l.id === 'tg' ? 'telegram' : 'link'} size={18} /><span>{l.label}</span></a>)}</div>}
         </div>
         <h1 class="home-hello">Здравствуйте, {callName(user)}!</h1>
+        {user.is_owner && <OwnerResetNotice />}
         {user.must_change_password && <Card class="warn">Вам выдан временный пароль. <a href="#/profile">Смените его в личном кабинете</a>.</Card>}
         <NextAction />
         <Widgets cfg={cfg} where="top" />
