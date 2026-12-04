@@ -146,7 +146,7 @@ mountTopics(metroRoutes);
 mountReview(metroRoutes);
 mountReviewAdmin(metroRoutes, 'metro.edit');
 
-// Импорт пакета (формат описан в README, раздел «Формат импорта»)
+// Импорт пакета (формат описан в docs/SETUP.md, раздел «Формат импорта»)
 metroRoutes.post('/admin/import', requirePerm(E), async (c) => c.json(await importBundle(c.env, await c.req.json())));
 
 export async function importBundle(env, bundle) {

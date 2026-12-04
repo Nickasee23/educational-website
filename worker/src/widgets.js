@@ -7,7 +7,7 @@ import { cached } from './cache.js';
 import { J } from './util.js';
 
 export const EKB = { lat: 56.8389, lon: 60.6057 };
-const UA = { 'User-Agent': 'UchebnyCentr/1.0 (+https://nickasee23.github.io/educational-website/)' };
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; PrivateSite/1.0)' };
 
 const MEM = new Map(); // L1: память изолята
 /**

@@ -14,6 +14,8 @@ describe('защитные заголовки и CORS', () => {
     expect(r.headers.get('Strict-Transport-Security')).toMatch(/max-age=\d+/);
     expect(r.headers.get('Content-Security-Policy')).toMatch(/default-src 'none'/);
     expect(r.headers.get('Permissions-Policy')).toMatch(/camera=\(\)/);
+    expect(r.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
+    expect(await r.json()).toEqual({ ok: true }); // имя сервиса не раскрывается
     expect(r.headers.get('Access-Control-Allow-Origin')).toBe('https://nickasee23.github.io');
   });
   it('CORS-проверка (OPTIONS) проходит и тоже с заголовками', async () => {
@@ -22,6 +24,12 @@ describe('защитные заголовки и CORS', () => {
     expect(r.headers.get('Access-Control-Allow-Origin')).toBe('https://nickasee23.github.io');
     expect(r.headers.get('Access-Control-Allow-Headers')).toMatch(/Authorization/i);
     expect(r.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+  it('корень воркера — пустой 404', async () => {
+    const r = await req('/');
+    expect(r.status).toBe(404);
+    expect(await r.text()).toBe('');
+    expect(r.headers.get('X-Robots-Tag')).toMatch(/noindex/);
   });
   it('чужой сайт не получает CORS', async () => {
     const r = await req('/api/health', { headers: { Origin: 'https://evil.example' } });

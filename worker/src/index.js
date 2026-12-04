@@ -38,8 +38,8 @@ app.use('/api/*', async (c, next) => {
 
 app.use('/api/*', etagAll);   // ETag/304 для всех GET-ответов JSON, где его не поставил сам обработчик (личные данные — private, no-cache)
 app.use('/api/*', bumpOnWrite); // любое изменение из админки/импорт → новая версия контента → кэш обновляется мгновенно
-app.get('/', (c) => c.text('Учебный центр API'));
-app.get('/api/health', (c) => c.json({ ok: true, service: 'aged-fog-8d3d' }));
+app.get('/', (c) => c.body(null, 404)); // корень ничего не сообщает о сайте
+app.get('/api/health', (c) => c.json({ ok: true }));
 app.route('/api/auth', authRoutes);
 app.route('/api/settings', settingsPublic);
 app.route('/api/admin/nodes', nodeAdminRoutes);

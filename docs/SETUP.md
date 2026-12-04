@@ -88,7 +88,7 @@ cd .. && node scripts/seed.mjs --remote --owner-email <почта владель
 
 | Переменная | Значение |
 |---|---|
-| `FRONTEND_URL` | адрес сайта на Pages, например `https://nickasee23.github.io/educational-website` (для ссылок в письмах) |
+| `FRONTEND_URL` | адрес сайта на Pages, например `https://nickasee23.github.io/fxx3tdsica` (для ссылок в письмах) |
 | `ALLOWED_ORIGINS` | откуда разрешены запросы к API: `https://nickasee23.github.io` (через запятую) |
 | `EMAIL_PROVIDER` | `console` / `resend` / `brevo` |
 | `EMAIL_FROM` | отправитель на домене, подтверждённом в Resend/Brevo, например `Учебный центр <no-reply@ваш-домен>`. Пока в нём заглушка `example.com`, реальная отправка отключена (письма идут в лог). Для проверки Resend разрешает `onboarding@resend.dev` (письма только на вашу почту в Resend) |

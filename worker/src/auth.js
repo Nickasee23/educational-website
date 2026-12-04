@@ -170,7 +170,7 @@ authRoutes.post('/forgot', async (c) => {
   // Поиск учётной записи и заявка — в фоне: время ответа не зависит от того, есть ли такой пользователь
   const work = (async () => {
     const row = await findByLogin(c.env, l);
-    if (!row || !row.active || row.is_owner) return; // главному администратору просить некого — пароль меняется через seed (см. README)
+    if (!row || !row.active || row.is_owner) return; // главному администратору просить некого — пароль меняется через seed (см. docs/SETUP.md)
     await c.env.DB.prepare('INSERT OR IGNORE INTO password_reset_requests (user_id, login, created_at) VALUES (?,?,?)').bind(row.id, row.login, now).run(); // вторая открытая заявка отсекается индексом
   })().catch((e) => console.error('forgot', String(e?.message || e)));
   try { c.executionCtx.waitUntil(work); } catch { await work; }

@@ -34,7 +34,7 @@ try {
   }
 } catch { /* файла нет — не страшно */ }
 const ownerPhone = normPhone(process.env.OWNER_PHONE);
-if (!ownerPhone) { console.error('Укажите OWNER_PHONE (российский номер, например +7XXXXXXXXXX), см. worker/.dev.vars.example и README'); process.exit(1); }
+if (!ownerPhone) { console.error('Укажите OWNER_PHONE (российский номер, например +7XXXXXXXXXX), см. worker/.dev.vars.example и docs/SETUP.md'); process.exit(1); }
 const OWNER = { full_name: process.env.OWNER_NAME || 'Администратор', phone: ownerPhone, login: process.env.OWNER_LOGIN || ownerPhone };
 const printed = [];
 const sql = [];
