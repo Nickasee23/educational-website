@@ -5,9 +5,12 @@ import { Pager, Header, Card, Btn, Field, Modal, useAsync, Loading, ErrorBox, Em
 
 export function AdminHome() {
   const { user } = useApp();
+  const pr = useAsync(() => (user.is_owner ? api('/api/admin/password-requests/count') : Promise.resolve(null)), []);
+  const prN = pr.data?.open || 0;
   const items = [
     ['users', 'Пользователи и доступ', 'users', can(user, 'admin.users') || can(user, 'football.assign')],
     ['roles', 'Роли и права', 'shield', can(user, 'admin.users')],
+    ['password-requests', prN ? `Запросы на сброс пароля (${prN})` : 'Запросы на сброс пароля', 'shield', !!user.is_owner],
     ['metro', 'Метрополитен: материалы', 'train', can(user, 'metro.edit')],
     ['football', 'Футбол: матчи для волонтёров', 'stadium', can(user, 'football.edit') || can(user, 'football.assign')],
     ['results', 'Результаты и отчёты', 'chart', can(user, 'metro.results') || can(user, 'football.results')],
@@ -174,7 +177,7 @@ export function AdminUsers() {
             <div>
               <FormFields value={edit} onChange={setEdit} fields={[
                 { key: 'full_name', label: 'ФИО', required: true }, { key: 'phone', label: 'Телефон', hint: 'Можно входить по телефону' },
-                { key: 'login', label: 'Логин', hint: 'Если пусто — логином будет телефон' }, { key: 'email', label: 'E-mail', hint: 'Для восстановления пароля' },
+                { key: 'login', label: 'Логин', hint: 'Если пусто — логином будет телефон' }, { key: 'email', label: 'E-mail', hint: 'Необязательно. Пароль восстанавливает главный администратор, почта для этого не нужна' },
                 { key: 'birth_date', label: 'Дата рождения', type: 'date' }, { key: 'account_expires_at', label: 'Срок аккаунта (необязательно)', type: 'datetime' },
               ]} />
               {edit.id && <Field label="Активен"><input type="checkbox" checked={edit.active !== 0 && edit.active !== false} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /></Field>}

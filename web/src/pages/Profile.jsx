@@ -71,10 +71,10 @@ export function Profile() {
             </div>
             <Field label="О себе"><textarea rows={3} {...F('about')} maxLength={1500} /></Field>
             <div class="grid2">
-              <Field label="E-mail" hint="Для восстановления пароля"><input type="email" {...F('email')} autoComplete="email" /></Field>
+              <Field label="E-mail" hint="Необязательно. Можно использовать для входа. Пароль восстанавливает главный администратор"><input type="email" {...F('email')} autoComplete="email" /></Field>
               <Field label="Телефон"><input type="tel" {...F('phone')} autoComplete="tel" placeholder="+7 900 000-00-00" /></Field>
             </div>
-            {contactChanged && <Field label="Текущий пароль" hint="E-mail и телефон используются для входа и восстановления, поэтому их смена подтверждается паролем"><input type="password" {...F('current_password')} required autoComplete="current-password" /></Field>}
+            {contactChanged && <Field label="Текущий пароль" hint="E-mail и телефон используются для входа, поэтому их смена подтверждается паролем"><input type="password" {...F('current_password')} required autoComplete="current-password" /></Field>}
             <Btn type="submit" disabled={busy}>{busy ? 'Сохранение…' : 'Сохранить'}</Btn>
           </form>
         </Card>

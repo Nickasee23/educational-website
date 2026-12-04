@@ -1,7 +1,7 @@
 import { createContext } from 'preact';
 import { useEffect, useState, useContext } from 'preact/hooks';
 import { api, setToken, getToken, setUnauthorizedHandler } from './api.js';
-import { Icon, Toasts, navigate, Loading, ErrorBox, Avatar } from './ui.jsx';
+import { Icon, Toasts, navigate, Loading, ErrorBox, Avatar, useAsync } from './ui.jsx';
 import { HolidayLayer } from './lib/holiday.jsx';
 import { applyLook, applyFavicon } from './lib/look.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
@@ -44,6 +44,7 @@ const amw = () => import('./pages/AdminMetroWork.jsx');
 const mt = () => import('./pages/MetroTests.jsx');
 const fbm = () => import('./pages/FootballMore.jsx');
 const ahelp = () => import('./pages/AdminHelp.jsx');
+const ares = () => import('./pages/AdminResets.jsx');
 const L = (m, n) => lazy(m, n);
 
 const ROUTES = [
@@ -56,7 +57,7 @@ const ROUTES = [
   ['/attempt/:id', L(att, 'AttemptPage')],
   ['/football', L(fb, 'FootballHome')], ['/football/loyalty', L(fbm, 'LoyaltyPage')], ['/football/matches', L(fbm, 'MatchesPage')], ['/football/leads', L(fbm, 'LeadsPage')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
   ['/football/match/:id/lesson/:item', L(fb, 'LessonPage')], ['/football/match/:id/video/:item', L(fb, 'FbVideoPage')],
-  ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
+  ['/admin', L(core, 'AdminHome')], ['/admin/users', L(core, 'AdminUsers')], ['/admin/password-requests', L(ares, 'AdminPasswordRequests')], ['/admin/roles', L(core, 'AdminRoles')], ['/admin/media', L(core, 'AdminMedia')], ['/admin/design', L(ac, 'AdminDesign')],
   ['/admin/metro', L(am, 'AdminMetro')], ['/admin/metro/doc/:id', L(am, 'AdminDoc')], ['/admin/questions/:section', L(am, 'AdminQuestions')], ['/admin/ai', L(ac, 'AdminAI')], ['/admin/results', L(am, 'AdminResults')],
   ['/admin/topics', L(ac, 'AdminTopics')], ['/admin/metro/repeat', L(arep, 'AdminRepeat')], ['/admin/metro/repeat/:id', L(arep, 'RepeatEditor')],
   ['/admin/holidays', L(ahol, 'AdminHolidays')], ['/admin/site', L(asite, 'AdminSite')], ['/admin/structure', L(astr, 'AdminStructure')], ['/admin/metro/shifts', L(amw, 'AdminShifts')], ['/admin/metro/pay', L(amw, 'AdminPay')], ['/admin/metro/changes', L(amw, 'AdminChanges')], ['/s/:id', L(nodes, 'NodePage')], ['/holiday-demo', L(ahol, 'HolidayDemoTest')], ['/admin/memo/:id', L(ac, 'MemoEditor')],
@@ -125,6 +126,14 @@ export function App() {
   );
 }
 
+// Только для главного администратора: число открытых запросов на сброс пароля (значок в шапке)
+export function ResetBadge() {
+  const r = useAsync(() => api('/api/admin/password-requests/count'), []);
+  const n = r.data?.open || 0;
+  if (!n) return null;
+  return <a class="top-link" href="#/admin/password-requests" title="Запросы на сброс пароля"><Icon name="shield" size={22} /><span>Запросы: {n}</span></a>;
+}
+
 function TopBar() {
   const { user, settings, logout } = useApp();
   const reviewer = can(user, 'metro.review') || can(user, 'football.review') || can(user, 'football.scoped_review');
@@ -133,6 +142,7 @@ function TopBar() {
       <a class="brand" href="#/">{settings.image_urls?.logo && <img src={settings.image_urls.logo} alt="" />}{settings.site?.title || 'Учебный центр'}</a>
       <div class="grow" />
       <SearchButton />
+      {user.is_owner && <ResetBadge />}
       {reviewer && <a class="top-link" href="#/review" title="Проверка"><Icon name="review" size={22} /><span>Проверка</span></a>}
       <a class="top-link" href="#/profile" title="Личный кабинет"><Avatar user={user} size={28} /><span>{user.first_name || user.full_name.split(' ')[1] || user.full_name.split(' ')[0]}</span></a>
       <button class="top-link" onClick={logout} title="Выйти"><Icon name="logout" size={22} /></button>
