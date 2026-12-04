@@ -49,11 +49,11 @@ design/               фото оформления по умолчанию + CR
 
 ```bash
 npm install
-cp worker/.dev.vars.example worker/.dev.vars
+cp worker/.dev.vars.example worker/.dev.vars   # затем впишите в .dev.vars OWNER_PHONE (телефон владельца; файл не попадает в git)
 bash scripts/reset-local.sh            # миграции локальной D1 + seed; пароли печатаются один раз
 npm run dev:worker                     # API: http://localhost:8787
 npm run dev:web                        # сайт: http://localhost:5173
-IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD='<пароль>' npm run import:metro -- --api http://localhost:8787
+IMPORT_LOGIN='<телефон владельца>' IMPORT_PASSWORD='<пароль>' npm run import:metro -- --api http://localhost:8787
 ```
 
 Проверки:
@@ -61,7 +61,7 @@ IMPORT_LOGIN=+7XXXXXXXXXX IMPORT_PASSWORD='<пароль>' npm run import:metro 
 ```bash
 npm test                               # модульные тесты воркера
 npm run build                          # сборка фронта + dry-run сборки воркера
-OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs   # на свежей БД после reset-local.sh
+OWNER_PHONE=+7XXXXXXXXXX OWNER_PASSWORD=... VOL_PASSWORD=... SUP_PASSWORD=... node scripts/smoke.mjs   # на свежей БД после reset-local.sh
 ```
 
 Письма восстановления локально не отправляются, а пишутся в лог `wrangler dev` (провайдер `console`).

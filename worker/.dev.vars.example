@@ -2,3 +2,14 @@ MEDIA_SIGNING_KEY=dev-change-me
 DEBUG=1
 ALLOWED_ORIGINS=*
 FRONTEND_URL=http://localhost:5173
+
+# --- Данные владельца для scripts/seed.mjs и scripts/smoke.mjs (в git их хранить нельзя; настоящий .dev.vars игнорируется git) ---
+OWNER_PHONE=+7XXXXXXXXXX
+# OWNER_NAME=Имя Фамилия
+# OWNER_LOGIN=   (если пусто — логином будет телефон)
+# Для боевой базы можно передать те же переменные в команде: OWNER_PHONE=+7... node scripts/seed.mjs --remote
+
+# --- Почта (по умолчанию письма только пишутся в лог) ---
+# EMAIL_PROVIDER=resend
+# RESEND_API_KEY=re_xxx   (боевой ключ задаётся командой: npx wrangler secret put RESEND_API_KEY)
+# EMAIL_FROM=Учебный центр <no-reply@ВАШ-ПОДТВЕРЖДЁННЫЙ-ДОМЕН>

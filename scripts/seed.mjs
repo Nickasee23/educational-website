@@ -5,13 +5,14 @@
 //   --no-samples       без примеров футбола
 //   --owner-email x@y  почта главного администратора (для восстановления пароля)
 //   --reset-owner      сгенерировать новый пароль владельцу, если он уже есть
+// Обязательная переменная окружения: OWNER_PHONE (телефон владельца). Необязательные: OWNER_NAME, OWNER_LOGIN.
 // Пароли генерируются при запуске, печатаются ОДИН раз в консоль и нигде не сохраняются.
 import { writeFile, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hashPassword, generatePassword } from '../worker/src/util.js';
+import { hashPassword, generatePassword, normPhone } from '../worker/src/util.js';
 
 const argv = process.argv.slice(2);
 const remote = argv.includes('--remote');
@@ -23,7 +24,18 @@ const q = (s) => (s === null || s === undefined ? 'NULL' : `'${String(s).replace
 const wr = (args, opts = {}) => execFileSync('npx', ['wrangler', ...args], { cwd: workerDir, stdio: opts.capture ? 'pipe' : 'inherit', encoding: 'utf8' });
 const target = remote ? '--remote' : '--local';
 
-const OWNER = { full_name: 'Никита', phone: '+7XXXXXXXXXX', login: '+7XXXXXXXXXX' };
+// Данные владельца берутся из переменных окружения (в репозитории их нет):
+//   OWNER_PHONE='+7XXXXXXXXXX'  (обязательно)   OWNER_NAME='Имя Фамилия' (по умолчанию «Администратор»)   OWNER_LOGIN (по умолчанию = телефон)
+// Если переменных нет в окружении, читаем их из worker/.dev.vars (этот файл не попадает в git).
+try {
+  for (const line of (await readFile(new URL('../worker/.dev.vars', import.meta.url), 'utf8')).split('\n')) {
+    const m = /^\s*(OWNER_PHONE|OWNER_NAME|OWNER_LOGIN)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+} catch { /* файла нет — не страшно */ }
+const ownerPhone = normPhone(process.env.OWNER_PHONE);
+if (!ownerPhone) { console.error('Укажите OWNER_PHONE (российский номер, например +7XXXXXXXXXX), см. worker/.dev.vars.example и README'); process.exit(1); }
+const OWNER = { full_name: process.env.OWNER_NAME || 'Администратор', phone: ownerPhone, login: process.env.OWNER_LOGIN || ownerPhone };
 const printed = [];
 const sql = [];
 

@@ -112,8 +112,8 @@ describe('утилиты', () => {
     expect(await verifyPassword('другой', h)).toBe(false);
   });
   it('телефон', () => {
-    expect(normPhone('+7XXXXXXXXXX')).toBe('+7XXXXXXXXXX');
-    expect(normPhone('+7XXXXXXXXXX')).toBe('+7XXXXXXXXXX');
+    expect(normPhone('+7-900-123-45-67')).toBe('+79001234567');
+    expect(normPhone('8 (900) 123 45 67')).toBe('+79001234567');
     expect(normPhone('abc')).toBe(null);
   });
   it('Range', () => {
