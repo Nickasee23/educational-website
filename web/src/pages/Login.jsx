@@ -3,6 +3,7 @@ import { api, setToken } from '../api.js';
 import { useApp } from '../app.jsx';
 import { navigate, Btn, Field, Icon } from '../ui.jsx';
 import { wallFor, VideoWall } from '../lib/look.jsx';
+import { bgSrc } from '../lib/bgsrc.js';
 
 /** Фон входа: по умолчанию — сплошной цвет (без фото). Владелец может выбрать изображение 4K или короткое видео без звука;
  *  у видео есть кнопка паузы, до загрузки показывается сплошной фон. */
@@ -15,7 +16,7 @@ export function LoginBackdrop({ site = {}, urls = {}, preview = false }) {
   useEffect(() => { if (reduce && ref.current) { ref.current.pause(); setPaused(true); } }, [ready]);
   return (
     <div class={`login-bg ${preview ? 'is-preview' : ''}`} style={{ background: color }}>
-      {mode === 'image' && urls.login_bg && <img class="login-bg-media" src={urls.login_bg} alt="" decoding="async" />}
+      {mode === 'image' && urls.login_bg && <img class="login-bg-media" src={urls.login_bg} {...bgSrc(urls.login_bg)} alt="" decoding="async" />}
       {mode === 'video' && urls.login_video && <>
         <video ref={ref} class={`login-bg-media ${ready ? 'ready' : ''}`} src={urls.login_video} autoPlay={!reduce} muted loop playsInline preload="metadata" onCanPlay={() => setReady(true)} />
         {!preview && <button class="bg-pause" onClick={() => { const v = ref.current; if (!v) return; if (v.paused) { v.play(); setPaused(false); } else { v.pause(); setPaused(true); } }} aria-label={paused ? 'Воспроизвести фон' : 'Пауза фона'}>

@@ -28,6 +28,8 @@ jobs:
           API_BASE: ${{ vars.API_BASE || 'https://aged-fog-8d3d.nickase4.workers.dev' }}
         run: |
           if [ -n "$API_BASE" ]; then echo "window.APP_CONFIG = { apiBase: '$API_BASE' };" > web/dist/config.js; fi
+          # Заранее открыть соединение с API (DNS + TLS), пока грузится сам сайт: первый запрос к серверу быстрее
+          if [ -n "$API_BASE" ]; then sed -i "s#</head>#  <link rel=\"preconnect\" href=\"$API_BASE\" crossorigin />\n  </head>#" web/dist/index.html; fi
           cp web/dist/index.html web/dist/404.html
       - uses: actions/upload-pages-artifact@v3
         with: { path: web/dist }

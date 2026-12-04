@@ -1,6 +1,7 @@
 // Личное оформление (тема, размер текста, декор), подсветка карточек, значок вкладки, видеообои по ссылке.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
+import { bgSrc } from './bgsrc.js';
 import { Icon, Modal, Btn, toast } from '../ui.jsx';
 
 export const THEMES = [['light', 'Светлая'], ['dark', 'Тёмная'], ['contrast', 'Контрастная'], ['calm', 'Спокойная']];
@@ -85,7 +86,7 @@ export function VideoWall({ wall, preview }) {
   const showVideo = url && !reduce && !failed && !(mobile && wall.mobile === 'off');
   return (
     <div class="video-wall" aria-hidden={preview ? 'true' : undefined}>
-      {poster && <img class="video-wall-media" src={poster} alt="" decoding="async" />}
+      {poster && <img class="video-wall-media" src={poster} {...bgSrc(poster)} alt="" decoding="async" />}
       {showVideo && <video ref={ref} class={`video-wall-media ${ready ? 'ready' : ''}`} src={url} poster={poster} autoPlay muted loop={wall.loop !== false} playsInline preload="metadata" onCanPlay={() => setReady(true)} onError={() => setFailed(true)} />}
       <div class="video-wall-dim" style={{ background: `rgba(0,0,0,${wall.dim ?? 0.35})` }} />
       {showVideo && !preview && <button class="bg-pause" onClick={() => { const v = ref.current; if (!v) return; if (v.paused) { v.play(); setPaused(false); } else { v.pause(); setPaused(true); } }} aria-label={paused ? 'Воспроизвести фон' : 'Пауза фона'}><Icon name={paused ? 'play' : 'pause'} size={18} /><span>{paused ? 'Фон' : 'Пауза'}</span></button>}

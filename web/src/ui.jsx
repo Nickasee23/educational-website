@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'preact/hooks';
 import { api, mediaUrl, uploadFile, registerYadisk } from './api.js';
+import { bgSrc } from './lib/bgsrc.js';
 import { TrainIcon } from './lib/trains.jsx';
 
 export const TZ = 'Asia/Yekaterinburg';
@@ -240,7 +241,8 @@ export function ActiveFilters({ items, onReset }) {
 /** Фон раздела: фото владельца с затемнением (настройка «Затемнение»), без фото — спокойный цвет */
 export function SectionBg({ url, mobileUrl }) {
   if (!url && !mobileUrl) return <div class="page-bg page-bg-plain" />;
-  return (<div class="page-bg"><picture>{mobileUrl && <source media="(max-width: 700px)" srcSet={mobileUrl} />}<img src={url || mobileUrl} alt="" decoding="async" /></picture><div class="page-bg-dim" /></div>);
+  const mb = bgSrc(mobileUrl), db = bgSrc(url || mobileUrl);
+  return (<div class="page-bg"><picture>{mobileUrl && <source media="(max-width: 700px)" srcSet={mb.srcSet || mobileUrl} sizes={mb.sizes} />}<img src={url || mobileUrl} srcSet={db.srcSet} sizes={db.sizes} alt="" decoding="async" /></picture><div class="page-bg-dim" /></div>);
 }
 export const Bg = SectionBg;
 
