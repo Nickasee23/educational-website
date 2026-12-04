@@ -40,3 +40,17 @@ describe('защитные заголовки и CORS', () => {
     expect(r.headers.get('Content-Security-Policy')).not.toMatch(/default-src/);
   });
 });
+
+import { Hono } from 'hono';
+import { securityHeaders } from '../src/security.js';
+describe('защитные заголовки на ответе с неизменяемыми заголовками (как у проксированного fetch)', () => {
+  it('добавляются и к таким ответам', async () => {
+    const a = new Hono();
+    a.use('*', securityHeaders);
+    a.get('/api/x', () => Response.redirect('https://example.org/', 302));
+    const r = await a.fetch(new Request('https://api.test/api/x'));
+    expect(r.status).toBe(302);
+    expect(r.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(r.headers.get('Location')).toBe('https://example.org/');
+  });
+});
