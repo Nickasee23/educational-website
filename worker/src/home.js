@@ -156,7 +156,12 @@ homeRoutes.get('/search', async (c) => {
   // пункты инструкций — сверху, со ссылкой на раздел и короткой выдержкой «что делать»
   const instrItems = (instr?.items || []).map((it) => {
     const sect = String(it.section || it.doc_title || '').split(' / ').pop();
-    const title = `${it.doc_code}${it.clause ? ' · п. ' + it.clause : ''}${sect ? ' — ' + sect : ''}`;
+    // если пункт лежит внутри длинного раздела, заголовок берём из выдержки (номер пункта и суть неисправности)
+    const near = (it.excerpt || '').match(/(\d+(?:\.\d+){1,3})\.\s+(.{8,110})/);
+    const cl = near ? near[1] : it.clause;
+    let tail = near ? near[2].replace(/\s+/g, ' ').trim() : sect;
+    if (tail && !/[.!?…]$/.test(tail) && near && near[2].length >= 110) tail += '…';
+    const title = `${it.doc_code}${cl ? ' · п. ' + cl : ''}${tail ? ' — ' + tail : ''}`;
     return { s: 'metro', k: 'instr', id: `${it.doc_id}:${it.anchor || it.clause || ''}`, t: title, x: it.excerpt || '', h: `#/metro/doc/${it.doc_id}${it.anchor ? '?h=' + encodeURIComponent(it.anchor) : ''}`, g: 'Неисправности и инструкции' };
   });
   const items = [...instrItems, ...titled];
