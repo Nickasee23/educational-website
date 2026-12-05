@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'preact/hooks';
+import { InstrFindBox } from './InstrSearch.jsx';
 import { api, mediaUrl } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { NodeTiles } from './Nodes.jsx';
@@ -30,6 +31,7 @@ export function MetroHome() {
       <div class="container">
         <Header title="Метрополитен" back="/" />
         <HolidayScene settings={settings} section="metro" />
+        <InstrFindBox />
         <RepeatTeaser />
         <Tiles tiles={metroTiles(settings, user)} layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} onOpen={(t) => navigate('/metro/' + t.id)} />
         <NodeTiles parent="metro" layout={site.tile_layout || 'grid'} size={site.tile_size || 'l'} />

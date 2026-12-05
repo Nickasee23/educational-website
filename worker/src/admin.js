@@ -37,11 +37,11 @@ export const settingsPublic = new Hono();
 settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; for (const k of PRIVATE_KEYS) delete s[k]; return s; }), { maxAge: 30 }));
 
 export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library', 'holidays', 'review',
-  'home', 'texts', 'favicon', 'search', 'pay', 'work_calendar', 'shift_types', 'forecast', 'loyalty', 'fb_tabs', 'wallpapers', 'nav'];
+  'home', 'texts', 'favicon', 'search', 'pay', 'work_calendar', 'shift_types', 'forecast', 'loyalty', 'fb_tabs', 'wallpapers', 'nav', 'music'];
 // закрытые ключи: не отдаются в публичных настройках (у них свои эндпоинты с проверкой прав)
 export const PRIVATE_KEYS = ['pay', 'loyalty', 'photo_library'];
 // поля с медиа в новых настройках: *_media_id → *_url (публичные ссылки)
-const MEDIA_KEYS = ['home', 'favicon', 'wallpapers', 'nav'];
+const MEDIA_KEYS = ['home', 'favicon', 'wallpapers', 'nav', 'music'];
 const mediaFieldIds = (v, out = []) => { if (Array.isArray(v)) v.forEach((x) => mediaFieldIds(x, out)); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/(^|_)media_id$/.test(k) && Number(x) > 0) out.push(Number(x)); else if (x && typeof x === 'object') mediaFieldIds(x, out); } return out; };
 const mediaFieldUrls = (v, url) => { if (Array.isArray(v)) v.forEach((x) => mediaFieldUrls(x, url)); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/(^|_)media_id$/.test(k)) v[k.replace(/media_id$/, 'url')] = url(x); else if (x && typeof x === 'object') mediaFieldUrls(x, url); } };
 export async function readSettings(c) {

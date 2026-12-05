@@ -93,6 +93,12 @@ metroWork.put('/shifts/entry', async (c) => {
   await c.env.DB.batch(stmts);
   return c.json({ ok: true });
 });
+// Опубликованные ведомости путей (для «баранок» в разъяснениях): только строки, без фото
+metroWork.get('/sheets', async (c) => {
+  if (!targetUser(c)) return deny(c);
+  const items = await cached(c, 'shift:sheets', async () => (await c.env.DB.prepare("SELECT id, title, day_type, track, station, period_from, period_to, rows FROM shift_sheets WHERE status='published' AND doc_type='track_sheet'").all()).results.map((x) => ({ ...x, rows: J(x.rows, []) })));
+  return c.json({ items });
+});
 // Таблица переходов «ночная → утренняя» (утверждённые записи)
 export const transitionsAll = (c) => cached(c, 'shift:trans', async () => (await c.env.DB.prepare('SELECT * FROM shift_transitions ORDER BY night_code, id').all()).results.map((t) => ({ ...t, days: J(t.days, ['any']), next_days: J(t.next_days, ['any']) })));
 metroWork.get('/shifts/transitions', async (c) => {
@@ -258,6 +264,59 @@ metroWorkAdmin.put('/transitions/:id', editor, async (c) => {
 metroWorkAdmin.delete('/transitions/:id', editor, async (c) => {
   await c.env.DB.prepare('DELETE FROM shift_transitions WHERE id=?').bind(Number(c.req.param('id'))).run();
   return c.json({ ok: true });
+});
+// Исходные фото и ведомости путей: загрузка комплекта, ручная сверка строк, публикация версии (прежняя — в архив)
+const SH_FIELDS = ['title', 'doc_type', 'day_type', 'track', 'station', 'period_from', 'period_to', 'media_ids', 'rows', 'note'];
+const shNorm = (b) => Object.fromEntries(SH_FIELDS.filter((k) => k in b).map((k) => [k, k === 'media_ids' || k === 'rows' ? JSON.stringify(Array.isArray(b[k]) ? b[k].slice(0, k === 'rows' ? 2000 : 60) : []) : b[k] === '' || b[k] == null ? null : String(b[k]).slice(0, 500)]));
+const shOut = (x) => ({ ...x, media_ids: J(x.media_ids, []), rows: J(x.rows, []) });
+metroWorkAdmin.get('/sheets', editor, async (c) => c.json({ items: (await c.env.DB.prepare("SELECT id, title, doc_type, day_type, track, station, period_from, period_to, media_ids, status, version, prev_id, note, updated_at, published_at, json_array_length(rows) n FROM shift_sheets ORDER BY status='archived', updated_at DESC").all()).results.map((x) => ({ ...x, media_ids: J(x.media_ids, []) })) }));
+metroWorkAdmin.get('/sheets/:id', editor, async (c) => { const x = await c.env.DB.prepare('SELECT * FROM shift_sheets WHERE id=?').bind(Number(c.req.param('id'))).first(); return x ? c.json({ item: shOut(x) }) : c.json({ error: 'Не найдено' }, 404); });
+metroWorkAdmin.post('/sheets', editor, async (c) => {
+  const b = shNorm(await c.req.json()); if (!b.title) return c.json({ error: 'Название комплекта' }, 400);
+  const k = Object.keys(b);
+  const r = await c.env.DB.prepare(`INSERT INTO shift_sheets (${k.join(',')}) VALUES (${k.map(() => '?').join(',')}) RETURNING id`).bind(...k.map((x) => b[x])).first();
+  return c.json({ id: r.id });
+});
+metroWorkAdmin.put('/sheets/:id', editor, async (c) => {
+  const id = Number(c.req.param('id')), b = shNorm(await c.req.json()), k = Object.keys(b);
+  const cur = await c.env.DB.prepare('SELECT status FROM shift_sheets WHERE id=?').bind(id).first();
+  if (!cur) return c.json({ error: 'Не найдено' }, 404);
+  if (cur.status !== 'draft') return c.json({ error: 'Опубликованная версия не редактируется: создайте новую версию' }, 400);
+  if (k.length) await c.env.DB.prepare(`UPDATE shift_sheets SET ${k.map((x) => `${x}=?`).join(',')}, updated_at=? WHERE id=?`).bind(...k.map((x) => b[x]), nowIso(), id).run();
+  return c.json({ ok: true });
+});
+// новая версия из опубликованной (черновик-копия)
+metroWorkAdmin.post('/sheets/:id/version', editor, async (c) => {
+  const x = await c.env.DB.prepare('SELECT * FROM shift_sheets WHERE id=?').bind(Number(c.req.param('id'))).first(); if (!x) return c.json({ error: 'Не найдено' }, 404);
+  const r = await c.env.DB.prepare("INSERT INTO shift_sheets (title, doc_type, day_type, track, station, period_from, period_to, media_ids, rows, status, version, prev_id, note) VALUES (?,?,?,?,?,?,?,?,?,'draft',?,?,?) RETURNING id")
+    .bind(x.title, x.doc_type, x.day_type, x.track, x.station, x.period_from, x.period_to, x.media_ids, x.rows, (x.version || 1) + 1, x.id, x.note).first();
+  return c.json({ id: r.id });
+});
+// публикация: повтор того же комплекта без изменений копию не создаёт; прежняя опубликованная версия → архив (история сохраняется)
+metroWorkAdmin.post('/sheets/:id/publish', editor, async (c) => {
+  const id = Number(c.req.param('id'));
+  const x = await c.env.DB.prepare('SELECT * FROM shift_sheets WHERE id=?').bind(id).first(); if (!x) return c.json({ error: 'Не найдено' }, 404);
+  const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(x.rows + '|' + x.day_type + '|' + x.track + '|' + x.doc_type)))].slice(0, 12).map((v) => v.toString(16).padStart(2, '0')).join('');
+  const same = await c.env.DB.prepare("SELECT id FROM shift_sheets WHERE status='published' AND checksum=? AND id<>?").bind(sum, id).first();
+  if (same) return c.json({ error: `Такой же комплект уже опубликован (№${same.id}) — копия не создаётся` }, 409);
+  const st = [c.env.DB.prepare("UPDATE shift_sheets SET status='published', checksum=?, published_at=?, updated_at=? WHERE id=?").bind(sum, nowIso(), nowIso(), id)];
+  if (x.prev_id) st.push(c.env.DB.prepare("UPDATE shift_sheets SET status='archived', updated_at=? WHERE id=? AND status='published'").bind(nowIso(), x.prev_id));
+  await c.env.DB.batch(st);
+  return c.json({ ok: true });
+});
+// откат: архивная версия снова действует, текущая опубликованная уходит в архив
+metroWorkAdmin.post('/sheets/:id/restore', editor, async (c) => {
+  const id = Number(c.req.param('id'));
+  const x = await c.env.DB.prepare('SELECT * FROM shift_sheets WHERE id=?').bind(id).first(); if (!x || x.status !== 'archived') return c.json({ error: 'Восстановить можно только архивную версию' }, 400);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE shift_sheets SET status='archived', updated_at=? WHERE status='published' AND title=? AND COALESCE(day_type,'')=COALESCE(?,'') AND COALESCE(track,'')=COALESCE(?,'')").bind(nowIso(), x.title, x.day_type, x.track),
+    c.env.DB.prepare("UPDATE shift_sheets SET status='published', updated_at=? WHERE id=?").bind(nowIso(), id),
+  ]);
+  return c.json({ ok: true });
+});
+metroWorkAdmin.delete('/sheets/:id', editor, async (c) => {
+  const r = await c.env.DB.prepare("DELETE FROM shift_sheets WHERE id=? AND status='draft'").bind(Number(c.req.param('id'))).run();
+  return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'Удалить можно только черновик' }, 400);
 });
 // Сознательный пересчёт прошлого периода: сначала список изменяемых дат, затем применение
 metroWorkAdmin.post('/shifts/:id/recalc', editor, async (c) => {

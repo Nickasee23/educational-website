@@ -342,12 +342,9 @@ export function toast(text, tone = 'ok') {
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<i>$2</i>').replace(/\[(.+?)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-/** Якорь заголовка: одинаковые заголовки получают суффикс */
-export function slug(t, used) {
-  let b = String(t).toLowerCase().replace(/[*_`]/g, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'h';
-  if (used) { const n = used.get(b) || 0; used.set(b, n + 1); if (n) b = `${b}-${n}`; }
-  return b;
-}
+/** Якорь заголовка — общий модуль поиска (одинаковые якоря в лекции и в результатах поиска) */
+import { slug } from './lib/docsearch.js';
+export { slug };
 /** Оглавление из заголовков Markdown (## и ###) — ссылки на якоря в тексте */
 export function headingsOf(md = '') {
   const used = new Map(), out = [];

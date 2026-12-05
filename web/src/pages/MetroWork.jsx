@@ -9,6 +9,7 @@ import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
 import { holidaySet } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
+import { baranki } from '../lib/sheets-core.js';
 
 const ekbToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
 const shiftMonth = (ym, d) => { const [y, m] = ym.split('-').map(Number); const x = new Date(Date.UTC(y, m - 1 + d, 1)); return x.toISOString().slice(0, 7); };
@@ -253,6 +254,7 @@ const OP_ICON = { work: 'train', sub: 'repeat', turn: 'route', move: 'walk', gd:
 export function ExplainPage({ id }) {
   const { settings } = useApp();
   const r = useAsync(() => api('/api/metro/work/explanations/' + id), [id]);
+  const sh = useAsync(() => api('/api/metro/work/sheets').catch(() => ({ items: [] })), []);
   if (r.loading) return <Loading />;
   if (r.error) return <div class="container"><Header title={tx(settings, 'expl.title')} back="/metro/explain" /><ErrorBox error={r.error} /></div>;
   const e = r.data, chk = checkOps(e.ops);
@@ -275,6 +277,10 @@ export function ExplainPage({ id }) {
           {o.unclear && <div class="small warn-text">Поле на уточнении: {o.unclear}</div>}
           <FeedbackButton compact kind="shift_op" refId={`${e.id}:${o.i}`} version={e.updated_at} context={{ code: e.code, row: o.i + 1, label: o.label }} />
         </div>))}</div>
+      {(() => { const dt = /выход/i.test(e.variant || '') ? 'weekend' : /будн|рабоч/i.test(e.variant || '') ? 'weekday' : null; const b = baranki(sh.data?.items || [], e.code, dt); if (!b.removed.length && !b.added.length) return null; return <Card><b>Баранки по ведомости пути</b>
+        {b.removed.map((x, i) => <div key={'r' + i} class="baranka removed"><span class="badge badge-orange">Баранка снята · едет {x.by}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''} <span class="small muted">({x.sheet}{x.note ? `; ${x.note}` : ''})</span></div>)}
+        {b.added.map((x, i) => <div key={'a' + i} class="baranka added"><span class="badge badge-blue">Добавлена · вместо явки {x.from}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''} <span class="small muted">({x.sheet})</span></div>)}
+        <p class="small muted">Метка снятия не меняет табель и оплату. Исходные интервалы разъяснения выше сохранены без изменений.</p></Card>; })()}
       {e.text && <Card><b>Пояснение владельца</b><p style="white-space:pre-line">{e.text}</p></Card>}
       {e.meta?.notes && <Card><b>Примечание</b><p style="white-space:pre-line">{e.meta.notes}</p></Card>}
       {e.meta?.legend && <Card><b>Обозначения</b><table class="table small"><tbody>{e.meta.legend.map(([k, v]) => <tr key={k}><td><b>{k}</b></td><td>{v}</td></tr>)}</tbody></table></Card>}

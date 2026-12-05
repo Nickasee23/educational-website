@@ -34,6 +34,7 @@ function SearchPanel({ onClose }) {
           {res && !res.items.length && !busy && <div class="empty">Ничего не найдено. Попробуйте код («35П»), часть названия или другое написание.</div>}
           {Object.entries(groups).map(([g, list]) => (<div key={g}><div class="search-g">{g}</div>
             {list.map((it) => <a key={it.k + it.id} class="search-item" href={it.h} onClick={onClose}><span class="grow">{it.t}</span><span class="muted small">{SEC[it.s]}</span></a>)}</div>))}
+          <a class="search-item" href={`#/metro/find${q.trim() ? '?q=' + encodeURIComponent(q.trim()) : ''}`} onClick={onClose}><span class="grow"><Icon name="book" size={16} /> Найти инструкцию{q.trim() ? `: «${q.trim()}»` : ''}</span><span class="muted small">Метро</span></a>
           {!res && <div class="muted small">Например: «35П», «баранки», «где сбор 5 гейт». Открыть поиск: Ctrl+K или «/».</div>}
         </div>
       </div>

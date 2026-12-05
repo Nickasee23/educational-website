@@ -128,3 +128,55 @@ describe('нормы по производственному календарю'
     f.mockRestore();
   });
 });
+
+describe('Найти инструкцию', () => {
+  it('индекс строится по расписанию; опечатки, формы слов и синонимы; ссылка на пункт', async () => {
+    const { cronDocIndex } = await import('../src/docsearch.js');
+    const d = env.DB.raw.prepare("INSERT INTO documents (code, title, status, edition) VALUES ('Э2Е21Т', 'Инструкция по неисправностям', 'published', 'утв. 30.12.2021') RETURNING id").get().id;
+    const md = '# 5. Неисправности управления дверьми\n\n## 5.2. Не закрываются двери.\n\n5.2.1. Не закрываются двери на всем поезде. Проверить положение выключателя.\n\n## 6. Тормоза\n\nПри неисправности тормозов вагона действовать по пункту 6.1.';
+    env.DB.raw.prepare("INSERT INTO doc_materials (document_id, kind, content, status, updated_at) VALUES (?, 'lecture', ?, 'published', '2026-12-05T00:00:00Z')").run(d, md);
+    const hidden = env.DB.raw.prepare("INSERT INTO documents (code, title, status) VALUES ('Черновик', 'Черновик', 'draft') RETURNING id").get().id;
+    env.DB.raw.prepare("INSERT INTO doc_materials (document_id, kind, content, status) VALUES (?, 'lecture', '# Двери не закрываются', 'published')").run(hidden);
+    expect(await cronDocIndex(env)).toBe(1);
+    const s = async (q) => j(await call('/api/metro/instr/search?q=' + encodeURIComponent(q), { token: tok }));
+    const a = await s('не закрываются двери');
+    expect(a.items[0]).toMatchObject({ doc_id: d, clause: '5.2', anchor: 'h-5-2-не-закрываются-двери', edition: 'утв. 30.12.2021' });
+    expect(a.items.every((x) => x.doc_id === d)).toBe(true); // черновик в выдачу не попадает
+    expect((await s('поломались двери')).items.length).toBeGreaterThan(0);
+    expect((await s('неисправность тормозов')).items[0].section).toContain('Тормоза');
+    const typo = await s('двери не закрываютя');
+    expect(typo.items[0].clause).toBe('5.2');
+    expect((await s('пантограф')).items).toEqual([]);
+    expect(await cronDocIndex(env)).toBe(0); // повторный запуск ничего не делает
+  });
+});
+
+describe('ведомости путей и «баранки»', () => {
+  it('проверка строк: пропуск времени, сомнительное время, два исполнителя на рейс', async () => {
+    const { checkRows, baranki } = await import('../../web/src/lib/sheets-core.js');
+    const iss = checkRows([{ route: '20П', time: '7:37', plan: '2.03' }, { route: '20П', time: '7:37', plan: '2.03', actual: '2.05' }, { route: '21П', time: '25:10', plan: '1.04' }, { route: '22П', plan: '1.05' }]);
+    expect(iss.map((x) => x.i)).toEqual([1, 2, 3]);
+    const b = baranki([{ id: 1, title: 'Чкаловская 2 путь', day_type: 'weekday', track: '2', rows: [{ route: '20П', time: '7:37', plan: '2.03', actual: '2.09' }, { route: '21П', time: '8:13', plan: '2.03' }] }], '2_03', 'weekday');
+    expect(b.removed).toHaveLength(1); expect(b.removed[0]).toMatchObject({ by: '2.09', route: '20П' });
+    expect(baranki([{ id: 1, day_type: 'weekday', rows: [{ route: '20П', time: '7:37', plan: '2.03', actual: '2.09' }] }], '2.09', 'weekday').added).toHaveLength(1);
+    expect(baranki([{ id: 1, day_type: 'weekend', rows: [{ route: '20П', time: '7:37', plan: '2.03', actual: '2.09' }] }], '2.03', 'weekday').removed).toHaveLength(0);
+  });
+  it('публикация: повтор того же комплекта не создаёт копию; новая версия архивирует прежнюю; откат', async () => {
+    const mk = async (body) => (await j(await call('/api/metro/admin/work/sheets', { method: 'POST', token: tok, body }))).id;
+    const body = { title: 'Чкаловская 1 путь', doc_type: 'track_sheet', day_type: 'weekday', track: '1', rows: [{ route: '20П', time: '7:37', plan: '2.03', actual: '2.09' }] };
+    const a = await mk(body);
+    expect((await call(`/api/metro/admin/work/sheets/${a}/publish`, { method: 'POST', token: tok })).status).toBe(200);
+    const dup = await mk(body);
+    expect((await call(`/api/metro/admin/work/sheets/${dup}/publish`, { method: 'POST', token: tok })).status).toBe(409);
+    expect((await call(`/api/metro/admin/work/sheets/${a}`, { method: 'PUT', token: tok, body: { note: 'x' } })).status).toBe(400);
+    const v2 = (await j(await call(`/api/metro/admin/work/sheets/${a}/version`, { method: 'POST', token: tok }))).id;
+    await call(`/api/metro/admin/work/sheets/${v2}`, { method: 'PUT', token: tok, body: { rows: [{ route: '20П', time: '7:37', plan: '2.03', actual: '2.07' }] } });
+    expect((await call(`/api/metro/admin/work/sheets/${v2}/publish`, { method: 'POST', token: tok })).status).toBe(200);
+    const st = (id) => env.DB.raw.prepare('SELECT status FROM shift_sheets WHERE id=?').get(id).status;
+    expect([st(a), st(v2)]).toEqual(['archived', 'published']);
+    const pub = await j(await call('/api/metro/work/sheets', { token: tok }));
+    expect(pub.items.map((x) => x.rows[0].actual)).toEqual(['2.07']);
+    await call(`/api/metro/admin/work/sheets/${a}/restore`, { method: 'POST', token: tok });
+    expect([st(a), st(v2)]).toEqual(['published', 'archived']);
+  }, 30000);
+});

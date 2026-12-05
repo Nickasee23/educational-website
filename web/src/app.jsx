@@ -7,6 +7,7 @@ import { applyLook, applyFavicon } from './lib/look.jsx';
 import { Login, Forgot, Reset } from './pages/Login.jsx';
 import { Home } from './pages/Home.jsx';
 import { SearchButton } from './lib/search.jsx';
+import { MusicDock } from './lib/music.jsx';
 
 export const Ctx = createContext(null);
 // Название сайта — одна настройка (Админка → Сайт → Название и иконка: «Название сайта», settings.site.title). Здесь только запасное значение.
@@ -43,6 +44,8 @@ const astr = () => import('./pages/AdminStructure.jsx');
 const nodes = () => import('./pages/Nodes.jsx');
 const mw = () => import('./pages/MetroWork.jsx');
 const mpay = () => import('./pages/Payroll.jsx');
+const isrch = () => import('./pages/InstrSearch.jsx');
+const amusic = () => import('./pages/AdminMusic.jsx');
 const amw = () => import('./pages/AdminMetroWork.jsx');
 const mt = () => import('./pages/MetroTests.jsx');
 const fbm = () => import('./pages/FootballMore.jsx');
@@ -55,7 +58,7 @@ const ROUTES = [
   ['/metro', L(metro, 'MetroHome')], ['/metro/repeat', L(rep, 'RepeatPage')], ['/metro/library', L(metro, 'Library')], ['/metro/doc/:id', L(metro, 'DocPage')], ['/metro/testing', L(metro, 'Testing')],
   ['/metro/tickets', L(metro2, 'Tickets')], ['/metro/ticket/:id', L(metro2, 'TicketPage')], ['/metro/ticket/:id/:mode', L(metro2, 'TicketPage')],
   ['/metro/videos', L(metro2, 'MetroVideos')], ['/metro/video/:id', L(metro2, 'VideoPage')], ['/metro/memos', L(metro2, 'Memos')], ['/metro/memo/:id', L(metro2, 'MemoPage')],
-  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mpay, 'PayPage')], ['/metro/pay-legacy', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
+  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mpay, 'PayPage')], ['/metro/find', L(isrch, 'InstrSearch')], ['/admin/metro/synonyms', L(isrch, 'AdminSynonyms')], ['/admin/music', L(amusic, 'AdminMusic')], ['/metro/pay-legacy', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
   ['/metro/test/:id', L(mt, 'TestStart')], ['/admin/metro/tests', L(mt, 'AdminTests')], ['/admin/metro/test/:id', L(mt, 'AdminTestEditor')], ['/admin/feedback', L(mt, 'AdminFeedback')], ['/admin/help', L(ahelp, 'AdminHelp')],
   ['/attempt/:id', L(att, 'AttemptPage')],
   ['/football', L(fb, 'FootballHome')], ['/football/loyalty', L(fbm, 'LoyaltyPage')], ['/football/matches', L(fbm, 'MatchesPage')], ['/football/leads', L(fbm, 'LeadsPage')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
@@ -115,7 +118,7 @@ export function App() {
   const pub = match(PUBLIC, route.path);
   if (!user) {
     const [C, params] = pub || [Login, {}];
-    return <Ctx.Provider value={ctx}><HolidayLayer settings={settings} path={route.path} authed={false} /><C {...params} /><Toasts /></Ctx.Provider>;
+    return <Ctx.Provider value={ctx}><HolidayLayer settings={settings} path={route.path} authed={false} /><div class="music-float"><MusicDock settings={settings} path={route.path} authed={false} /></div><C {...params} /><Toasts /></Ctx.Provider>;
   }
   // ?preview=1 — владелец смотрит страницу входа (например, в предпросмотре праздничной темы), не выходя из учётной записи
   if (pub && (route.path !== '/login' || route.query.preview)) { const [C, params] = pub; return <Ctx.Provider value={ctx}><HolidayLayer settings={settings} path={route.path} authed={false} /><C {...params} preview={!!route.query.preview} /><Toasts /></Ctx.Provider>; }
@@ -147,6 +150,7 @@ function TopBar() {
       <a class="brand" href="#/">{settings.image_urls?.logo && <img src={settings.image_urls.logo} alt="" />}{settings.site?.title || SITE_TITLE_DEFAULT}</a>
       <div class="grow" />
       <SearchButton />
+      <MusicDock settings={settings} path={location.hash.slice(1).split('?')[0] || '/'} authed user={user} />
       {user.is_owner && <ResetBadge />}
       {reviewer && <a class="top-link" href="#/review" title="Проверка"><Icon name="review" size={22} /><span>Проверка</span></a>}
       <a class="top-link" href="#/profile" title="Личный кабинет"><Avatar user={user} size={28} /><span>{user.first_name || user.full_name.split(' ')[1] || user.full_name.split(' ')[0]}</span></a>

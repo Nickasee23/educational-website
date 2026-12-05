@@ -13,6 +13,7 @@ import { widgetRoutes } from './widgets.js';
 import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { metroWork, metroWorkAdmin } from './metrowork.js';
 import { cronWorkCalendars } from './normcal.js';
+import { instrRoutes, cronDocIndex } from './docsearch.js';
 import { metroTestsAdmin, metroTestsPublic } from './metrotests.js';
 import { homeRoutes, feedbackRoutes } from './home.js';
 import { fbx } from './fbx.js';
@@ -51,6 +52,7 @@ app.route('/api/metro/admin/work', metroWorkAdmin); // до metroRoutes: сво�
 app.route('/api/metro/work', metroWork);
 app.route('/api/metro/admin/tests', metroTestsAdmin);
 app.route('/api/metro/tests', metroTestsPublic);
+app.route('/api/metro/instr', instrRoutes);
 app.route('/api/metro', metroRoutes);
 app.route('/api/football/x', fbx);
 app.route('/api/football', footballRoutes);
@@ -77,5 +79,7 @@ export default {
     // раз в сутки (первый запуск после 00:00 UTC) — проверка производственного календаря на обновления
     const d = new Date(event.scheduledTime || Date.now());
     if (d.getUTCHours() === 0 && d.getUTCMinutes() < 5) ctx.waitUntil(cronWorkCalendars(env));
+    // раз в 30 минут — индекс «Найти инструкцию» для изменённых лекций (обычно ничего не делает: один лёгкий запрос)
+    if (d.getUTCMinutes() % 30 < 5) ctx.waitUntil(cronDocIndex(env).catch((e) => console.error('docindex', String(e?.message || e))));
   },
 };

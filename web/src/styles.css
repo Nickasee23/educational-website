@@ -686,3 +686,19 @@ input.invalid, select.invalid, textarea.invalid { border-color: #d93025 !importa
 .tabel-box { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
 .transition-box { margin: 8px 0; padding: 8px 10px; border: 1px dashed #1d4ed8; border-radius: 10px; }
 .hist-edit { margin: 8px 0; }
+.instr-box { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 14px; margin: 8px 0 12px; }
+.instr-box input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; padding: 8px 0; outline: none; }
+.instr-card .instr-ex { margin: 6px 0 10px; line-height: 1.45; }
+.admin-group-h { font-size: 18px; margin: 18px 4px 6px; }
+.music-dock { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.music-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: min(340px, 92vw); padding: 12px 36px 12px 12px; border-radius: 14px; background: var(--card); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.music-pill { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.music-float { position: fixed; right: 12px; top: 12px; z-index: 50; }
+.music-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 640px) { .music-pill { font-size: 12px; padding: 3px 8px; } }
+.sheet-ed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; }
+.sheet-photo { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 10px; background: #111; }
+.sheet-rows input { padding: 4px 6px; }
+.row-warn td { background: color-mix(in srgb, orange 12%, transparent); }
+.baranka { margin: 6px 0; }
+@media (max-width: 900px) { .sheet-ed { grid-template-columns: 1fr; } }

@@ -6,6 +6,7 @@ import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal,
 import { calcShift, checkOps, fmtH, fmtHM, clock, DAY_LABEL, typeOf, parseTabel, fmtTabel } from '../lib/shifts-core.js';
 import { computePay, DEFAULT_PAY, VARS, parse, refs } from '../lib/pay-core.js';
 import { WORKCAL_DEFAULT, holidaysOf } from '../lib/workcal.js';
+import { AdminSheets } from './AdminSheets.jsx';
 
 const CATS = [['day', 'Дневная'], ['evening', 'Вечерняя'], ['night', 'Ночная'], ['cross', 'Переходящая'], ['split', 'Разделённая']];
 const DAYS = ['any', 'weekday', 'weekend', 'holiday', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -16,8 +17,8 @@ export function AdminShifts() {
   const { query } = useApp();
   const [tab, setTab] = useState(query.tab || 'tpl');
   return (<div class="container wide"><Header title="Метрополитен: смены" back="/admin" />
-    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['trans', 'Переходы ночь → утро'], ['expl', 'Разъяснения смен'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
-    {tab === 'tpl' && <Templates />}{tab === 'trans' && <Transitions />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
+    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['trans', 'Переходы ночь → утро'], ['expl', 'Разъяснения смен'], ['import', 'Исходные фото и «баранки»'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+    {tab === 'tpl' && <Templates />}{tab === 'trans' && <Transitions />}{tab === 'import' && <AdminSheets />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
   </div>);
 }
 
