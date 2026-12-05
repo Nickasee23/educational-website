@@ -7,7 +7,7 @@ import { cached } from './cache.js';
 import { docRoleMap, docAccessibleFor } from './content.js';
 import { J, nowIso } from './util.js';
 import { saveSetting } from './admin.js';
-import { splitPassages, vocabOf, normText, queryTerms, scorePassage, excerpt, likeOf, DEFAULT_INSTR_SYN } from '../../web/src/lib/docsearch.js';
+import { splitPassages, vocabOf, normText, queryTerms, scorePassage, excerpt, likeOf, requiredCount, DEFAULT_INSTR_SYN } from '../../web/src/lib/docsearch.js';
 
 export const instrRoutes = new Hono();
 instrRoutes.use('*', requireAuth());
@@ -48,19 +48,22 @@ instrRoutes.get('/search', async (c) => {
   // D1: не больше 100 параметров в запросе — варианты слов ограничиваются, фильтр по правам — после выборки
   const run = async (mode) => {
     const groups = [], args = [];
-    for (const t of terms) { const ors = []; for (const a of t.alts) for (const pat of likeOf(esc(a))) { if (args.length >= 90) break; ors.push("norm LIKE ? ESCAPE '\\'"); args.push(pat); } if (ors.length) groups.push('(' + ors.join(' OR ') + ')'); }
+    // каждому обязательному слову — своя доля параметров (большие группы синонимов не вытесняют остальные слова)
+    const req = terms.filter((t) => !t.optional), per = Math.max(2, Math.floor(90 / Math.max(1, req.length)));
+    for (const t of req) { const ors = [], mine = []; for (const a of t.alts) for (const pat of likeOf(esc(a))) { if (mine.length >= per) break; mine.push(pat); } for (const pat of mine) { ors.push("norm LIKE ? ESCAPE '\\'"); args.push(pat); } if (ors.length) groups.push('(' + ors.join(' OR ') + ')'); }
     const sql = `SELECT id, doc_id, anchor, heading, path, clause, body, norm, hn FROM doc_passages WHERE kind='lecture'${docF ? ' AND doc_id=?' : ''} AND (${groups.join(mode === 'all' ? ' AND ' : ' OR ')}) LIMIT 400`;
     return (await c.env.DB.prepare(sql).bind(...(docF ? [docF] : []), ...args).all()).results.filter((r) => allowedSet.has(r.doc_id));
   };
   let rows = await run('all'), partial = false;
-  if (!rows.length && terms.length > 1) { rows = await run('any'); partial = true; }
-  const need = partial ? Math.max(1, Math.ceil(terms.length / 2)) : terms.length;
+  const reqN = requiredCount(terms);
+  if (!rows.length && reqN > 1) { rows = await run('any'); partial = true; }
+  const need = partial ? Math.max(1, Math.ceil(reqN / 2)) : reqN;
   const scored = rows.map((p) => ({ p, ...scorePassage(p, terms) })).filter((x) => x.hit >= need).sort((a, b) => b.hit - a.hit || b.sc - a.sc);
   const seen = new Set(), items = [];
   for (const { p, sc, hit } of scored) {
     const key = p.doc_id + '|' + p.anchor; if (seen.has(key)) continue; seen.add(key);
     const d = byId[p.doc_id];
-    items.push({ doc_id: p.doc_id, doc_code: d.code, doc_title: d.title, edition: d.edition, section: p.path || p.heading || d.title, clause: p.clause || null, anchor: p.anchor || null, excerpt: excerpt(p.body, terms), score: Math.round(sc * 10) / 10, full: hit === terms.length });
+    items.push({ doc_id: p.doc_id, doc_code: d.code, doc_title: d.title, edition: d.edition, section: p.path || p.heading || d.title, clause: p.clause || null, anchor: p.anchor || null, excerpt: excerpt(p.body, terms), score: Math.round(sc * 10) / 10, full: hit === reqN });
     if (items.length >= 15) break;
   }
   const docsHit = [...new Set(items.map((x) => x.doc_id))].map((id) => ({ id, code: byId[id].code, title: byId[id].title }));

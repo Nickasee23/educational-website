@@ -27,8 +27,8 @@ export function serviceYears(start, date) {
   const [y1, m1, d1] = start.split('-').map(Number), [y2, m2, d2] = date.split('-').map(Number);
   let y = y2 - y1; if (m2 < m1 || (m2 === m1 && d2 < d1)) y--; return Math.max(0, y);
 }
-/** Процент выслуги на дату. profile: { seniority_start, young_specialist (вручную), seniority_history: [{from, pct, basis}] }.
- *  Явная запись истории (кадровое решение) имеет приоритет; «ровно 25 лет» — по шкале «от 20 до 25» до подтверждения кадрами. */
+/** Процент выслуги на дату — по формуле от даты начала стажа. profile: { seniority_start, young_specialist (вручную), seniority_history: [{from, pct, basis}] }.
+ *  Явная запись истории (кадровое решение) имеет приоритет. Ровно 25 лет — 24 % (шкала «от 20 до 25»), свыше 25 лет — 25 % (ответ владельца, п. 8). */
 export function seniorityOn(profile = {}, date) {
   const hist = (profile.seniority_history || []).filter((h) => h.from && h.from <= date).sort((a, b) => (a.from < b.from ? 1 : -1))[0];
   if (hist) return { pct: Number(hist.pct) || 0, basis: hist.basis || 'Запись истории выслуги', years: serviceYears(profile.seniority_start, date), from: hist.from };
@@ -37,7 +37,7 @@ export function seniorityOn(profile = {}, date) {
   if (years < 1) return profile.young_specialist ? { pct: 10, basis: 'Молодой специалист (отмечено в профиле)', years } : { pct: 0, basis: 'Стаж менее года, статус молодого специалиста не отмечен', years };
   const exact25 = years === 25 && profile.seniority_start && date.slice(5) === profile.seniority_start.slice(5);
   const row = SENIORITY_SCALE.find((s) => (s.from === 25 ? years > 25 || (years === 25 && !exact25) : years >= s.from));
-  return { pct: row.pct, basis: `${row.label} (${years} полн. лет)${years === 25 ? ' — случай «ровно 25 лет» сверить с кадровым правилом' : ''}`, years };
+  return { pct: row.pct, basis: `${row.label} (${years} полн. лет)`, years };
 }
 /** Класс квалификации на дату: profile.class_history [{from, cls}] или profile.cls */
 export function classOn(profile = {}, date) {
@@ -86,7 +86,14 @@ export function computeMonth(input) {
   const holiday = H.holiday ? add('13', 'Доплата за работу в праздничные дни', C * H.holiday * K, { hours: H.holiday, formula: `С × праздничные ч × ${K}`, bonus: false, district: true }) : 0;
   const conf = input.confirmed || {};
   const otLines = (conf.overtime || []).map(Number).filter((x) => Number.isFinite(x) && x);
-  const ot = otLines.map((a, i) => add(i ? '73.76' : '72.74', i ? 'Доплата за работу в сверхурочное время' : 'Оплата за работу в сверхурочное время', a, { hours: Number(conf.overtime_hours) || null, confirmed: true, bonus: !!input.bonus_overtime, district: true }));
+  // Сверхурочные: суммы из квитка (если введены) или автоматически по часам — оплата С × ч и доплата С × ч (двойной размер, стр. 15).
+  // Часы — введённые или рассчитанные за учётный период (квартал: табель квартала − норма квартала, в последнем месяце квартала).
+  const otHours = conf.overtime_hours != null && conf.overtime_hours !== '' ? Number(conf.overtime_hours) || 0 : Number(input.overtime_auto?.hours) || 0;
+  const otAuto = !otLines.length && otHours > 0;
+  const ot = otAuto
+    ? [add('72.74', 'Оплата за работу в сверхурочное время', C * otHours, { hours: otHours, formula: 'С × сверхурочные ч', auto: true, bonus: !!input.bonus_overtime, district: true }),
+      add('73.76', 'Доплата за работу в сверхурочное время', C * otHours, { hours: otHours, formula: 'С × сверхурочные ч (двойной размер — предварительное правило)', auto: true, bonus: !!input.bonus_overtime, district: true })]
+    : otLines.map((a, i) => add(i ? '73.76' : '72.74', i ? 'Доплата за работу в сверхурочное время' : 'Оплата за работу в сверхурочное время', a, { hours: otHours || null, confirmed: true, bonus: !!input.bonus_overtime, district: true }));
   const sen = byDate(seniorityOn);
   const senCalc = rub(sen.amount * K);
   const senAmt = conf.seniority != null && conf.seniority !== '' ? add('49', 'Надбавка за выслугу лет', Number(conf.seniority), { hours: H.tabel, confirmed: true, calc: senCalc, pcts: sen.pcts, district: true, note: senCalc !== rub(Number(conf.seniority)) ? `По формуле ${fmtRub(senCalc)} — расхождение требует сверки` : null })
@@ -122,7 +129,7 @@ export function computeMonth(input) {
 /** Аванс за 1–15-е: фактические часы и доплаты по тем же формулам + РК; премия и выслуга не входят */
 export function computeAdvance(input) {
   const days = (input.days || []).filter((d) => Number(d.date.slice(8, 10)) <= 15);
-  const r = computeMonth({ ...input, days, override: {}, confirmed: { overtime: [] }, bonus_overtime: false });
+  const r = computeMonth({ ...input, days, override: {}, confirmed: { overtime: [] }, overtime_auto: null, bonus_overtime: false });
   if (r.error) return r;
   const lines = r.lines.filter((l) => !['11', '49', '44'].includes(l.code));
   const base = rub(lines.reduce((s, l) => s + l.amount, 0));

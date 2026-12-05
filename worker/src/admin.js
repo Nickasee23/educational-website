@@ -37,7 +37,7 @@ export const settingsPublic = new Hono();
 settingsPublic.get('/', async (c) => jsonEtag(c, await cached(c, 'settings', async () => { const s = await readSettings(c); if (s.site) delete s.site.photo_credits; for (const k of PRIVATE_KEYS) delete s[k]; return s; }), { maxAge: 30 }));
 
 export const SETTING_KEYS = ['site', 'images', 'tiles', 'metro_blocks', 'photo_library', 'holidays', 'review',
-  'home', 'texts', 'favicon', 'search', 'pay', 'work_calendar', 'shift_types', 'forecast', 'loyalty', 'fb_tabs', 'wallpapers', 'nav', 'music'];
+  'home', 'texts', 'favicon', 'search', 'pay', 'work_calendar', 'shift_types', 'forecast', 'loyalty', 'fb_tabs', 'wallpapers', 'nav', 'music', 'layouts'];
 // закрытые ключи: не отдаются в публичных настройках (у них свои эндпоинты с проверкой прав)
 export const PRIVATE_KEYS = ['pay', 'loyalty', 'photo_library'];
 // поля с медиа в новых настройках: *_media_id → *_url (публичные ссылки)

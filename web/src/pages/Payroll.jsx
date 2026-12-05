@@ -16,6 +16,8 @@ const monthName = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 const h3 = (x) => (x == null ? '—' : String(Math.round(x * 1000) / 1000).replace('.', ','));
 const EVENING = { start: '16:00', end: '22:00' }; // стр. 12: вечерние часы 16:00–22:00
+// Все категории часов — по полному интервалу смены (с подменами и отдыхами); разрывные — автоматически по парам «3хх + 1хх на следующий день»
+const PAY_OPTS = (hol) => ({ night: { start: '22:00', end: '06:00' }, evening: EVENING, holidays: hol, fullSpan: true, splitAuto: true });
 const tariffOn = (P, ym) => { const h = (P.tariff_history || []).filter((x) => x.from && x.from <= ym + '-31').sort((a, b) => (a.from < b.from ? 1 : -1))[0]; return Number(h?.tariff) || Number(P.tariff) || PAY_DEFAULTS.tariff; };
 
 function UserPick({ uid, setUid, users }) {
@@ -39,8 +41,13 @@ export function PayPage() {
   const totals = useMemo(() => {
     if (!m.data) return null;
     const hol = holidaySet(m.data.calendar, [year - 1, year, year + 1]);
-    return monthTotals(ym, m.data.entries, { night: { start: '22:00', end: '06:00' }, evening: EVENING, holidays: hol, splitWork: (d) => (d.split_work != null ? !!Number(d.split_work) : d.category === 'split') });
+    return monthTotals(ym, m.data.entries, PAY_OPTS(hol));
   }, [m.data, ym]);
+  // сверхурочные при суммированном учёте: в последнем месяце квартала — табель квартала минус норма квартала (два прошлых месяца догружаются)
+  const qEnd = Number(ym.slice(5)) % 3 === 0;
+  const qm = quarterOf(ym).months.filter((x) => x !== ym);
+  const q1 = useAsync(() => (qEnd ? api(`/api/metro/work/shifts/month?m=${qm[0]}${q}`) : Promise.resolve(null)), [ym, uid]);
+  const q2 = useAsync(() => (qEnd ? api(`/api/metro/work/shifts/month?m=${qm[1]}${q}`) : Promise.resolve(null)), [ym, uid]);
   const err = m.error || p.error;
   if (err) return <div class="container"><Header title="Расчёт зарплаты" back="/metro" /><ErrorBox error={err} /></div>;
   if (!totals || !p.data) return <Loading />;
@@ -50,11 +57,15 @@ export function PayPage() {
   const mi = Number(ym.slice(5)) - 1;
   const quarterNorm = C.quarters ? C.quarters[Math.ceil((mi + 1) / 3) - 1] : null, monthNorm = C.months ? C.months[mi].norm : null;
   const tariff = tariffOn(P, ym);
+  // табель квартала: прошлые месяцы квартала по их записям + текущий
+  const qTab = (r) => (r?.data ? monthTotals(r.data.month, r.data.entries, PAY_OPTS(holidaySet(r.data.calendar, [year - 1, year, year + 1]))).tabel : null);
+  const qTabs = qEnd ? [qTab(q1), qTab(q2)] : [];
+  const otAuto = qEnd && quarterNorm && qTabs.every((x) => x != null) ? (() => { const tot = qTabs[0] + qTabs[1] + totals.tabel; return { hours: Math.max(0, Math.round((tot - quarterNorm) * 1000) / 1000), quarter_tabel: Math.round(tot * 1000) / 1000 }; })() : null;
   const ov = { tabel: num(S.h_tabel), night: num(S.h_night), evening: num(S.h_evening), split: num(S.h_split), holiday: num(S.h_holiday) };
   const input = {
     month: ym, tariff, quarterNorm, monthNorm, days: totals.days_list, override: ov, profile: P,
     confirmed: { overtime_hours: num(S.ot_hours), overtime: [num(S.ot1), num(S.ot2)].filter((x) => x), seniority: num(S.seniority), bonus_adjust: num(S.bonus_adjust), bonus_adjust_note: S.bonus_adjust_note, ndfl: num(S.ndfl), extra: (S.extra || []).map((x) => ({ ...x, amount: num(x.amount) })) },
-    bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
+    overtime_auto: otAuto, bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
   };
   const R = computeMonth(input), A = quarterNorm ? computeAdvance(input) : null;
   const sen = seniorityOn(P, ym + '-15'), cls = classOn(P, ym + '-15');
@@ -112,6 +123,8 @@ export function PayPage() {
             <td>{t}</td><td>{h3(k === 'tabel' ? totals.tabel : totals.days_list.reduce((s, d) => s + d[k], 0))}</td>
             <td><NumIn value={S['h_' + k]} label={`Ручная правка: ${t}`} ph="—" onInput={(v) => setS('h_' + k, v)} /></td></tr>)}
         </tbody></table></div>
+        <p class="small">Разрывные пары (3хх + 1хх на следующий день): <b>{totals.pairs}</b>{totals.pairs ? ' — каждая идёт целиком как одна смена (≈12 ч), доплата 30 % за все часы обеих частей' : ''}. «Ночь без ночи» (за ночной нет утренней 1хх): <b>{totals.nightNoNight}</b>. Ночные, вечерние и разрывные часы считаются по всему интервалу смены — с подменами и отдыхами.</p>
+        {qEnd && <p class="small">Сверхурочные за квартал: {otAuto ? <>табель квартала <b>{h3(otAuto.quarter_tabel)}</b> − норма <b>{quarterNorm}</b> = <b>{h3(otAuto.hours)} ч</b> (рассчитано автоматически; часы или суммы из квитка — только для уточнения)</> : 'считаю по табелю квартала…'}</p>}
         {(totals.tabelLegacy > 0 || totals.tabelMissing > 0) && <p class="small warn">{totals.tabelLegacy ? `${totals.tabelLegacy} смен(ы) введены до обновления — «По прежнему расчёту» (оплачиваемые часы). ` : ''}{totals.tabelMissing ? `${totals.tabelMissing} смен(ы) без «Часов в табель» — значение предварительное.` : ''}</p>}
         {totals.preliminary && <p class="small muted">Месяц заполнен не полностью ({totals.filled} из {totals.days}) — итог предварительный.</p>}
       </Card>
@@ -122,7 +135,7 @@ export function PayPage() {
           <thead><tr><th>Вид</th><th>Начисление</th><th>Часы</th><th>Рассчитано</th><th>По квитку</th><th>Разница</th></tr></thead>
           <tbody>{R.lines.map((l) => { const qv = num(S[QK(l.code)]); const diff = qv != null ? Math.round((qv - l.amount) * 100) / 100 : null; return [
             <tr key={l.code + l.title} onClick={() => setOpen(open === l.code ? null : l.code)} class={open === l.code ? 'open' : ''}>
-              <td>{l.code}</td><td><b>{l.title}</b>{l.confirmed && <Badge tone="gray">по квитку</Badge>}{l.note && <div class="small warn-text">{l.note}</div>}
+              <td>{l.code}</td><td><b>{l.title}</b>{l.confirmed && <Badge tone="gray">по квитку</Badge>}{l.auto && <Badge tone="blue">авто</Badge>}{l.note && <div class="small warn-text">{l.note}</div>}
                 {l.code === '11' && <label class="row small" style="gap:6px;margin-top:4px" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={!!S.bonus_ot} onChange={(e) => setS('bonus_ot', e.target.checked)} /> Начислять премию на сверхурочные</label>}</td>
               <td>{l.hours != null ? h3(l.hours) : '—'}</td><td>{fmtRub(l.amount)}</td>
               <td onClick={(e) => e.stopPropagation()}><NumIn value={S[QK(l.code)]} label={`По квитку: ${l.title}`} onInput={(v) => setS(QK(l.code), v)} /></td>
@@ -137,9 +150,10 @@ export function PayPage() {
             </td></tr>]; })}</tbody>
           <tfoot><tr><td colSpan={3}><b>Начислено</b></td><td><b>{fmtRub(R.accrued)}</b></td><td colSpan={2} /></tr></tfoot>
         </table></div>
-        <details class="small" open={!!(S.ot1 || S.seniority || S.bonus_adjust || (S.extra || []).length)}><summary>Подтверждённые суммы из квитка (сверхурочные, выслуга, корректировки, прочие)</summary>
+        <details class="small" open={!!(S.ot1 || S.seniority || S.bonus_adjust || (S.extra || []).length)}><summary>Дополнить по квитку (необязательно): сверхурочные, выслуга, корректировки, прочие</summary>
+          <p class="small muted">Всё основное считается само по сменам и профилю. Здесь — только то, чего нет в календаре (отпуск, больничный) или уточнение по квитку.</p>
           <div class="pay-prof">
-            <Field label="Сверхурочные, часы"><NumIn value={S.ot_hours} label="Сверхурочные часы" onInput={(v) => setS('ot_hours', v)} /></Field>
+            <Field label="Сверхурочные, часы" hint={otAuto ? `Автоматически: ${h3(otAuto.hours)} ч` : 'Пусто — считается автоматически в последнем месяце квартала'}><NumIn value={S.ot_hours} label="Сверхурочные часы" ph={otAuto ? h3(otAuto.hours) : 'Авто'} onInput={(v) => setS('ot_hours', v)} /></Field>
             <Field label="Вид 72.74 — оплата сверхурочных, ₽"><NumIn value={S.ot1} label="72.74" onInput={(v) => setS('ot1', v)} /></Field>
             <Field label="Вид 73.76 — доплата за сверхурочные, ₽"><NumIn value={S.ot2} label="73.76" onInput={(v) => setS('ot2', v)} /></Field>
             <Field label="Выслуга (вид 49) по квитку, ₽" hint="Если указана — используется вместо расчётной, расчётная показывается рядом"><NumIn value={S.seniority} label="Выслуга по квитку" onInput={(v) => setS('seniority', v)} /></Field>

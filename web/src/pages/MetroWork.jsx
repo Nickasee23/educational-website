@@ -4,12 +4,18 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, navigate, useAsync, fmtDate, SampleBadge } from '../ui.jsx';
-import { calcShift, monthTotals, variantsFor, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
+import { calcShift, monthTotals, variantsFor, tplMatches, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
 import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
 import { holidaySet } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
 import { baranki } from '../lib/sheets-core.js';
+import { layoutNotice } from '../lib/layouts.js';
+
+export function LayoutNotice({ settings, date }) {
+  const n = layoutNotice(settings, date || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date()));
+  return n ? <div class={`layout-notice ${n.tone}`} role="note"><Icon name="info" size={18} /><span>{n.text}</span></div> : null;
+}
 
 const ekbToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
 const shiftMonth = (ym, d) => { const [y, m] = ym.split('-').map(Number); const x = new Date(Date.UTC(y, m - 1 + d, 1)); return x.toISOString().slice(0, 7); };
@@ -31,7 +37,7 @@ export function useMonthData(ym, uid) {
     if (!m.data) return null;
     const y = Number(ym.slice(0, 4));
     const hol = holidaySet(m.data.calendar, [y - 1, y, y + 1]);
-    const opts = { night: m.data.night, evening: m.data.evening, holidays: hol, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
+    const opts = { night: m.data.night, evening: m.data.evening, holidays: hol, fullSpan: true, splitAuto: true, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
     return { ...monthTotals(ym, m.data.entries, opts), hol, opts };
   }, [m.data, ym]);
   return { m, tp, tr, totals };
@@ -51,6 +57,7 @@ export function ShiftsPage() {
   const rows = [
     ['shifts', 'Смен', totals.shifts, null], ['tabel', 'Часы в табель', `${fmtTabel(totals.tabel)}${totals.tabelLegacy || totals.tabelMissing ? ' · есть предварительные' : ''}`, 'tabel'], ['layout', 'Продолжительность по раскладке', fmtHM(totals.layoutMin), 'paid'], ['work', 'Рабочие часы', fmtH(totals.work), 'work'], ['paid', 'Оплачиваемые часы', fmtH(totals.paid), 'paid'],
     ['evening', 'Вечерние часы', m.data.evening ? fmtH(totals.evening) : tx(settings, 'pay.evening_missing'), 'evening'], ['night', 'Ночные часы (22:00–06:00)', fmtH(totals.night), 'night'],
+    ['pairs', 'Разрывные пары (3хх + 1хх) / «ночь без ночи»', `${totals.pairs} / ${totals.nightNoNight}`, 'pairs'],
     ['split', 'Смен с разрывом', `${totals.split} · разрывы ${fmtH(totals.gapMin)}`, 'gap'], ['splitBase', 'База разрывной доплаты (по таблице кодов)', fmtH(totals.splitBase), 'split'],
     ['holiday', 'Часы в праздничные даты', fmtH(totals.holiday), 'holiday'], ['dayoffWork', 'Работа в собственный выходной', fmtH(totals.dayoffWork), 'dayoff'],
   ];
@@ -58,6 +65,7 @@ export function ShiftsPage() {
     <div class="container shifts-page">
       <Header title={tx(settings, 'shifts.title')} back="/metro" right={<UserPick uid={uid} setUid={setUid} users={users} />} />
       <div class="month-nav"><button class="icon-btn" aria-label="Предыдущий месяц" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button><b>{monthName(ym)}</b><button class="icon-btn" aria-label="Следующий месяц" onClick={() => setYm(shiftMonth(ym, 1))}>›</button><div class="grow" /><a class="btn btn-secondary" href={`#/metro/pay?m=${ym}`}><Icon name="cash" size={18} /> Зарплата</a></div>
+      <LayoutNotice settings={settings} date={ym + '-01' > today ? ym + '-01' : today} />
       <div class="cal" role="grid" aria-label={monthName(ym)}>
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => <div class="cal-h" key={d}>{d}</div>)}
         {cells.map((d, i) => {
@@ -75,7 +83,7 @@ export function ShiftsPage() {
         <div class="row"><h3 style="margin:0" class="grow">Итог за {monthName(ym)}</h3>{totals.preliminary && <Badge tone="orange">Предварительный</Badge>}</div>
         {totals.preliminary && <p class="small muted">{tx(settings, 'shifts.prelim')}: заполнено {totals.filled} из {totals.days}. Пустая дата отличается от подтверждённого выходного.</p>}
         <div class="tot-list">{rows.map(([k, t, v, f]) => <div key={k}><button class="tot-row" onClick={() => setRowOpen(rowOpen === k ? null : k)} aria-expanded={rowOpen === k}><span class="grow">{t}</span><b>{v}</b></button>
-          {rowOpen === k && <div class="tot-detail">{totals.rows.filter((r) => (f === 'tabel' ? true : f === 'gap' ? r.r.gaps.length : f === 'split' ? m.data.code_map && codeMatch(m.data.code_map, entries[r.date]?.data) : f && f !== 'paid' && f !== 'work' ? r.month[f] || (f === 'dayoff' && entries[r.date]?.kind === 'dayoff') : true)).map((r) => <button key={r.date} class="tot-date" onClick={() => setPick(r.date)}><span>{fmtDate(r.date + 'T12:00:00+05:00', { day: 'numeric', month: 'short', weekday: 'short' })} · <b>{r.code}</b></span><span class="small muted">{r.r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(', ')} · в табель {r.tabel.milli != null ? fmtTabel(r.tabel.milli / 1000) : r.tabel.legacy ? 'по прежнему расчёту' : 'предварительно'} · в этом месяце {fmtHM(r.month.work)}{r.month.night ? ` · ночь ${fmtHM(r.month.night)}` : ''}</span></button>)}{!totals.rows.length && <span class="muted small">Нет смен</span>}</div>}
+          {rowOpen === k && <div class="tot-detail">{totals.rows.filter((r) => (f === 'pairs' ? !!r.kindLabel : f === 'tabel' ? true : f === 'gap' ? r.r.gaps.length : f === 'split' ? m.data.code_map && codeMatch(m.data.code_map, entries[r.date]?.data) : f && f !== 'paid' && f !== 'work' ? r.month[f] || (f === 'dayoff' && entries[r.date]?.kind === 'dayoff') : true)).map((r) => <button key={r.date} class="tot-date" onClick={() => setPick(r.date)}><span>{fmtDate(r.date + 'T12:00:00+05:00', { day: 'numeric', month: 'short', weekday: 'short' })} · <b>{r.code}</b>{r.kindLabel && <span class={`badge ${r.pair ? 'badge-blue' : 'badge-gray'}`} style="margin-left:6px">{r.kindLabel}</span>}</span><span class="small muted">{r.r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(', ')} · в табель {r.tabel.milli != null ? fmtTabel(r.tabel.milli / 1000) : r.tabel.legacy ? 'по прежнему расчёту' : 'предварительно'} · в этом месяце {fmtHM(r.month.work)}{r.month.night ? ` · ночь ${fmtHM(r.month.night)}` : ''}</span></button>)}{!totals.rows.length && <span class="muted small">Нет смен</span>}</div>}
         </div>)}</div>
         {totals.issues.length > 0 && <details class="small"><summary>Замечания по сменам ({totals.issues.length})</summary><ul>{totals.issues.map((x) => <li key={x}>{x}</li>)}</ul></details>}
       </Card>
@@ -98,7 +106,7 @@ function DayModal({ date, entry, entries, transitions, templates, totals, uid, o
   const [tabelMan, setTabelMan] = useState(entry?.data?.tabel_manual ?? '');
   // переход «ночная → утренняя»: предложение по утверждённой таблице; предпочтение пользователя запоминается на устройстве
   const nd = nextDay(date), nextE = entries?.[nd];
-  const mornings = t && typeOf(t.code).key === 'night' ? transitions.filter((x) => x.night_code === t.code && (!x.valid_from || x.valid_from <= date) && (!x.valid_to || x.valid_to >= date)).map((x) => variantsFor(templates, x.morning_code, nd, totals.hol)[0] || templates.find((y) => y.code === x.morning_code)).filter(Boolean) : [];
+  const mornings = t && typeOf(t.code).key === 'night' ? transitions.filter((x) => x.night_code === t.code && tplMatches({ days: x.days, valid_from: x.valid_from, valid_to: x.valid_to }, date, totals.hol) && tplMatches({ days: x.next_days }, nd, totals.hol)).map((x) => variantsFor(templates, x.morning_code, nd, totals.hol)[0] || templates.find((y) => y.code === x.morning_code)).filter(Boolean) : [];
   const [withM, setWithM] = useState(() => localStorage.getItem('lk.transition') !== 'off');
   const [replaceNext, setReplaceNext] = useState(false);
   const autoMorning = nextE?.data?.origin?.type === 'transition' && nextE.data.origin.night_date === date;
@@ -222,7 +230,7 @@ export function ExplainList() {
   const { settings, query } = useApp();
   const r = useAsync(() => api('/api/metro/work/explanations'), []);
   const pr = useAsync(() => api('/api/metro/work/pairs'), []);
-  const [q, setQ] = useState(query.code || ''), [f, setF] = useState(''), [days, setDays] = useState('fri-sat'), [openPair, setOpenPair] = useState(null);
+  const [q, setQ] = useState(query.code || ''), [f, setF] = useState(''), [dk, setDk] = useState(''), [showOld, setShowOld] = useState(false), [days, setDays] = useState('mon-fri'), [openPair, setOpenPair] = useState(null);
   useEffect(() => { // переход из календаря сразу к разъяснению назначенной смены
     if (query.code && r.data) { const hit = r.data.items.filter((e) => e.code === query.code && (!query.date || ((!e.valid_from || e.valid_from <= query.date) && (!e.valid_to || e.valid_to >= query.date)))); if (hit.length === 1) navigate('/metro/explain/' + hit[0].id); }
   }, [r.data]);
@@ -230,20 +238,31 @@ export function ExplainList() {
   if (r.error) return <div class="container"><Header title={tx(settings, 'expl.title')} back="/metro" /><ErrorBox error={r.error} /></div>;
   const qn = q.trim().toLowerCase();
   const night = (e) => { const a = toMin(e.start), b = toMin(e.end); return a != null && b != null && (b < a || a >= 1080); };
-  const list = r.data.items.filter((e) => (!qn || e.code.toLowerCase().includes(qn) || String(e.title || '').toLowerCase().includes(qn)) && (!f || (f === 'night' ? night(e) : !night(e))));
-  const pairs = (pr.data?.items || []).filter((p) => p.days === days);
+  const today = ekbToday();
+  const actual = (e) => (!e.valid_from || e.valid_from <= today) && (!e.valid_to || e.valid_to >= today);
+  const dayKind = (e) => (/выход/i.test(e.variant || '') ? 'we' : /будн|рабоч/i.test(e.variant || '') ? 'wd' : '');
+  const list = r.data.items.filter((e) => (!qn || e.code.toLowerCase().includes(qn) || String(e.title || '').toLowerCase().includes(qn)) && (!f || (f === 'night' ? night(e) : !night(e))) && (!dk || dayKind(e) === dk) && (showOld || actual(e) || e.is_sample));
+  const oldCount = r.data.items.filter((e) => !actual(e) && !e.is_sample).length;
+  const allPairs = pr.data?.items || [], realPairs = allPairs.filter((p) => !p.is_sample);
+  const pairSrc = realPairs.length ? realPairs : allPairs;
+  const daysEff = realPairs.length || days !== 'mon-fri' ? days : 'fri-sat';
+  const pairs = pairSrc.filter((p) => p.days === daysEff);
   return (
     <div class="container">
       <Header title={tx(settings, 'expl.title')} back="/metro" />
       <div class="row wrap" style="gap:8px"><input type="search" placeholder="Код или название смены" value={q} onInput={(e) => setQ(e.target.value)} style="flex:1;min-width:200px" />
-        <div class="seg">{[['', 'Все'], ['day', 'Дневные'], ['night', 'Ночные']].map(([k, t]) => <button key={k} class={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}</button>)}</div></div>
+        <div class="seg">{[['', 'Все'], ['day', 'Дневные'], ['night', 'Ночные']].map(([k, t]) => <button key={k} class={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}</button>)}</div>
+        <div class="seg">{[['', 'Любой день'], ['wd', 'Будни'], ['we', 'Выходные']].map(([k, t]) => <button key={k} class={dk === k ? 'on' : ''} onClick={() => setDk(k)}>{t}</button>)}</div></div>
+      <LayoutNotice settings={settings} />
+      {oldCount > 0 && <label class="row small" style="gap:6px"><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Показать раскладки других периодов ({oldCount})</label>}
       <div class="list" style="margin-top:10px">{list.map((e) => { const a = toMin(e.start), b = toMin(e.end); const dur = a != null && b != null ? ((b - a + 1440) % 1440) : null; return (
         <a key={e.id} class="list-item" href={`#/metro/explain/${e.id}`}><span class="grow"><b>{e.code}</b> <SampleBadge show={e.is_sample} />{e.status === 'unclear' && <Badge tone="orange">На уточнении</Badge>}{e.status === 'draft' && <Badge tone="gray">черновик</Badge>}<br />
           <span class="small muted">{e.start || '—'}–{e.end || '—'}{dur != null ? ` · ${fmtH(dur)}` : ''}{e.variant ? ` · ${e.variant}` : ''}{e.valid_from ? ` · с ${e.valid_from}` : ''}{e.valid_to ? ` по ${e.valid_to}` : ''}</span></span><Icon name="back" size={16} /></a>); })}
         {!list.length && <Empty>{tx(settings, 'expl.empty')}</Empty>}</div>
-      <Card><h3>Переходы разделённого рабочего дня <Badge tone="orange">Пример</Badge></h3>
-        <p class="small muted">Демонстрационные данные из приложения к ТЗ (IMG_4139). В действующий календарь, табель и расчёт не вносятся. Дату действия и применимость подтверждает владелец.</p>
-        <div class="seg">{[['fri-sat', 'Пт → Сб'], ['sat-sun', 'Сб → Вс'], ['sun-mon', 'Вс → Пн']].map(([k, t]) => <button key={k} class={days === k ? 'on' : ''} onClick={() => setDays(k)}>{t}</button>)}</div>
+      <Card><h3>Переходы разделённого рабочего дня {realPairs.length ? null : <Badge tone="orange">Пример</Badge>}</h3>
+        {realPairs.length ? <p class="small muted">Таблицы переходов из раскладок: ночная 3хх и утренняя 1хх на следующий день — разрывная пара, идёт целиком как одна смена (≈12 ч). Если утром не 1хх — «ночь без ночи».</p>
+          : <p class="small muted">Демонстрационные данные из приложения к ТЗ (IMG_4139). В действующий календарь, табель и расчёт не вносятся.</p>}
+        <div class="seg">{[...(realPairs.length ? [['mon-fri', 'Пн → Пт']] : []), ['fri-sat', 'Пт → Сб'], ['sat-sun', 'Сб → Вс'], ['sun-mon', 'Вс → Пн']].map(([k, t]) => <button key={k} class={daysEff === k ? 'on' : ''} onClick={() => setDays(k)}>{t}</button>)}</div>
         <div class="list" style="margin-top:8px">{pairs.map((p) => <div key={p.id}><button class="list-item" onClick={() => setOpenPair(openPair === p.id ? null : p.id)} aria-expanded={openPair === p.id}><span class="grow"><b>{p.code1}</b> → <b>{p.code2}</b>{p.status === 'unclear' && <Badge tone="orange">На уточнении</Badge>}<br /><span class="small muted">разрыв {p.gap} ч · всего {p.total} ч</span></span></button>
           {openPair === p.id && <div class="pair-detail small"><div><b>I часть {p.code1}:</b> {p.start1}–{p.end1} ({p.place1}) · {p.hours1} ч</div><div><b>Разрыв:</b> с {p.end1} до {p.start2} · {p.gap} ч (по листу)</div><div><b>II часть {p.code2}:</b> {p.start2}–{p.end2} ({p.place2}) · {p.hours2} ч</div><div class="muted">Σ напечатано: {p.total} ч. Минуты хранятся отдельно от округлённых итогов листа.</div></div>}</div>)}</div>
       </Card>
@@ -262,6 +281,7 @@ export function ExplainPage({ id }) {
   return (
     <div class="container narrow">
       <Header title={`Смена ${e.code}`} back="/metro/explain" />
+      <LayoutNotice settings={settings} />
       <Card class="expl-head">
         <div class="row wrap" style="gap:6px"><b class="big">{e.code}</b><SampleBadge show={e.is_sample} />{e.status === 'unclear' && <Badge tone="orange">На уточнении</Badge>}{e.variant && <Badge tone="blue">{e.variant}</Badge>}</div>
         {e.title && <div>{e.title}</div>}

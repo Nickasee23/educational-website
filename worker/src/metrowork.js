@@ -38,7 +38,7 @@ metroWork.get('/shifts/month', async (c) => {
   const m = c.req.query('m'); if (!ymOk(m)) return c.json({ error: 'Месяц в формате ГГГГ-ММ' }, 400);
   const [y, mo] = m.split('-').map(Number);
   const prev = new Date(Date.UTC(y, mo - 1, 0)).toISOString().slice(0, 10); // последний день прошлого месяца (переходящая смена)
-  const last = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+  const last = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10); // + первый день следующего месяца (разрывная пара «ночь 31-го + утро 1-го»)
   const [rows, cal, pay] = await Promise.all([
     c.env.DB.prepare('SELECT date, kind, template_id, data, updated_at FROM shift_entries WHERE user_id=? AND date BETWEEN ? AND ? ORDER BY date').bind(uid, prev, last).all(),
     setting(c, 'work_calendar', WORKCAL_DEFAULT), setting(c, 'pay', DEFAULT_PAY),
@@ -187,7 +187,7 @@ metroWork.get('/changes', async (c) => {
 export const metroWorkAdmin = new Hono();
 metroWorkAdmin.use('*', requireAuth());
 const editor = requirePerm('metro.edit');
-const TPL_FIELDS = ['code', 'name', 'category', 'days', 'segments', 'breaks', 'extra', 'norm_paid_min', 'valid_from', 'valid_to', 'basis', 'status', 'note', 'tabel_hours', 'split_work'];
+const TPL_FIELDS = ['code', 'name', 'category', 'days', 'segments', 'breaks', 'extra', 'norm_paid_min', 'valid_from', 'valid_to', 'basis', 'status', 'note', 'tabel_hours', 'split_work', 'layout_set'];
 const tplNorm = (b) => Object.fromEntries(TPL_FIELDS.filter((k) => k in b).map((k) => [k, ['days', 'segments', 'breaks', 'extra'].includes(k) ? JSON.stringify(Array.isArray(b[k]) ? b[k] : []) : k === 'norm_paid_min' ? (b[k] === '' || b[k] == null ? null : Number(b[k])) : k === 'code' ? String(b[k] ?? '') : k === 'tabel_hours' ? parseTabel(b[k]).value : k === 'split_work' ? (b[k] === '' || b[k] == null ? null : (b[k] ? 1 : 0)) : b[k] ?? null]));
 metroWorkAdmin.get('/shifts', editor, async (c) => {
   const [tpls, used] = await Promise.all([templatesAll(c), c.env.DB.prepare('SELECT template_id, COUNT(*) n FROM shift_entries WHERE template_id IS NOT NULL GROUP BY template_id').all()]);
@@ -241,7 +241,7 @@ metroWorkAdmin.delete('/shifts/:id', editor, async (c) => {
   return c.json({ ok: true });
 });
 // Таблица переходов «ночная → утренняя»: ведёт редактор; утверждённые записи видят машинисты
-const TR_FIELDS = ['night_code', 'morning_code', 'days', 'next_days', 'valid_from', 'valid_to', 'status', 'source', 'note'];
+const TR_FIELDS = ['night_code', 'morning_code', 'days', 'next_days', 'valid_from', 'valid_to', 'status', 'source', 'note', 'layout_set'];
 const trNorm = (b) => {
   const o = {};
   for (const k of TR_FIELDS) if (k in b) o[k] = k === 'days' || k === 'next_days' ? JSON.stringify(Array.isArray(b[k]) && b[k].length ? b[k] : ['any']) : b[k] === '' || b[k] == null ? null : String(b[k]).slice(0, 300);
@@ -264,6 +264,16 @@ metroWorkAdmin.put('/transitions/:id', editor, async (c) => {
 metroWorkAdmin.delete('/transitions/:id', editor, async (c) => {
   await c.env.DB.prepare('DELETE FROM shift_transitions WHERE id=?').bind(Number(c.req.param('id'))).run();
   return c.json({ ok: true });
+});
+// Наборы раскладок (settings.layouts): срок действия набора переносится на его шаблоны, разъяснения и переходы одной пакетной записью.
+// Так новый набор с 01.01.2027 добавляется данными: прежний закрывается датой, новый получает свой период — без изменения кода.
+metroWorkAdmin.post('/layouts/apply', editor, async (c) => {
+  const b = await c.req.json();
+  const set = String(b.set || '').trim().slice(0, 40), from = b.from || null, to = b.to || null;
+  if (!set) return c.json({ error: 'Укажите набор' }, 400);
+  if ((from && !dateOk(from)) || (to && !dateOk(to))) return c.json({ error: 'Дата в формате ГГГГ-ММ-ДД' }, 400);
+  const rs = await c.env.DB.batch(['shift_templates', 'shift_explanations', 'shift_transitions'].map((t) => c.env.DB.prepare(`UPDATE ${t} SET valid_from=?, valid_to=?, updated_at=? WHERE layout_set=? AND (valid_from IS NOT ? OR valid_to IS NOT ?)`).bind(from, to, nowIso(), set, from, to)));
+  return c.json({ ok: true, changed: rs.map((r) => r.meta?.changes || 0) });
 });
 // Исходные фото и ведомости путей: загрузка комплекта, ручная сверка строк, публикация версии (прежняя — в архив)
 const SH_FIELDS = ['title', 'doc_type', 'day_type', 'track', 'station', 'period_from', 'period_to', 'media_ids', 'rows', 'note'];
@@ -331,7 +341,7 @@ metroWorkAdmin.post('/shifts/:id/recalc', editor, async (c) => {
   return c.json({ ok: true, count: changes.length });
 });
 // Разъяснения
-const EX_FIELDS = ['code', 'template_id', 'variant', 'valid_from', 'valid_to', 'title', 'text', 'ops', 'meta', 'photo_media_id', 'status'];
+const EX_FIELDS = ['code', 'template_id', 'variant', 'valid_from', 'valid_to', 'title', 'text', 'ops', 'meta', 'photo_media_id', 'status', 'layout_set'];
 const exNorm = (b) => Object.fromEntries(EX_FIELDS.filter((k) => k in b).map((k) => [k, ['ops', 'meta'].includes(k) ? JSON.stringify(b[k] ?? (k === 'ops' ? [] : {})) : k === 'code' ? String(b[k] ?? '') : b[k] ?? null]));
 metroWorkAdmin.get('/explanations', editor, async (c) => c.json({ items: await explAll(c) }));
 metroWorkAdmin.post('/explanations', editor, async (c) => {

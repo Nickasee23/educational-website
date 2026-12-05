@@ -90,7 +90,11 @@ export function calcShift(date, tpl, opts = {}) {
   const workIv = subtract(segs, unpaid);
   const d0 = dayNum(date);
   const pieces = [];
-  for (const iv of workIv) {
+  // fullSpan: «во всех расчётах считается всё с подменами и отдыхами» — ночные, вечерние, разрывные и праздничные часы
+  // считаются по всему интервалу смены, включая перерывы; рабочие минуты (work) по-прежнему без неоплачиваемых перерывов
+  const catIv = opts.fullSpan ? segs : workIv;
+  const workMin = workIv.reduce((s, iv) => s + (iv.end - iv.start), 0);
+  for (const iv of catIv) {
     for (let d = Math.floor(iv.start / 1440); d * 1440 < iv.end; d++) {
       const a = Math.max(iv.start, d * 1440), b = Math.min(iv.end, (d + 1) * 1440);
       if (b <= a) continue;
@@ -99,7 +103,7 @@ export function calcShift(date, tpl, opts = {}) {
     }
   }
   const sum = (k, list = pieces) => list.reduce((s, p) => s + p[k], 0);
-  const work = sum('min');
+  const work = opts.fullSpan ? workMin : sum('min');
   const extra = (tpl.extra || []).reduce((s, x) => s + (Number(x.min) || 0), 0);
   const paidBreaks = paidBr.reduce((s, b) => s + (b.end - b.start), 0);
   const paid = work + extra;
@@ -134,6 +138,8 @@ export const DAY_LABEL = { any: 'любой день', weekday: 'будни', we
 export function monthTotals(ym, entries, opts = {}) {
   const t = { shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
   const own = new Set(entries.filter((e) => e.kind === 'dayoff').map((e) => e.date));
+  const pairs = opts.splitAuto ? splitPairs(entries) : null;
+  t.pairs = 0; t.nightNoNight = 0;
   for (const e of entries) {
     if (e.kind === 'dayoff') { if (monthOf(e.date) === ym) { t.dayoffs++; t.filled++; } continue; }
     const r = calcShift(e.date, e.data || {}, opts);
@@ -146,7 +152,9 @@ export function monthTotals(ym, entries, opts = {}) {
       if (tb.milli != null) t.tabelMilli += tb.milli; else { t.tabelMilli += Math.round((r.paid / 60) * 1000); if (tb.legacy) t.tabelLegacy++; else t.tabelMissing++; }
     }
     // часы по фактическим датам для расчёта зарплаты (табель — на дату начала смены; интервальные — по датам частей)
-    const split = !!(opts.splitWork ? opts.splitWork(e.data) : false);
+    const pr = pairs ? pairs.get(e.date) : null;
+    const split = pairs ? !!pr : !!(opts.splitWork ? opts.splitWork(e.data) : false);
+    if (pairs && monthOf(e.date) === ym) { if (pr?.role === 'night') t.pairs++; else if (!pr && isNightCode(e.data?.code)) t.nightNoNight++; }
     for (const p of r.pieces) { if (monthOf(p.date) !== ym) continue; const o = (t.payDays[p.date] ||= { date: p.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.night += p.night / 60; o.evening += p.evening / 60; o.holiday += p.holiday / 60; if (split) o.split += p.min / 60; }
     if (monthOf(e.date) === ym) { const o = (t.payDays[e.date] ||= { date: e.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.tabel += (tb.milli != null ? tb.milli : Math.round((r.paid / 60) * 1000)) / 1000; }
     if (!m) continue;
@@ -154,7 +162,7 @@ export function monthTotals(ym, entries, opts = {}) {
     t.work += m.work; t.paid += Math.round(r.paid * share); t.night += m.night; t.evening += m.evening; t.holiday += m.holiday;
     if (own.has(e.date)) t.dayoffWork += m.work;
     if (opts.splitMatch && opts.splitMatch(e.data)) t.splitBase += Math.round(r.paid * share);
-    t.rows.push({ date: e.date, code: e.data?.code, r, month: m, tabel: tb });
+    t.rows.push({ date: e.date, code: e.data?.code, r, month: m, tabel: tb, pair: pr || null, kindLabel: pairs ? pairLabel(e.data?.code, pr) : null });
     for (const i of r.issues) t.issues.push(`${e.date} (${e.data?.code || '—'}): ${i}`);
   }
   t.preliminary = t.filled < t.days;
@@ -162,6 +170,25 @@ export function monthTotals(ym, entries, opts = {}) {
   t.days_list = Object.values(t.payDays).sort((a, b) => (a.date < b.date ? -1 : 1));
   return t;
 }
+
+// ---- Разрывные смены (ответ владельца, п. 2): смена 3хх и на следующую дату смена 1хх — человек не ночевал дома.
+// Пара идёт целиком как одна смена (≈12 ч по таблице переходов); доплата 30 % — за все часы обеих частей.
+// Если на следующий день выходной, дневная, снова ночная или любая смена не на «1» — это «ночь без ночи», не разрывная.
+export const isNightCode = (c) => String(c ?? '').trim()[0] === '3';
+export const isMorningCode = (c) => String(c ?? '').trim()[0] === '1';
+/** Карта дата → {role: 'night'|'morning', night, morning} для всех разрывных пар в записях календаря */
+export function splitPairs(entries = []) {
+  const by = new Map(entries.filter((e) => e.kind === 'shift').map((e) => [e.date, e]));
+  const out = new Map();
+  for (const e of by.values()) {
+    if (!isNightCode(e.data?.code)) continue;
+    const nd = isoOf(dayNum(e.date) + 1), m = by.get(nd);
+    if (m && isMorningCode(m.data?.code)) { const p = { night: e.date, morning: nd, night_code: e.data.code, morning_code: m.data.code }; out.set(e.date, { ...p, role: 'night' }); out.set(nd, { ...p, role: 'morning' }); }
+  }
+  return out;
+}
+export const PAIR_LABEL = 'Разрывная (ночь + утро)', NIGHT_ALONE_LABEL = 'Ночь без ночи';
+export const pairLabel = (code, pair) => (pair ? PAIR_LABEL : isNightCode(code) ? NIGHT_ALONE_LABEL : null);
 
 /** Длительность операций разъяснения смены: проверка последовательности, разрывов и пересечений */
 export function checkOps(ops, total) {

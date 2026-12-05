@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, useAsync, ImagePicker, SampleBadge } from '../ui.jsx';
+import { layoutsOf, layoutNotice } from '../lib/layouts.js';
 import { calcShift, checkOps, fmtH, fmtHM, clock, DAY_LABEL, typeOf, parseTabel, fmtTabel } from '../lib/shifts-core.js';
 import { computePay, DEFAULT_PAY, VARS, parse, refs } from '../lib/pay-core.js';
 import { WORKCAL_DEFAULT, holidaysOf } from '../lib/workcal.js';
@@ -17,8 +18,8 @@ export function AdminShifts() {
   const { query } = useApp();
   const [tab, setTab] = useState(query.tab || 'tpl');
   return (<div class="container wide"><Header title="Метрополитен: смены" back="/admin" />
-    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['trans', 'Переходы ночь → утро'], ['expl', 'Разъяснения смен'], ['import', 'Исходные фото и «баранки»'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
-    {tab === 'tpl' && <Templates />}{tab === 'trans' && <Transitions />}{tab === 'import' && <AdminSheets />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
+    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['layouts', 'Наборы раскладок'], ['trans', 'Переходы ночь → утро'], ['expl', 'Разъяснения смен'], ['import', 'Исходные фото и «баранки»'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+    {tab === 'tpl' && <Templates />}{tab === 'layouts' && <LayoutSets />}{tab === 'trans' && <Transitions />}{tab === 'import' && <AdminSheets />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
   </div>);
 }
 
@@ -94,6 +95,35 @@ function TplEditor({ t: t0, onClose, onSaved }) {
     </div></div>
     <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><Btn kind="secondary" onClick={onClose}>Отмена</Btn><Btn onClick={save}>Сохранить</Btn></div>
   </Modal>);
+}
+
+// Наборы раскладок: период действия и надпись на сайте. «Применить срок» переносит период на шаблоны, разъяснения и переходы набора.
+function LayoutSets() {
+  const { settings, reloadSettings } = useApp();
+  const [L, setL] = useState(() => JSON.parse(JSON.stringify(layoutsOf(settings))));
+  const [busy, setBusy] = useState(false);
+  const setSet = (i, k, v) => setL({ ...L, sets: L.sets.map((x, j) => (j === i ? { ...x, [k]: v || null } : x)) });
+  const save = async () => { setBusy(true); try { await api('/api/admin/settings/layouts', { method: 'PUT', body: L }); toast('Сохранено'); reloadSettings?.(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  const apply = async (x) => { if (!confirm(`Записать период ${x.from || '…'} — ${x.to || '…'} всем строкам набора «${x.id}»?`)) return; setBusy(true); try { const r = await api('/api/metro/admin/work/layouts/apply', { method: 'POST', body: { set: x.id, from: x.from, to: x.to } }); toast(`Готово: шаблонов ${r.changed[0]}, разъяснений ${r.changed[1]}, переходов ${r.changed[2]}`); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  const n = layoutNotice({ layouts: L }, new Date().toISOString().slice(0, 10));
+  return (
+    <Card>
+      <h3 style="margin-top:0">Наборы раскладок</h3>
+      <p class="small muted">Каждый набор — свой период действия. Строки справочника, разъяснений и переходов помечены кодом набора (layout_set). Новый набор с 01.01.2027: добавьте строку «2027» с датой начала, загрузите смены с этим кодом и нажмите «Применить срок» у обоих наборов — код сайта менять не нужно.</p>
+      {L.sets.map((x, i) => <div key={i} class="row wrap" style="gap:6px;margin:6px 0;align-items:flex-end">
+        <Field label="Код набора"><input value={x.id || ''} onInput={(e) => setSet(i, 'id', e.target.value)} style="width:90px" /></Field>
+        <Field label="Название"><input value={x.title || ''} onInput={(e) => setSet(i, 'title', e.target.value)} /></Field>
+        <Field label="Действует с"><input type="date" value={x.from || ''} onInput={(e) => setSet(i, 'from', e.target.value)} /></Field>
+        <Field label="по"><input type="date" value={x.to || ''} onInput={(e) => setSet(i, 'to', e.target.value)} /></Field>
+        <Btn kind="secondary" disabled={busy || !x.id} onClick={() => apply(x)}>Применить срок к строкам</Btn>
+        <button class="icon-btn" aria-label="Удалить набор" onClick={() => setL({ ...L, sets: L.sets.filter((_, j) => j !== i) })}>✕</button>
+      </div>)}
+      <Btn kind="ghost" onClick={() => setL({ ...L, sets: [...L.sets, { id: '', title: '', from: null, to: null }] })}>Добавить набор</Btn>
+      <Field label="Надпись о следующих раскладках"><input value={L.next_note || ''} onInput={(e) => setL({ ...L, next_note: e.target.value })} style="width:100%" /></Field>
+      {n && <p class="small">Сейчас на сайте: <b>{n.text}</b></p>}
+      <Btn disabled={busy} onClick={save}>Сохранить наборы</Btn>
+    </Card>
+  );
 }
 
 function Transitions() {

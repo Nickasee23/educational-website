@@ -1,0 +1,78 @@
+// Раскладки 2026, разрывные пары «3хх + 1хх», категории часов по полному интервалу, выслуга, сверхурочные авто
+import { describe, it, expect } from 'vitest';
+import { splitPairs, monthTotals, calcShift, pairLabel } from '../../web/src/lib/shifts-core.js';
+import { computeMonth, seniorityOn, computeAdvance } from '../../web/src/lib/payroll.js';
+import { layoutNotice } from '../../web/src/lib/layouts.js';
+
+const sh = (date, code, segments, breaks = [], tabel) => ({ date, kind: 'shift', data: { code, segments, breaks, tabel_hours: tabel } });
+const N307 = (d) => sh(d, '3_07', [{ start: '14:49', end: '23:13' }], [{ start: '15:52', end: '16:28', type: 'special', paid: true }], '8.4');
+const M12P = (d) => sh(d, '12П', [{ start: '05:55', end: '09:31' }], [], '3.6');
+const M101 = (d) => sh(d, '1_01', [{ start: '05:25', end: '08:55' }], [], '3.5');
+
+describe('Разрывные пары', () => {
+  it('3хх + 1хх на следующую дату — пара; иначе «ночь без ночи»', () => {
+    const e = [N307('2026-12-01'), M12P('2026-12-02'), N307('2026-12-03'), { date: '2026-12-04', kind: 'dayoff', data: {} }, N307('2026-12-05'), sh('2026-12-06', '2_01', [{ start: '06:57', end: '15:30' }]), N307('2026-12-07'), N307('2026-12-08')];
+    const p = splitPairs(e);
+    expect(p.get('2026-12-01').role).toBe('night');
+    expect(p.get('2026-12-02').role).toBe('morning');
+    expect(p.has('2026-12-03')).toBe(false); expect(p.has('2026-12-05')).toBe(false); expect(p.has('2026-12-07')).toBe(false);
+    expect(pairLabel('3_07', p.get('2026-12-01'))).toBe('Разрывная (ночь + утро)');
+    expect(pairLabel('3_07', null)).toBe('Ночь без ночи');
+    const t = monthTotals('2026-12', e, { splitAuto: true, fullSpan: true, evening: { start: '16:00', end: '22:00' } });
+    expect(t.pairs).toBe(1); expect(t.nightNoNight).toBe(4);
+    // доплата 30 %: все часы обеих частей (8 ч 24 мин + 3 ч 36 мин = 12 ч), «ночь без ночи» — без разрывных
+    const split = t.days_list.reduce((s, d) => s + d.split, 0);
+    expect(Math.round(split * 60)).toBe(8 * 60 + 24 + 3 * 60 + 36);
+    expect(t.tabel).toBeCloseTo(8.4 * 5 + 3.6 + 8.55, 5); // 2_01 без «часов в табель» — по оплачиваемым минутам 8 ч 33 мин
+  });
+  it('ночь 31-го и утро 1-го следующего месяца — пара', () => {
+    const p = splitPairs([N307('2026-12-31'), M101('2027-01-01')]);
+    expect(p.get('2026-12-31').role).toBe('night');
+  });
+});
+
+describe('Категории часов по полному интервалу (с подменами и отдыхами)', () => {
+  it('неоплачиваемый перерыв входит в вечерние при fullSpan', () => {
+    const t = { segments: [{ start: '15:00', end: '23:00' }], breaks: [{ start: '18:00', end: '19:00', paid: false }] };
+    const ev = { start: '16:00', end: '22:00' };
+    expect(calcShift('2026-12-01', t, { evening: ev }).evening).toBe(300);
+    const r = calcShift('2026-12-01', t, { evening: ev, fullSpan: true });
+    expect(r.evening).toBe(360); expect(r.night).toBe(60); expect(r.work).toBe(420);
+  });
+});
+
+describe('Выслуга по формуле', () => {
+  it('2 года — 12 %, ровно 25 — 24 % без пометки, свыше 25 — 25 %', () => {
+    expect(seniorityOn({ seniority_start: '2024-10-01' }, '2026-12-15').pct).toBe(12);
+    const x = seniorityOn({ seniority_start: '2001-12-15' }, '2026-12-15');
+    expect(x.pct).toBe(24); expect(x.basis).not.toMatch(/сверить/);
+    expect(seniorityOn({ seniority_start: '2001-12-14' }, '2026-12-15').pct).toBe(25);
+    expect(seniorityOn({ seniority_start: '2000-01-01' }, '2026-12-15').pct).toBe(25);
+  });
+});
+
+describe('Сверхурочные автоматически', () => {
+  const base = { month: '2026-09', tariff: 60501, quarterNorm: 528, monthNorm: 176, days: [{ date: '2026-09-10', tabel: 100, night: 0, evening: 0, split: 0, holiday: 0 }], profile: {} };
+  it('часы квартала → оплата и доплата С × ч каждая', () => {
+    const r = computeMonth({ ...base, overtime_auto: { hours: 6.5 } });
+    const C = 60501 * 3 / 528;
+    const l1 = r.lines.find((l) => l.code === '72.74'), l2 = r.lines.find((l) => l.code === '73.76');
+    expect(l1.auto).toBe(true); expect(l1.amount).toBeCloseTo(Math.round(C * 6.5 * 100) / 100, 2); expect(l2.amount).toBe(l1.amount);
+  });
+  it('суммы из квитка имеют приоритет; аванс без сверхурочных', () => {
+    const r = computeMonth({ ...base, overtime_auto: { hours: 6.5 }, confirmed: { overtime: [2502.54, 2502.54], overtime_hours: 6.5 } });
+    expect(r.lines.filter((l) => l.code.startsWith('7') && l.code.includes('.')).every((l) => l.confirmed)).toBe(true);
+    const a = computeAdvance({ ...base, overtime_auto: { hours: 6.5 } });
+    expect(a.lines.some((l) => l.code === '72.74')).toBe(false);
+  });
+});
+
+describe('Срок действия раскладок', () => {
+  it('до 31.12.2026 — надпись про 01.01.2027; после — предупреждение', () => {
+    expect(layoutNotice({}, '2026-12-05').text).toMatch(/до 31\.12\.2026.*01\.01\.2027/);
+    expect(layoutNotice({}, '2027-01-02').tone).toBe('warn');
+    const s = { layouts: { sets: [{ id: '2026', title: 'Раскладки 2026', to: '2026-12-31' }, { id: '2027', title: 'Раскладки 2027', from: '2027-01-01' }] } };
+    expect(layoutNotice(s, '2026-12-05').text).toMatch(/С 01\.01\.2027 — Раскладки 2027/);
+    expect(layoutNotice(s, '2027-02-01').set.id).toBe('2027');
+  });
+});
