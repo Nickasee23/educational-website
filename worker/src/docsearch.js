@@ -29,20 +29,21 @@ const synAll = (c) => cached(c, 'instr:syn', async () => {
 const docsMeta = (c) => cached(c, 'instr:docs', async () => (await c.env.DB.prepare("SELECT id, code, title, edition, topic FROM documents WHERE status='published'").all()).results);
 const esc = (s) => s.replace(/[%_\\]/g, (ch) => '\\' + ch);
 
-instrRoutes.get('/search', async (c) => {
+/** Поиск по пунктам инструкций. limit — сколько пунктов вернуть (в шапке меньше, чем на странице «Найти инструкцию»). */
+export async function searchInstr(c, q, { docF = null, limit = 15 } = {}) {
   const t0 = Date.now();
   const u = c.get('user');
-  if (!u.sections.has('metro') && !can(u, 'metro.edit')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
-  const q = String(c.req.query('q') || '').slice(0, 120), docF = Number(c.req.query('doc') || 0) || null;
-  if (normText(q).length < 2) return c.json({ items: [], terms: [] });
+  if (!u.sections.has('metro') && !can(u, 'metro.edit')) return { items: [], terms: [], forbidden: true };
+  q = String(q || '').slice(0, 120);
+  if (normText(q).length < 2) return { items: [], terms: [] };
   const [vocabPack, syn, roleMap, docs] = await Promise.all([vocabAll(c.env), synAll(c), docRoleMap(c), docsMeta(c)]);
   const vocab = vocabPack.list, cold = vocabPack.cold;
   const allowed = docs.filter((d) => docAccessibleFor(u, roleMap, d.id) && (!docF || d.id === docF));
-  if (!allowed.length) return c.json({ items: [], terms: [], message: 'Нет доступных инструкций' });
+  if (!allowed.length) return { items: [], terms: [], message: 'Нет доступных инструкций' };
   const tTerms = Date.now();
   const terms = queryTerms(q, syn, vocab);
   const typoMs = Date.now() - tTerms;
-  if (!terms.length) return c.json({ items: [], terms: [] });
+  if (!terms.length) return { items: [], terms: [] };
   const byId = Object.fromEntries(allowed.map((d) => [d.id, d]));
   const allowedSet = new Set(allowed.map((d) => d.id));
   // D1: не больше 100 параметров в запросе — варианты слов ограничиваются, фильтр по правам — после выборки
@@ -64,12 +65,18 @@ instrRoutes.get('/search', async (c) => {
     const key = p.doc_id + '|' + p.anchor; if (seen.has(key)) continue; seen.add(key);
     const d = byId[p.doc_id];
     items.push({ doc_id: p.doc_id, doc_code: d.code, doc_title: d.title, edition: d.edition, section: p.path || p.heading || d.title, clause: p.clause || null, anchor: p.anchor || null, excerpt: excerpt(p.body, terms), score: Math.round(sc * 10) / 10, full: hit === reqN });
-    if (items.length >= 15) break;
+    if (items.length >= limit) break;
   }
   const docsHit = [...new Set(items.map((x) => x.doc_id))].map((id) => ({ id, code: byId[id].code, title: byId[id].title }));
   const ms = Date.now() - t0;
   console.log('instr_search', JSON.stringify({ q: q.slice(0, 40), n: items.length, ms, typo_ms: typoMs, cold, vocab: vocab.length }));
-  return c.json({ items, partial, docs: docsHit, terms: terms.map((t) => ({ word: t.word, fixed: t.fixed })), need_clarify: docsHit.length > 1, ms, typo_ms: typoMs, cold });
+  return { items, partial, docs: docsHit, terms: terms.map((t) => ({ word: t.word, fixed: t.fixed })), need_clarify: docsHit.length > 1, ms, typo_ms: typoMs, cold };
+}
+instrRoutes.get('/search', async (c) => {
+  const u = c.get('user');
+  if (!u.sections.has('metro') && !can(u, 'metro.edit')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
+  const q = String(c.req.query('q') || ''), docF = Number(c.req.query('doc') || 0) || null;
+  return c.json(await searchInstr(c, q, { docF, limit: 15 }));
 });
 
 // Перестроение индекса одного документа (лекция): удалить пункты и записать заново одной пачкой

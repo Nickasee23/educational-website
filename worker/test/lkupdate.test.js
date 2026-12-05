@@ -133,7 +133,7 @@ describe('Найти инструкцию', () => {
   it('индекс строится по расписанию; опечатки, формы слов и синонимы; ссылка на пункт', async () => {
     const { cronDocIndex } = await import('../src/docsearch.js');
     const d = env.DB.raw.prepare("INSERT INTO documents (code, title, status, edition) VALUES ('Э2Е21Т', 'Инструкция по неисправностям', 'published', 'утв. 30.12.2021') RETURNING id").get().id;
-    const md = '# 5. Неисправности управления дверьми\n\n## 5.2. Не закрываются двери.\n\n5.2.1. Не закрываются двери на всем поезде. Проверить положение выключателя.\n\n## 6. Тормоза\n\nПри неисправности тормозов вагона действовать по пункту 6.1.';
+    const md = '# 5. Неисправности управления дверьми\n\n## 5.2. Не закрываются двери.\n\n5.2.1. Не закрываются двери на всем поезде. Проверить положение выключателя.\n\n## 6. Тормоза\n\nПри неисправности тормозов вагона действовать по пункту 6.1.\n\n## 6.1 Неисправности управления или контроля дверей\n\n6.1.3. А-21 отключается (не восстанавливается) при отключенном ВУД. Восстановить А-21, закрыть двери.\n\n6.1.4. А-21 отключился при включенном ВУД (К.З. в 16 проводе). Перейти на управление от КРУ.';
     env.DB.raw.prepare("INSERT INTO doc_materials (document_id, kind, content, status, updated_at) VALUES (?, 'lecture', ?, 'published', '2026-12-05T00:00:00Z')").run(d, md);
     const hidden = env.DB.raw.prepare("INSERT INTO documents (code, title, status) VALUES ('Черновик', 'Черновик', 'draft') RETURNING id").get().id;
     env.DB.raw.prepare("INSERT INTO doc_materials (document_id, kind, content, status) VALUES (?, 'lecture', '# Двери не закрываются', 'published')").run(hidden);
@@ -150,7 +150,25 @@ describe('Найти инструкцию', () => {
     expect(typo2.items[0].section).toContain('Тормоза');
     expect(typo2.terms.some((t) => (t.fixed || []).includes('тормоз'))).toBe(true);
     expect((await s('пантограф')).items).toEqual([]);
+    expect((await s('выбивает автомат А21')).items[0].excerpt).toMatch(/А-21 отключа/i);
     expect(await cronDocIndex(env)).toBe(0); // повторный запуск ничего не делает
+  });
+  it('поиск в шапке сразу показывает пункт инструкции (неисправность и что делать)', async () => {
+    const s = async (q, extra = '') => j(await call('/api/home/search?q=' + encodeURIComponent(q) + extra, { token: tok }));
+    for (const q of ['выбивает автомат А21', 'выбивает автомат A21', 'A21']) {
+      const r = await s(q);
+      const hit = r.items.find((x) => x.k === 'instr');
+      expect(hit, q).toBeTruthy();
+      expect(hit.g).toBe('Неисправности и инструкции');
+      expect(hit.t).toMatch(/Э2Е21Т/);
+      expect(hit.x).toMatch(/А-21 отключа/i);
+      expect(hit.h).toMatch(/#\/metro\/doc\/\d+\?h=/);
+    }
+    const typo = await s('тармоза');
+    expect(typo.items.some((x) => x.k === 'instr' && /Тормоз/i.test(x.t + x.x))).toBe(true);
+    expect((typo.terms || []).some((t) => (t.fixed || []).includes('тормоз'))).toBe(true);
+    const fb = await s('выбивает автомат А21', '&section=football');
+    expect(fb.items.every((x) => x.k !== 'instr')).toBe(true);
   });
 });
 

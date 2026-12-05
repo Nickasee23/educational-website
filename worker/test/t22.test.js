@@ -127,6 +127,8 @@ describe('t22 поиск', () => {
   it('нормализация кодов и написаний', () => {
     expect(normQ('35P')).toBe('35п'); expect(normQ('35 п')).toBe('35п'); expect(normQ('Ёлка «Гейт»')).toBe('елка гейт');
     expect(normQ('где сбор 5 гейт')).toBe('где сбор 5 гейт');
+    expect(normQ('A-21')).toBe('а21'); expect(normQ('а 21')).toBe('а21');
+    expect(normQ('выбивает автомат A21')).toBe('выбивает автомат а21');
   });
 });
 

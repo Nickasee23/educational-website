@@ -6,6 +6,7 @@ describe('поиск: коды аппаратов и жаргон', () => {
   it('А21 / A21 / а-21 / а 21 — один код', () => {
     expect(normCodes('выбивает a21')).toBe('выбивает а21');
     expect(normCodes('а 21 выбило')).toBe('а21 выбило');
+    expect(normCodes('где сбор 5 гейт')).toBe('где сбор 5 гейт');
     expect(normCodes('а-21')).toBe('а21');
     expect(codeVariants('а21')).toEqual(['а21', 'а-21', 'a21', 'a-21']);
     expect(normCodes('выбивает SF-6'.toLowerCase())).toBe('выбивает sf6');

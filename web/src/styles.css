@@ -589,6 +589,9 @@ html[data-theme="dark"] .diff-old { background: #3a1d1d; } html[data-theme="dark
 .search.big input { font-size: 17px; min-height: 44px; } .search-res { overflow: auto; margin-top: 8px; }
 .search-g { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 4px 4px; }
 .search-item { display: flex; gap: 8px; align-items: center; padding: 10px 8px; min-height: 44px; border-radius: 10px; color: var(--text); text-decoration: none; } .search-item:hover, .search-item:focus { background: var(--bg); }
+.search-item.with-ex { align-items: flex-start; }
+.search-t { display: block; }
+.search-ex { display: block; margin-top: 3px; line-height: 1.4; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; font: inherit; } .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 @media (max-width: 600px) { .search-back { padding: 0; } .search-panel { border-radius: 0; max-height: 100vh; height: 100vh; } }
 /* конструктор тестов */

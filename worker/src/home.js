@@ -6,6 +6,8 @@ import { J, nowIso } from './util.js';
 import { docRoleMap, docAccessibleFor } from './content.js';
 import { allNodes, nodeAllowed } from './nodes.js';
 import { mistakesOf } from './testing.js';
+import { searchInstr } from './docsearch.js';
+import { normCodes, correct, vocabOf, DEFAULT_INSTR_SYN } from '../../web/src/lib/docsearch.js';
 
 const setting = (c, key, def) => cached(c, 'set:' + key, async () => J((await c.env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first())?.value, def));
 
@@ -86,13 +88,19 @@ const LAT = { a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', k: 'к', m: 'м', o: 
 export function normQ(s) {
   let x = String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'.,:;!?()[\]{}]/g, ' ');
   x = x.replace(/(\d)\s+(?=[a-zа-я](\s|$))/g, '$1').replace(/(^|\s)(\d+)([a-z]+)(?=\s|$)/g, (m, s0, d, l) => s0 + d + l.replace(/[a-z]/g, (ch) => LAT[ch] || ch)).replace(/\b(\d+)([a-z]+)\b/g, (m, d, l) => d + l.replace(/[a-z]/g, (ch) => LAT[ch] || ch));
-  return x.replace(/\s+/g, ' ').trim();
+  return normCodes(x.replace(/\s+/g, ' ').trim());
 }
 const DEFAULT_SYN = [['гейт', 'gate', 'ворота', 'вход'], ['баранки', 'баранка', 'обороты', 'оборот'], ['сбор', 'место сбора', 'явка'], ['смена', 'смены', 'разъяснение'], ['памятка', 'памятки'], ['лекция', 'конспект']];
 const STOP = new Set(['где', 'как', 'что', 'на', 'в', 'и', 'по', 'для', 'к', 'о', 'об', 'у', 'мой', 'моя', 'мои']);
-function expandTerms(q, syn) {
+/** Варианты слова: синонимы владельца + исправление опечатки по словарю названий (и жаргона инструкций). */
+export function expandTerms(q, syn, vocab = null) {
   const words = normQ(q).split(' ').filter((w) => w && !STOP.has(w));
-  return words.map((w) => { const g = syn.find((row) => row.some((s) => normQ(s) === w || (w.length >= 4 && normQ(s).startsWith(w.slice(0, -1))))); return g ? [...new Set([w, ...g.map(normQ)])] : [w]; });
+  return words.map((w) => {
+    const g = syn.find((row) => row.some((s) => { const n = normQ(s); return n === w || (w.length >= 4 && n.startsWith(w.slice(0, -1))); }));
+    const alts = new Set(g ? [w, ...g.map(normQ)] : [w]);
+    if (vocab) for (const f of correct(w, vocab)) alts.add(f);
+    return [...alts];
+  });
 }
 const searchIndex = (c) => cached(c, 'search:index', async () => {
   const q = (sql) => c.env.DB.prepare(sql);
@@ -113,15 +121,23 @@ const searchIndex = (c) => cached(c, 'search:index', async () => {
   for (const x of e.results) items.push({ s: 'metro', k: 'shift', id: x.id, t: `${x.code}${x.variant ? ` (${x.variant})` : ''} — разъяснение смены`, x: `${x.title || ''} обороты баранки`, h: `#/metro/explain/${x.id}`, g: 'Разъяснения смен' });
   for (const x of mt.results) { const me = J(x.meta, {}); items.push({ s: 'football', k: 'match', id: x.id, t: x.title, x: [x.teams, x.venue, me.gather_place, me.opponent].filter(Boolean).join(' '), h: `#/football/match/${x.id}`, g: 'Матчи', at: x.starts_at }); }
   for (const x of p.results) items.push({ s: 'football', k: 'position', id: x.id, t: `Позиция ${x.title}`, x: 'сбор место', h: `#/football/position/${x.id}`, g: 'Позиции' });
-  return items.map((it) => ({ ...it, n: normQ(`${it.t} ${it.x || ''}`) }));
+  const list = items.map((it) => ({ ...it, n: normQ(`${it.t} ${it.x || ''}`) }));
+  // словарь для опечаток в названиях: короткие слова из индекса + жаргон инструкций (без повторного обхода лекций)
+  const vocab = vocabOf(list.map((it) => `${it.t} ${it.x || ''}`).concat(DEFAULT_SYN.flat(), DEFAULT_INSTR_SYN.flat()));
+  return { items: list, vocab };
 }, { ttl: 900 });
 
 homeRoutes.get('/search', async (c) => {
   const u = c.get('user'), raw = String(c.req.query('q') || '').slice(0, 100), scope = c.req.query('section');
   if (normQ(raw).length < 2) return c.json({ items: [], groups: [] });
-  const [idx, roleMap, nodes, syn] = await Promise.all([searchIndex(c), docRoleMap(c), allNodes(c), setting(c, 'search', {})]);
-  const terms = expandTerms(raw, [...DEFAULT_SYN, ...(Array.isArray(syn.synonyms) ? syn.synonyms : [])]);
-  if (!terms.length) return c.json({ items: [], groups: [] });
+  const wantInstr = (u.sections.has('metro') || can(u, 'metro.edit')) && scope !== 'football';
+  const [pack, roleMap, nodes, syn, instr] = await Promise.all([
+    searchIndex(c), docRoleMap(c), allNodes(c), setting(c, 'search', {}),
+    wantInstr ? searchInstr(c, raw, { limit: 5 }).catch((e) => { console.warn('home_search instr', e?.message); return { items: [], terms: [] }; }) : Promise.resolve(null),
+  ]);
+  const idx = pack.items;
+  const terms = expandTerms(raw, [...DEFAULT_SYN, ...(Array.isArray(syn.synonyms) ? syn.synonyms : [])], pack.vocab);
+  if (!terms.length && !(instr?.items || []).length) return c.json({ items: [], groups: [] });
   const pool = [...idx];
   for (const n of nodes) if (n.status === 'published') pool.push({ s: 'node', k: 'node', id: n.id, t: n.title, n: normQ(`${n.title} ${n.description || ''} ${J(n.labels, []).join(' ')}`), h: `#/s/${n.id}`, g: 'Разделы' });
   // права проверяются ДО показа: закрытые материалы не попадают в выдачу даже названием
@@ -136,7 +152,15 @@ homeRoutes.get('/search', async (c) => {
     if (all && ok(it)) scored.push({ ...it, sc });
   }
   scored.sort((a, b) => b.sc - a.sc || a.t.localeCompare(b.t, 'ru'));
-  const items = scored.slice(0, 40).map(({ n, sc, doc, ...it }) => it);
+  const titled = scored.slice(0, 40).map(({ n, sc, doc, ...it }) => it);
+  // пункты инструкций — сверху, со ссылкой на раздел и короткой выдержкой «что делать»
+  const instrItems = (instr?.items || []).map((it) => {
+    const sect = String(it.section || it.doc_title || '').split(' / ').pop();
+    const title = `${it.doc_code}${it.clause ? ' · п. ' + it.clause : ''}${sect ? ' — ' + sect : ''}`;
+    return { s: 'metro', k: 'instr', id: `${it.doc_id}:${it.anchor || it.clause || ''}`, t: title, x: it.excerpt || '', h: `#/metro/doc/${it.doc_id}${it.anchor ? '?h=' + encodeURIComponent(it.anchor) : ''}`, g: 'Неисправности и инструкции' };
+  });
+  const items = [...instrItems, ...titled];
   const groups = [...new Set(items.map((i) => i.s))];
-  return c.json({ items, groups, sections: groups.length > 1 ? groups : null });
+  const fixed = (instr?.terms || []).filter((t) => t.fixed?.length);
+  return c.json({ items, groups, sections: groups.length > 1 ? groups : null, terms: fixed, instr_ms: instr?.ms });
 });
