@@ -18,8 +18,8 @@ const h3 = (x) => (x == null ? '—' : String(Math.round(x * 1000) / 1000).repla
 const EVENING = { start: '16:00', end: '22:00' }; // стр. 12: вечерние часы 16:00–22:00
 const tariffOn = (P, ym) => { const h = (P.tariff_history || []).filter((x) => x.from && x.from <= ym + '-31').sort((a, b) => (a.from < b.from ? 1 : -1))[0]; return Number(h?.tariff) || Number(P.tariff) || PAY_DEFAULTS.tariff; };
 
-function UserPick({ uid, setUid }) {
-  const r = useAsync(() => api('/api/metro/admin/work/pay/users').catch(() => ({ items: [] })), []);
+function UserPick({ uid, setUid, users }) {
+  const r = users || { data: { items: [] } };
   if (!r.data?.items?.length) return null;
   return <select value={uid || ''} onChange={(e) => setUid(Number(e.target.value) || null)} aria-label="Машинист"><option value="">Мои данные</option>{r.data.items.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>;
 }
@@ -33,6 +33,8 @@ export function PayPage() {
   const m = useAsync(() => api(`/api/metro/work/shifts/month?m=${ym}${q}`), [ym, uid]);
   const p = useAsync(() => api(`/api/metro/work/pay/month?m=${ym}${q}`), [ym, uid]);
   const cal = useAsync(() => api(`/api/metro/work/calendar/${year}`), [year]);
+  // список машинистов не блокирует страницу (ошибка/задержка не держат «Загрузка…»)
+  const users = useAsync(() => api('/api/metro/admin/work/pay/users').catch(() => ({ items: [] })), []);
   useEffect(() => { setSlip(null); setProf(null); }, [ym, uid]);
   const totals = useMemo(() => {
     if (!m.data) return null;
@@ -41,10 +43,11 @@ export function PayPage() {
   }, [m.data, ym]);
   const err = m.error || p.error;
   if (err) return <div class="container"><Header title="Расчёт зарплаты" back="/metro" /><ErrorBox error={err} /></div>;
-  if (!totals || !p.data || !cal.data) return <Loading />;
+  if (!totals || !p.data) return <Loading />;
   const P = prof ?? p.data.profile ?? {}, S = slip ?? p.data.slip ?? {};
+  const C = cal.data || { status: 'missing', message: cal.loading ? 'Загружаю официальную норму…' : (cal.error?.message || 'Официальная норма за выбранный год ещё не получена'), year };
   const setS = (k, v) => setSlip({ ...S, [k]: v });
-  const C = cal.data, mi = Number(ym.slice(5)) - 1;
+  const mi = Number(ym.slice(5)) - 1;
   const quarterNorm = C.quarters ? C.quarters[Math.ceil((mi + 1) / 3) - 1] : null, monthNorm = C.months ? C.months[mi].norm : null;
   const tariff = tariffOn(P, ym);
   const ov = { tabel: num(S.h_tabel), night: num(S.h_night), evening: num(S.h_evening), split: num(S.h_split), holiday: num(S.h_holiday) };
@@ -67,7 +70,7 @@ export function PayPage() {
   const detailDays = (code) => { const k = hoursFor[code] || 'tabel'; return totals.days_list.filter((d) => d[k] > 0); };
   return (
     <div class="container wide pay-page">
-      <Header title={'Расчёт зарплаты'} back="/metro" right={<UserPick uid={uid} setUid={setUid} />} />
+      <Header title={'Расчёт зарплаты'} back="/metro" right={<UserPick uid={uid} setUid={setUid} users={users} />} />
       <div class="month-nav"><button class="icon-btn" aria-label="Предыдущий месяц" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button><b>{monthName(ym)}</b><button class="icon-btn" aria-label="Следующий месяц" onClick={() => setYm(shiftMonth(ym, 1))}>›</button><div class="grow" /><a class="btn btn-secondary" href={`#/metro/shifts?m=${ym}`}><Icon name="calendar" size={18} /> Смены</a></div>
 
       <Card>

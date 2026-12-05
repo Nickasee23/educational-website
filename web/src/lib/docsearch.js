@@ -78,31 +78,50 @@ export function dist(a, b, lim = 2) {
   }
   return p[m];
 }
-/** Словарь основ, сгруппированный по первой букве (результат запоминается для того же массива) */
+/** Набор основ словаря: точное вхождение (не префикс). Запоминается на том же массиве. */
 const PREP = new WeakMap();
 export function prepVocab(vocab) {
-  if (vocab.byFirst) return vocab;
+  if (vocab && vocab.set && typeof vocab.has === 'function' && !vocab.add) return vocab;
+  if (vocab && vocab.has && vocab.add && !Array.isArray(vocab)) return { set: vocab, has: (x) => vocab.has(x) };
   if (PREP.has(vocab)) return PREP.get(vocab);
-  const byFirst = new Map();
-  for (const st of vocab) { const k = st[0]; let l = byFirst.get(k); if (!l) byFirst.set(k, (l = [])); l.push(st); }
-  const V = { byFirst, all: vocab, has: (x) => { const l = byFirst.get(x[0]) || []; for (const v of l) if (v.startsWith(x)) return true; return false; } };
+  const set = new Set(vocab);
+  const V = { set, has: (x) => set.has(x) };
   PREP.set(vocab, V);
   return V;
 }
-/** Исправление опечатки: ближайшие основы словаря (только если слово в словаре не встречается) */
+const RU = 'абвгдежзийклмнопрстуфхцчшщъыьэюя';
+/** Все слова на расстоянии 1 (удаление, вставка, замена, перестановка соседних) */
+export function edits1(w) {
+  const out = [];
+  const n = w.length;
+  for (let i = 0; i < n; i++) {
+    out.push(w.slice(0, i) + w.slice(i + 1));
+    if (i + 1 < n && w[i] !== w[i + 1]) out.push(w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2));
+    for (let k = 0; k < RU.length; k++) {
+      const ch = RU[k];
+      if (ch !== w[i]) out.push(w.slice(0, i) + ch + w.slice(i + 1));
+      out.push(w.slice(0, i) + ch + w.slice(i));
+    }
+  }
+  for (let k = 0; k < RU.length; k++) out.push(w + RU[k]);
+  return out;
+}
+/** Исправление опечатки: пересечение 1-редакционных вариантов со словарём основ. Без перебора всего словаря (укладывается в лимит CPU). */
 export function correct(w, vocab) {
   if (w.length < 4 || /\d/.test(w)) return [];
-  const V = prepVocab(vocab), st = stem(w), lim = st.length >= 6 ? 2 : 1;
+  const V = prepVocab(vocab), st = stem(w);
   if (V.has(st)) return [];
-  const best = new Map();
-  // первая буква совпадает или опечатка в первой букве (тогда — вторая буква совпадает)
-  const cand = [...(V.byFirst.get(st[0]) || []), ...V.all.filter((v) => v[0] !== st[0] && v[1] === st[1] && Math.abs(v.length - st.length) <= 1)];
-  for (const v of cand) {
-    if (Math.abs(v.length - st.length) > lim) continue;
-    const dd = dist(st, v, lim);
-    if (dd <= lim && (!best.has(v) || best.get(v) > dd)) best.set(v, dd);
+  const seen = new Set(), hits = [];
+  for (const e of edits1(st)) {
+    if (e !== st && V.has(e) && !seen.has(e)) { seen.add(e); hits.push(e); if (hits.length >= 5) break; }
   }
-  return [...best.entries()].sort((a, b) => a[1] - b[1] || b[0].length - a[0].length).slice(0, 3).map((x) => x[0]);
+  if (!hits.length && st !== w) {
+    for (const e of edits1(w)) {
+      const se = stem(e);
+      if (se !== st && V.has(se) && !seen.has(se)) { seen.add(se); hits.push(se); if (hits.length >= 5) break; }
+    }
+  }
+  return hits.slice(0, 3);
 }
 /** Синонимы по умолчанию для неисправностей (утверждённый список ведёт администратор: «Метро → Поиск инструкций: синонимы») */
 export const DEFAULT_INSTR_SYN = [
@@ -126,7 +145,7 @@ export function queryTerms(q, syn = [], vocab = null) {
     const alts = new Set([st]);
     for (const row of rows) if (row.some((x) => x === w || stem(x) === st)) for (const a of altsOf(row)) alts.add(a);
     let fixed = [];
-    if (V && ![...alts].some((a) => a.includes(' ') || V.has(a))) fixed = correct(w, V);
+    if (V && ![...alts].some((a) => a.includes(' ') || V.has(a))) fixed = correct(w, vocab);
     for (const f of fixed) alts.add(f);
     out.push({ word: w, alts: [...alts], fixed });
   }

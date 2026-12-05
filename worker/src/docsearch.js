@@ -12,11 +12,16 @@ import { splitPassages, vocabOf, normText, queryTerms, scorePassage, excerpt, li
 export const instrRoutes = new Hono();
 instrRoutes.use('*', requireAuth());
 
-const vocabAll = (c) => cached(c, 'instr:vocab', async () => {
-  const r = await c.env.DB.prepare("SELECT vocab FROM doc_index_meta WHERE kind='lecture'").all();
-  const s = new Set(); for (const x of r.results) for (const w of String(x.vocab || '').split(' ')) if (w) s.add(w);
-  return [...s];
-}, { ttl: 1800 });
+// словарь основ в памяти изолята: без JSON.stringify на каждый запрос (L1 кэша). Сбрасывается при переиндексации.
+let vocabMemo = { list: null, t: 0 };
+const vocabAll = async (env) => {
+  if (vocabMemo.list && Date.now() - vocabMemo.t < 30 * 60e3) return { list: vocabMemo.list, cold: false };
+  const r = await env.DB.prepare("SELECT vocab FROM doc_index_meta WHERE kind='lecture'").all();
+  const set = new Set(); for (const x of r.results) for (const w of String(x.vocab || '').split(' ')) if (w) set.add(w);
+  vocabMemo = { list: [...set], t: Date.now() };
+  return { list: vocabMemo.list, cold: true };
+};
+const dropVocabMemo = () => { vocabMemo = { list: null, t: 0 }; };
 const synAll = (c) => cached(c, 'instr:syn', async () => {
   const v = J((await c.env.DB.prepare("SELECT value FROM settings WHERE key='search'").first())?.value, {});
   return [...DEFAULT_INSTR_SYN, ...(Array.isArray(v.instr_synonyms) ? v.instr_synonyms : [])];
@@ -25,14 +30,18 @@ const docsMeta = (c) => cached(c, 'instr:docs', async () => (await c.env.DB.prep
 const esc = (s) => s.replace(/[%_\\]/g, (ch) => '\\' + ch);
 
 instrRoutes.get('/search', async (c) => {
+  const t0 = Date.now();
   const u = c.get('user');
   if (!u.sections.has('metro') && !can(u, 'metro.edit')) return c.json({ error: 'Нет доступа к разделу «Метрополитен»' }, 403);
   const q = String(c.req.query('q') || '').slice(0, 120), docF = Number(c.req.query('doc') || 0) || null;
   if (normText(q).length < 2) return c.json({ items: [], terms: [] });
-  const [vocab, syn, roleMap, docs] = await Promise.all([vocabAll(c), synAll(c), docRoleMap(c), docsMeta(c)]);
+  const [vocabPack, syn, roleMap, docs] = await Promise.all([vocabAll(c.env), synAll(c), docRoleMap(c), docsMeta(c)]);
+  const vocab = vocabPack.list, cold = vocabPack.cold;
   const allowed = docs.filter((d) => docAccessibleFor(u, roleMap, d.id) && (!docF || d.id === docF));
   if (!allowed.length) return c.json({ items: [], terms: [], message: 'Нет доступных инструкций' });
+  const tTerms = Date.now();
   const terms = queryTerms(q, syn, vocab);
+  const typoMs = Date.now() - tTerms;
   if (!terms.length) return c.json({ items: [], terms: [] });
   const byId = Object.fromEntries(allowed.map((d) => [d.id, d]));
   const allowedSet = new Set(allowed.map((d) => d.id));
@@ -55,7 +64,9 @@ instrRoutes.get('/search', async (c) => {
     if (items.length >= 15) break;
   }
   const docsHit = [...new Set(items.map((x) => x.doc_id))].map((id) => ({ id, code: byId[id].code, title: byId[id].title }));
-  return c.json({ items, partial, docs: docsHit, terms: terms.map((t) => ({ word: t.word, fixed: t.fixed })), need_clarify: docsHit.length > 1 });
+  const ms = Date.now() - t0;
+  console.log('instr_search', JSON.stringify({ q: q.slice(0, 40), n: items.length, ms, typo_ms: typoMs, cold, vocab: vocab.length }));
+  return c.json({ items, partial, docs: docsHit, terms: terms.map((t) => ({ word: t.word, fixed: t.fixed })), need_clarify: docsHit.length > 1, ms, typo_ms: typoMs, cold });
 });
 
 // Перестроение индекса одного документа (лекция): удалить пункты и записать заново одной пачкой
@@ -66,6 +77,7 @@ export async function reindexDoc(env, docId, content, srcUpdated) {
   const vocab = vocabOf(ps.map((p) => p.heading + ' ' + p.body)).join(' ');
   stmts.push(env.DB.prepare("INSERT INTO doc_index_meta (doc_id, kind, src_updated_at, indexed_at, passages, vocab) VALUES (?, 'lecture', ?, ?, ?, ?) ON CONFLICT(doc_id, kind) DO UPDATE SET src_updated_at=excluded.src_updated_at, indexed_at=excluded.indexed_at, passages=excluded.passages, vocab=excluded.vocab").bind(docId, srcUpdated, nowIso(), ps.length, vocab));
   for (let i = 0; i < stmts.length; i += 400) await env.DB.batch(stmts.slice(i, i + 400));
+  dropVocabMemo();
   return ps.length;
 }
 /** Плановое обслуживание индекса: изменённые/новые опубликованные лекции (не больше 2 за запуск), снятые с публикации — убрать */

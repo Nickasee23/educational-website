@@ -351,7 +351,7 @@ metroWorkAdmin.delete('/explanations/:id', editor, async (c) => { await c.env.DB
 metroWorkAdmin.get('/pay', requirePerm('pay.view', 'metro.edit'), async (c) => c.json({ pay: { ...DEFAULT_PAY, ...(await setting(c, 'pay', DEFAULT_PAY)) }, calendar: await setting(c, 'work_calendar', WORKCAL_DEFAULT), shift_types: await setting(c, 'shift_types', {}) }));
 metroWorkAdmin.put('/pay', requirePerm('pay.view', 'metro.edit'), async (c) => { const b = await c.req.json(); if (b.pay) await saveSetting(c, 'pay', b.pay); if (b.calendar) await saveSetting(c, 'work_calendar', b.calendar); if (b.shift_types) await saveSetting(c, 'shift_types', b.shift_types); return c.json({ ok: true }); });
 // Машинисты для просмотра уполномоченными ролями
-metroWorkAdmin.get('/pay/users', requirePerm('pay.view'), async (c) => c.json({ items: (await c.env.DB.prepare("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.section='metro' AND u.status='active' ORDER BY u.full_name").all()).results }));
+metroWorkAdmin.get('/pay/users', requirePerm('pay.view'), async (c) => c.json({ items: (await c.env.DB.prepare("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.section='metro' AND u.active=1 ORDER BY u.full_name").all()).results }));
 // Изменения инструкций
 const CH_FIELDS = ['doc_id', 'edition', 'clause', 'old_text', 'new_text', 'effective_date', 'old_page', 'new_page', 'link', 'question_id', 'status'];
 metroWorkAdmin.get('/changes', editor, async (c) => c.json({ items: (await c.env.DB.prepare('SELECT ch.*, d.code doc_code FROM doc_changes ch JOIN documents d ON d.id=ch.doc_id ORDER BY ch.id DESC').all()).results }));

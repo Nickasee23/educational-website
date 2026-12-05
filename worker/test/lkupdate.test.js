@@ -146,6 +146,9 @@ describe('Найти инструкцию', () => {
     expect((await s('неисправность тормозов')).items[0].section).toContain('Тормоза');
     const typo = await s('двери не закрываютя');
     expect(typo.items[0].clause).toBe('5.2');
+    const typo2 = await s('тармоза');
+    expect(typo2.items[0].section).toContain('Тормоза');
+    expect(typo2.terms.some((t) => (t.fixed || []).includes('тормоз'))).toBe(true);
     expect((await s('пантограф')).items).toEqual([]);
     expect(await cronDocIndex(env)).toBe(0); // повторный запуск ничего не делает
   });
@@ -179,4 +182,13 @@ describe('ведомости путей и «баранки»', () => {
     await call(`/api/metro/admin/work/sheets/${a}/restore`, { method: 'POST', token: tok });
     expect([st(a), st(v2)]).toEqual(['published', 'archived']);
   }, 30000);
+});
+
+describe('список машинистов для расчёта', () => {
+  it('GET /pay/users отвечает 200 (фильтр по u.active, а не несуществующему status)', async () => {
+    const r = await call('/api/metro/admin/work/pay/users', { token: tok });
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(Array.isArray(body.items)).toBe(true);
+  });
 });

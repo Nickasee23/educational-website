@@ -18,11 +18,9 @@ const monthName = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`
 const CAT = { day: 'Дневная', evening: 'Вечерняя', night: 'Ночная', cross: 'Переходящая', split: 'Разделённая' };
 const h2 = (min) => Math.round((min / 60) * 100) / 100;
 
-function UserPick({ uid, setUid }) {
-  const { user } = useApp();
-  const r = useAsync(() => (can(user, 'pay.view') ? api('/api/metro/admin/work/pay/users') : Promise.resolve({ items: [] })), []);
-  if (!r.data?.items?.length) return null;
-  return <select value={uid || ''} onChange={(e) => setUid(Number(e.target.value) || null)} aria-label="Машинист"><option value="">Мои данные</option>{r.data.items.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>;
+function UserPick({ uid, setUid, users }) {
+  if (!users?.data?.items?.length) return null;
+  return <select value={uid || ''} onChange={(e) => setUid(Number(e.target.value) || null)} aria-label="Машинист"><option value="">Мои данные</option>{users.data.items.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>;
 }
 export function useMonthData(ym, uid) {
   const q = uid ? `&user_id=${uid}` : '';
@@ -41,9 +39,10 @@ export function useMonthData(ym, uid) {
 
 // ===================== Расчёт смен =====================
 export function ShiftsPage() {
-  const { settings, query } = useApp();
+  const { settings, query, user } = useApp();
   const [ym, setYm] = useState(query.m || ekbToday().slice(0, 7)), [uid, setUid] = useState(null), [pick, setPick] = useState(null), [rowOpen, setRowOpen] = useState(null);
   const { m, tp, tr, totals } = useMonthData(ym, uid);
+  const users = useAsync(() => (can(user, 'pay.view') ? api('/api/metro/admin/work/pay/users').catch(() => ({ items: [] })) : Promise.resolve({ items: [] })), []);
   if (m.error) return <div class="container"><Header title={tx(settings, 'shifts.title')} back="/metro" /><ErrorBox error={m.error} /></div>;
   if (!m.data || !tp.data || !totals) return <Loading />;
   const entries = Object.fromEntries(m.data.entries.map((e) => [e.date, e]));
@@ -57,7 +56,7 @@ export function ShiftsPage() {
   ];
   return (
     <div class="container shifts-page">
-      <Header title={tx(settings, 'shifts.title')} back="/metro" right={<UserPick uid={uid} setUid={setUid} />} />
+      <Header title={tx(settings, 'shifts.title')} back="/metro" right={<UserPick uid={uid} setUid={setUid} users={users} />} />
       <div class="month-nav"><button class="icon-btn" aria-label="Предыдущий месяц" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button><b>{monthName(ym)}</b><button class="icon-btn" aria-label="Следующий месяц" onClick={() => setYm(shiftMonth(ym, 1))}>›</button><div class="grow" /><a class="btn btn-secondary" href={`#/metro/pay?m=${ym}`}><Icon name="cash" size={18} /> Зарплата</a></div>
       <div class="cal" role="grid" aria-label={monthName(ym)}>
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => <div class="cal-h" key={d}>{d}</div>)}
@@ -154,10 +153,11 @@ function DayModal({ date, entry, entries, transitions, templates, totals, uid, o
 
 // ===================== Расчёт зарплаты =====================
 export function PayPage() {
-  const { settings, query } = useApp();
+  const { settings, query, user } = useApp();
   const [ym, setYm] = useState(query.m || ekbToday().slice(0, 7)), [uid, setUid] = useState(null), [open, setOpen] = useState(null), [edit, setEdit] = useState(false), [slip, setSlip] = useState(null), [prof, setProf] = useState(null);
   const { m, totals } = useMonthData(ym, uid);
   const p = useAsync(() => api(`/api/metro/work/pay/month?m=${ym}${uid ? '&user_id=' + uid : ''}`), [ym, uid]);
+  const users = useAsync(() => (can(user, 'pay.view') ? api('/api/metro/admin/work/pay/users').catch(() => ({ items: [] })) : Promise.resolve({ items: [] })), []);
   useEffect(() => { setSlip(null); setProf(null); }, [ym, uid]);
   if (m.error || p.error) return <div class="container"><Header title={tx(settings, 'pay.title')} back="/metro" /><ErrorBox error={m.error || p.error} /></div>;
   if (!totals || !p.data) return <Loading />;
@@ -177,7 +177,7 @@ export function PayPage() {
   const slipTotal = Object.values(S).reduce((s, v) => s + (Number(v) || 0), 0);
   return (
     <div class="container wide pay-page">
-      <Header title={tx(settings, 'pay.title')} back="/metro" right={<UserPick uid={uid} setUid={setUid} />} />
+      <Header title={tx(settings, 'pay.title')} back="/metro" right={<UserPick uid={uid} setUid={setUid} users={users} />} />
       <div class="month-nav"><button class="icon-btn" aria-label="Предыдущий месяц" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button><b>{monthName(ym)}</b><button class="icon-btn" aria-label="Следующий месяц" onClick={() => setYm(shiftMonth(ym, 1))}>›</button><div class="grow" /><a class="btn btn-secondary" href={`#/metro/shifts?m=${ym}`}><Icon name="calendar" size={18} /> Смены</a></div>
       <Card>
         <div class="row wrap"><h3 class="grow" style="margin:0">Исходные значения</h3><Btn kind="secondary" onClick={() => setEdit(!edit)}>{edit ? 'Свернуть' : 'Мои данные'}</Btn></div>
