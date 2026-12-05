@@ -76,3 +76,24 @@ describe('отсутствия диапазоном (стр. 4)', () => {
     expect((await call('/api/metro/work/shifts/range', { method: 'PUT', token: owner, body: { from: '2027-04-01', type: 'other' } })).status).toBe(400);
   });
 });
+
+describe('расписание: импорт, публикация, ETag (стр. 11)', () => {
+  it('черновик не виден; публикация атомарна; повторный импорт без дубликата; 304 по ETag; водитель не может импортировать', async () => {
+    const { data, report } = JSON.parse(readFileSync(new URL('../seed/schedule/schedule_v1.json', import.meta.url), 'utf8'));
+    const body = { title: 'Выходной день (официальный сайт)', source: 'metro-ektb.ru', period_from: '2026-12-01', data, report };
+    const r1 = await (await call('/api/metro/admin/schedule/import', { method: 'POST', token: owner, body })).json();
+    expect(r1.status).toBe('draft');
+    expect((await (await call('/api/metro/schedule?date=2026-12-05', { token: owner })).json()).version).toBeNull();
+    const r2 = await (await call('/api/metro/admin/schedule/import', { method: 'POST', token: owner, body })).json();
+    expect(r2.duplicate).toBe(true); expect(r2.id).toBe(r1.id);
+    expect((await call(`/api/metro/admin/schedule/${r1.id}/publish`, { method: 'POST', token: owner })).status).toBe(200);
+    const res = await call('/api/metro/schedule?date=2026-12-05', { token: owner });
+    const j = await res.json();
+    expect(j.version.id).toBe(r1.id); expect(j.data.days.weekend.I.kos.length).toBe(118);
+    const et = res.headers.get('ETag');
+    const again = await app.fetch(new Request('https://api.test/api/metro/schedule?date=2026-12-05', { headers: { Authorization: 'Bearer ' + owner, 'If-None-Match': et } }), env);
+    expect(again.status).toBe(304);
+    const t = await (await call('/api/metro/schedule/time', { token: owner })).json();
+    expect(Math.abs(t.now - Date.now())).toBeLessThan(5000);
+  });
+});

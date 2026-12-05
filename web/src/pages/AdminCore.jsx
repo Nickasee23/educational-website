@@ -34,6 +34,7 @@ export function AdminHome() {
       ['metro/shifts', 'Справочник смен, переходы, разъяснения', 'calendar', can(user, 'metro.edit')],
       ['metro/shifts?tab=import', 'Исходные фото и «баранки»', 'image', can(user, 'metro.edit')],
       ['metro/pay', 'Табель и параметры расчёта', 'cash', can(user, 'pay.view') || can(user, 'metro.edit')],
+      ['metro/schedule', 'Расписание: версии, сверка, тип дня', 'train', can(user, 'metro.edit')],
     ]],
     ['Футбол', [
       ['football', 'Матчи, позиции, команды, волонтёры', 'stadium', can(user, 'football.edit') || can(user, 'football.assign')],

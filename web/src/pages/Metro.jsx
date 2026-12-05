@@ -16,6 +16,7 @@ export const METRO_NEW_TILES = [
   { id: 'shifts', title: 'Расчёт смен', icon: 'calendar', caption: 'Сколько и когда я работал' },
   { id: 'pay', title: 'Расчёт зарплаты', icon: 'cash', caption: 'Из чего сложилась сумма' },
   { id: 'explain', title: 'Разъяснения смен', icon: 'route', caption: 'План рабочего дня по коду' },
+  { id: 'schedule', title: 'Расписание', icon: 'train', caption: 'Отправления по станциям и поезда на линии' },
 ];
 export const metroTiles = (settings, user) => {
   const saved = settings.tiles?.metro || [];

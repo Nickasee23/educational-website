@@ -743,3 +743,46 @@ input.invalid, select.invalid, textarea.invalid { border-color: #d93025 !importa
 .lap-removed b { color: #b91c1c; }
 .link-btn { background: none; border: 0; color: var(--accent); text-decoration: underline; padding: 6px 2px; min-height: 36px; cursor: pointer; font: inherit; }
 details.baranka > summary { cursor: pointer; min-height: 36px; padding: 4px 0; overflow-wrap: anywhere; }
+
+/* ТЗ-2: расписание — светлый графитовый фон, глубокий зелёный цвет линии, табличные цифры */
+.sched { --line-green: #0d6b3a; }
+.tnum { font-variant-numeric: tabular-nums; }
+.sched-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; padding: 10px 14px; border-radius: 12px; background: #eceff1; color: #263238; }
+html[data-theme="dark"] .sched-head { background: #2b3136; color: #eceff1; }
+.sched-clock { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sched-daytype { font-weight: 700; color: var(--line-green); }
+.sched-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.sched-tabs button, .seg button { min-height: 40px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+.sched-tabs button.on, .seg button.on { background: var(--line-green); color: #fff; border-color: var(--line-green); }
+.sched-tabs button:focus-visible, .seg button:focus-visible, .sched-stlist button:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.sched-st { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 900px) { .sched-st { grid-template-columns: 260px 1fr; } }
+.sched-stlist { display: flex; flex-direction: column; gap: 2px; border-left: 4px solid var(--line-green); padding-left: 6px; }
+.sched-stlist button { text-align: left; min-height: 40px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.sched-stlist button .dot { width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--line-green); background: var(--card); flex: none; margin-left: -15px; }
+.sched-stlist button.on { background: color-mix(in srgb, var(--line-green) 14%, transparent); font-weight: 700; }
+@media (max-width: 899px) { .sched-stlist { flex-direction: row; overflow-x: auto; border-left: 0; border-top: 4px solid var(--line-green); padding: 6px 0 0; } .sched-stlist button { white-space: nowrap; } .sched-stlist button .dot { margin-left: 0; } }
+.sched-sttitle { margin: 8px 0; }
+.sched-note { padding: 10px; border-radius: 10px; background: #eceff1; color: #37474f; }
+.sched-hours { display: grid; gap: 4px; margin-top: 8px; }
+.sched-hour { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 70px; }
+.sched-hour .h { font-weight: 800; font-size: 18px; } .plus1 { display: block; font-size: 11px; font-weight: 600; color: var(--muted, #666); }
+.sched-hour .t { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 17px; }
+.sched-hour .t .next { background: var(--line-green); color: #fff; border-radius: 6px; padding: 0 6px; font-weight: 700; }
+.sched-hour .t .disp { text-decoration: underline dotted #b91c1c; }
+.sched-caption { margin-top: 14px; font-size: 13px; color: var(--muted, #555); border-left: 3px solid var(--line-green); padding-left: 8px; }
+.sched-board thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+.sched-board th[scope=row] { text-align: left; white-space: nowrap; }
+.b-cell { display: flex; flex-direction: column; align-items: flex-start; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; min-height: 44px; padding: 2px 0; }
+.b-cd { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--line-green); }
+.b-lbl { font-size: 12px; color: var(--muted, #555); } .b-term { color: var(--muted, #666); } .b-fin { font-weight: 700; }
+.sched-svg { width: 100%; max-width: 520px; display: block; margin: 8px auto; }
+.sched-svg .lane { stroke: var(--line-green); stroke-width: 6; stroke-linecap: round; }
+.sched-svg .st { fill: var(--card); stroke: var(--line-green); stroke-width: 2; }
+.sched-svg .st-t { font-size: 11px; fill: currentColor; } .sched-svg .lane-t { font-size: 12px; font-weight: 700; fill: var(--line-green); }
+.sched-svg .depot { fill: none; stroke: #78909c; stroke-width: 3; stroke-dasharray: 4 3; }
+.sched-svg .tr { cursor: pointer; } .sched-svg .tr circle { fill: #263238; stroke: #fff; stroke-width: 2; } .sched-svg .tr text { fill: #fff; font-size: 10px; pointer-events: none; }
+.sched-svg .tr-turn circle { fill: #546e7a; } .sched-svg .tr-dwell circle { fill: var(--line-green); } .sched-svg .tr.on circle { stroke: #f59e0b; stroke-width: 3; }
+.sched-line:fullscreen { background: var(--bg, #fff); padding: 16px; overflow: auto; } .sched-line:fullscreen .sched-svg { max-width: 760px; }
+@media (prefers-reduced-motion: reduce) { .sched * { transition: none !important; animation: none !important; } }

@@ -12,6 +12,7 @@ import { aiRoutes } from './ai.js';
 import { widgetRoutes } from './widgets.js';
 import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { metroWork, metroWorkAdmin } from './metrowork.js';
+import { schedule, scheduleAdmin } from './schedule.js';
 import { cronWorkCalendars } from './normcal.js';
 import { instrRoutes, cronDocIndex } from './docsearch.js';
 import { metroTestsAdmin, metroTestsPublic } from './metrotests.js';
@@ -48,6 +49,8 @@ app.route('/api/admin/nodes', nodeAdminRoutes);
 app.route('/api/admin', adminRoutes);
 app.route('/api/nodes', nodeRoutes);
 app.route('/api/media', mediaRoutes);
+app.route('/api/metro/admin/schedule', scheduleAdmin); // ТЗ-2: версии расписания
+app.route('/api/metro/schedule', schedule);
 app.route('/api/metro/admin/work', metroWorkAdmin); // до metroRoutes: свои проверки прав (pay.view без раздела метро)
 app.route('/api/metro/work', metroWork);
 app.route('/api/metro/admin/tests', metroTestsAdmin);

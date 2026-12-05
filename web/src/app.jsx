@@ -44,6 +44,7 @@ const astr = () => import('./pages/AdminStructure.jsx');
 const nodes = () => import('./pages/Nodes.jsx');
 const mw = () => import('./pages/MetroWork.jsx');
 const mpay = () => import('./pages/Payroll.jsx');
+const sched = () => import('./pages/Schedule.jsx');
 const isrch = () => import('./pages/InstrSearch.jsx');
 const amusic = () => import('./pages/AdminMusic.jsx');
 const amw = () => import('./pages/AdminMetroWork.jsx');
@@ -58,7 +59,7 @@ const ROUTES = [
   ['/metro', L(metro, 'MetroHome')], ['/metro/repeat', L(rep, 'RepeatPage')], ['/metro/library', L(metro, 'Library')], ['/metro/doc/:id', L(metro, 'DocPage')], ['/metro/testing', L(metro, 'Testing')],
   ['/metro/tickets', L(metro2, 'Tickets')], ['/metro/ticket/:id', L(metro2, 'TicketPage')], ['/metro/ticket/:id/:mode', L(metro2, 'TicketPage')],
   ['/metro/videos', L(metro2, 'MetroVideos')], ['/metro/video/:id', L(metro2, 'VideoPage')], ['/metro/memos', L(metro2, 'Memos')], ['/metro/memo/:id', L(metro2, 'MemoPage')],
-  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mpay, 'PayPage')], ['/metro/find', L(isrch, 'InstrSearch')], ['/admin/metro/synonyms', L(isrch, 'AdminSynonyms')], ['/admin/music', L(amusic, 'AdminMusic')], ['/metro/pay-legacy', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
+  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mpay, 'PayPage')], ['/metro/schedule', L(sched, 'SchedulePage')], ['/admin/metro/schedule', L(sched, 'AdminSchedule')], ['/metro/find', L(isrch, 'InstrSearch')], ['/admin/metro/synonyms', L(isrch, 'AdminSynonyms')], ['/admin/music', L(amusic, 'AdminMusic')], ['/metro/pay-legacy', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
   ['/metro/test/:id', L(mt, 'TestStart')], ['/admin/metro/tests', L(mt, 'AdminTests')], ['/admin/metro/test/:id', L(mt, 'AdminTestEditor')], ['/admin/feedback', L(mt, 'AdminFeedback')], ['/admin/help', L(ahelp, 'AdminHelp')],
   ['/attempt/:id', L(att, 'AttemptPage')],
   ['/football', L(fb, 'FootballHome')], ['/football/loyalty', L(fbm, 'LoyaltyPage')], ['/football/matches', L(fbm, 'MatchesPage')], ['/football/leads', L(fbm, 'LeadsPage')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
