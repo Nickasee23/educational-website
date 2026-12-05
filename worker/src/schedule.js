@@ -5,7 +5,7 @@ import { requireAuth, requirePerm } from './auth.js';
 import { cached, jsonEtag } from './cache.js';
 import { J, nowIso } from './util.js';
 import { saveSetting } from './admin.js';
-const CFG_DEFAULT = { depot_start: 11 }; // поездов в депо Калиновское на начало дня (меняется в админке)
+const CFG_DEFAULT = { depot_start: 11, dwell: 30 }; // поездов в депо Калиновское на начало дня (меняется в админке)
 
 export const schedule = new Hono();
 export const scheduleAdmin = new Hono();
@@ -94,8 +94,10 @@ scheduleAdmin.put('/day-type', async (c) => {
 });
 
 scheduleAdmin.put('/config', async (c) => {
-  const b = await c.req.json(); const n = Math.round(Number(b.depot_start));
-  if (!Number.isFinite(n) || n < 0 || n > 200) return c.json({ error: 'Число поездов в депо: от 0 до 200' }, 400);
-  await saveSetting(c, 'schedule_cfg', { depot_start: n });
-  return c.json({ ok: true });
+  const b = await c.req.json(); const cur = await c.env.DB.prepare("SELECT value FROM settings WHERE key='schedule_cfg'").first();
+  const cfg = { ...CFG_DEFAULT, ...J(cur?.value, {}) };
+  if (b.depot_start != null) { const n = Math.round(Number(b.depot_start)); if (!Number.isFinite(n) || n < 0 || n > 200) return c.json({ error: 'Число поездов в депо: от 0 до 200' }, 400); cfg.depot_start = n; }
+  if (b.dwell != null) { const d = Math.round(Number(b.dwell)); if (!Number.isFinite(d) || d < 10 || d > 120) return c.json({ error: 'Стоянка: от 10 до 120 секунд' }, 400); cfg.dwell = d; }
+  await saveSetting(c, 'schedule_cfg', cfg);
+  return c.json({ ok: true, config: cfg });
 });

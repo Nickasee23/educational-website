@@ -765,24 +765,37 @@ html[data-theme="dark"] .sched-head { background: #2b3136; color: #eceff1; }
 @media (max-width: 899px) { .sched-stlist { flex-direction: row; overflow-x: auto; border-left: 0; border-top: 4px solid var(--line-green); padding: 6px 0 0; } .sched-stlist button { white-space: nowrap; } .sched-stlist button .dot { margin-left: 0; } }
 .sched-sttitle { margin: 8px 0; }
 .sched-note { padding: 10px; border-radius: 10px; background: #eceff1; color: #37474f; }
-.sched-hours { display: grid; gap: 4px; margin-top: 8px; }
-.sched-hour { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 70px; }
-.sched-hour .h { font-weight: 800; font-size: 18px; } .plus1 { display: block; font-size: 11px; font-weight: 600; color: var(--muted, #666); }
-.sched-hour .t { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 17px; }
+.sched-hours { display: grid; gap: 0; margin-top: 6px; }
+.sched-hour { border-bottom: 1px solid var(--line); }
+.sched-hour .h { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 2px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.sched-hour .h:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+.sched-hour .hh { font-weight: 700; font-size: 17px; min-width: 96px; } .plus1 { font-size: 11px; font-weight: 600; color: var(--muted, #666); }
+.sched-hour .cur { width: 8px; height: 8px; border-radius: 50%; background: var(--line-green); }
+.sched-hour .chev { margin-left: auto; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform .15s; opacity: .55; }
+.sched-hour.open .chev { transform: rotate(-135deg); }
+.sched-hour .t { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 17px; padding: 2px 2px 12px; }
 .sched-hour .t .next { background: var(--line-green); color: #fff; border-radius: 6px; padding: 0 6px; font-weight: 700; }
 .sched-hour .t .disp { text-decoration: underline dotted #b91c1c; }
+.sched-next { padding: 6px 0; font-size: 16px; } .sched-src { margin: 4px 0; } .sched-acc-bar { text-align: right; }
+.link { background: none; border: 0; padding: 4px 6px; color: var(--line-green); font: inherit; font-size: 14px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.line-bar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; padding: 4px 0 8px; font-size: 15px; } .line-bar .link { margin-left: auto; }
+.line-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--card); }
+.sched-svg { display: block; min-width: 940px; width: 940px; height: auto; color: var(--text); }
+.sched-svg .lane { stroke: var(--line-green); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.sched-svg .stk { stroke: var(--line); stroke-width: 1; } .sched-svg .st { fill: var(--card); stroke: var(--line-green); stroke-width: 2; }
+.sched-svg .st-t { font-size: 11px; fill: currentColor; } .sched-svg .st-t.small { font-size: 10px; opacity: .7; }
+.sched-svg .lane-t { font-size: 11px; font-weight: 700; fill: var(--line-green); }
+.sched-svg .depot { stroke: #78909c; stroke-width: 3; stroke-dasharray: 5 4; } .sched-svg .depotbox { fill: none; stroke: #78909c; stroke-width: 2; }
+.sched-svg .depot-n { font-size: 20px; font-weight: 800; fill: currentColor; text-anchor: middle; }
+.sched-svg .tr { cursor: pointer; transition: transform 1s linear; outline: none; } .sched-svg .tr:focus-visible .trn rect:first-child { stroke: #f59e0b; stroke-width: 3; }
+.sched-svg .tr.on .trn rect:first-child { stroke: #f59e0b; stroke-width: 3; } .sched-svg .halo { fill: none; stroke: #f59e0b; stroke-width: 2; stroke-dasharray: 3 3; }
+.sched-svg .rt { font-size: 10px; font-weight: 800; fill: #fff; pointer-events: none; } .sched-svg .tn { font-size: 10.5px; font-weight: 700; fill: currentColor; pointer-events: none; paint-order: stroke; stroke: var(--card); stroke-width: 3px; } .sched-svg .tn.np { fill: #78909c; }
+.line-card { margin-top: 8px; } .line-legend { margin-top: 8px; }
+.sched-line:fullscreen { background: var(--bg, #fff); padding: 16px; overflow: auto; }
 .sched-caption { margin-top: 14px; font-size: 13px; color: var(--muted, #555); border-left: 3px solid var(--line-green); padding-left: 8px; }
 .sched-board thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
 .sched-board th[scope=row] { text-align: left; white-space: nowrap; }
 .b-cell { display: flex; flex-direction: column; align-items: flex-start; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; min-height: 44px; padding: 2px 0; }
 .b-cd { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--line-green); }
 .b-lbl { font-size: 12px; color: var(--muted, #555); } .b-term { color: var(--muted, #666); } .b-fin { font-weight: 700; }
-.sched-svg { width: 100%; max-width: 520px; display: block; margin: 8px auto; }
-.sched-svg .lane { stroke: var(--line-green); stroke-width: 6; stroke-linecap: round; }
-.sched-svg .st { fill: var(--card); stroke: var(--line-green); stroke-width: 2; }
-.sched-svg .st-t { font-size: 11px; fill: currentColor; } .sched-svg .lane-t { font-size: 12px; font-weight: 700; fill: var(--line-green); }
-.sched-svg .depot { fill: none; stroke: #78909c; stroke-width: 3; stroke-dasharray: 4 3; }
-.sched-svg .tr { cursor: pointer; } .sched-svg .tr circle { fill: #263238; stroke: #fff; stroke-width: 2; } .sched-svg .tr text { fill: #fff; font-size: 10px; pointer-events: none; }
-.sched-svg .tr-turn circle { fill: #546e7a; } .sched-svg .tr-dwell circle { fill: var(--line-green); } .sched-svg .tr.on circle { stroke: #f59e0b; stroke-width: 3; }
-.sched-line:fullscreen { background: var(--bg, #fff); padding: 16px; overflow: auto; } .sched-line:fullscreen .sched-svg { max-width: 760px; }
 @media (prefers-reduced-motion: reduce) { .sched * { transition: none !important; animation: none !important; } }

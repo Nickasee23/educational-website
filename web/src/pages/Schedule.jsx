@@ -1,10 +1,10 @@
 // «Расписание» (ТЗ-2, стр. 8–10): «По станциям», «Ближайшие отправления», «Поезда на линии».
 // Один набор данных версии на три экрана; один секундный таймер на страницу; опорное время сервера + монотонные часы.
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, toast, useAsync } from '../ui.jsx';
-import { STATIONS, TRACKS, DAY_TYPES, CAPTION, ekb, hms, countdown, dayTypeOf, listFor, nextDep, hourBlocks, buildTrips, trainsAt, addDay, NIGHT_WINDOW, isTerminal } from '../lib/schedule-core.js';
+import { STATIONS, TRACKS, DAY_TYPES, CAPTION, expandSchedule, ekb, hms, countdown, dayTypeOf, listFor, nextDep, hourBlocks, NIGHT_WINDOW, isTerminal, tripAt, sourceNote, trainKind } from '../lib/schedule-core.js';
 
 // ---------- часы: опорное время сервера + performance.now(); один интервал на все подписки ----------
 const clock = { base: null, subs: new Set(), timer: null };
@@ -39,8 +39,8 @@ function useNow() {
 const LS = 'lk.sched.v1';
 function useSchedule() {
   const r = useAsync(async () => {
-    try { const d = await api('/api/metro/schedule'); if (d?.version) localStorage.setItem(LS, JSON.stringify(d)); return { ...d, offline: false }; }
-    catch (e) { const c = localStorage.getItem(LS); if (c) return { ...JSON.parse(c), offline: true, error: e.message }; throw e; }
+    try { const d = await api('/api/metro/schedule'); if (d?.version) localStorage.setItem(LS, JSON.stringify(d)); expandSchedule(d?.data); return { ...d, offline: false }; }
+    catch (e) { const c = localStorage.getItem(LS); if (c) { const o = JSON.parse(c); expandSchedule(o?.data); return { ...o, offline: true, error: e.message }; } throw e; }
   }, []);
   return r;
 }
@@ -72,7 +72,7 @@ export function SchedulePage() {
       {!d.version ? <Card><p>Нет опубликованного расписания.</p></Card> : <>
         {tab === 'stations' && <ByStation data={data} assign={assign} now={now} todayType={todayType} />}
         {tab === 'board' && <Board data={data} assign={assign} now={now} />}
-        {tab === 'line' && <Line data={data} assign={assign} now={now} />}
+        {tab === 'line' && <LazyLine data={data} assign={assign} now={now} config={d.config} />}
       </>}
       <p class="sched-caption">{CAPTION}</p>
       {d.version && <p class="small muted">Версия: {d.version.title} · действует с {fmtD(d.version.period_from)}{d.version.period_to ? ` по ${fmtD(d.version.period_to)}` : ''}{d.version.checked_at ? ` · сверено ${d.version.checked_at.slice(0, 10)}` : ''}{d.version.stale ? ' · срок версии истёк — показаны последние проверенные данные' : ''}{d.offline ? ' · нет связи с сервером, показана сохранённая копия' : ''}{d.next ? ` · следующая версия с ${fmtD(d.next.period_from)}` : ''}</p>}
@@ -94,7 +94,10 @@ function ByStation({ data, assign, now, todayType }) {
   const blocks = hourBlocks(list);
   const disputed = new Set((data.disputed || []).filter((x) => x.day === day && x.track === track && x.station === st).map((x) => x.sec));
   const curHour = showNext ? Math.floor(nx.sec / 3600) : null;
-  const toHour = () => { const el = document.getElementById('sh-' + curHour); el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const [open, setOpen] = useState(() => new Set()); // часы свёрнуты, пока не открыты
+  useEffect(() => { setOpen(new Set()); }, [st, track, day]);
+  const toggle = (h) => setOpen((o) => { const n = new Set(o); n.has(h) ? n.delete(h) : n.add(h); return n; });
+  const note = sourceNote(data, day, track, st);
   return (
     <div class="sched-st">
       <nav class="sched-stlist" aria-label="Станции">{STATIONS.map((x) => <button key={x.id} class={x.id === st ? 'on' : ''} aria-current={x.id === st} onClick={() => setSt(x.id)}><i class="dot" />{x.name}</button>)}</nav>
@@ -105,9 +108,12 @@ function ByStation({ data, assign, now, todayType }) {
         {isTerminal(track, st) ? <p class="sched-note">Конечная · пассажирских отправлений по этому пути нет</p>
           : !list ? <p class="sched-note">Нет подтверждённых данных для типа дня «{DAY_TYPES[day]}»</p>
           : <>
-            {showNext && <div class="row wrap" style="gap:8px;align-items:center"><span>Ближайшее: <b class="tnum">{hms(nx.sec)}</b>{nx.sec >= 86400 ? ' (+1 день)' : ''} · через <b class="tnum">{countdown(nx.wait)}</b></span><Btn kind="secondary" onClick={toHour}>К текущему часу</Btn></div>}
-            <div class="sched-hours">{blocks.map((b) => <div key={b.hour} id={'sh-' + b.hour} class="sched-hour"><div class="h tnum">{String(b.hour % 24).padStart(2, '0')} ч{b.hour >= 24 ? <span class="plus1">+1 день</span> : null}</div>
-              <div class="t">{b.items.length ? b.items.map((x) => <span key={x} class={`tnum ${showNext && x === nx.sec ? 'next' : ''} ${disputed.has(x) ? 'disp' : ''}`} title={disputed.has(x) ? 'Требует сверки' : undefined}>{hms(x)}{showNext && x === nx.sec ? <small> ближайшее</small> : null}{disputed.has(x) ? <small> ? требует сверки</small> : null}</span>) : <span class="muted">Отправлений нет</span>}</div></div>)}</div>
+            {showNext && <div class="sched-next"><span>Ближайшее <b class="tnum">{hms(nx.sec)}</b>{nx.sec >= 86400 ? ' (+1 день)' : ''}{(() => { const t = tripAt(data, day, track, st, nx.sec); return t ? <span class="muted"> · № {t.n} · маршрут {t.r}</span> : null; })()} · через <b class="tnum">{countdown(nx.wait)}</b></span></div>}
+            {note && <p class="small muted sched-src">{note}</p>}
+            <div class="sched-acc-bar"><button class="link" onClick={() => setOpen(open.size ? new Set() : new Set(blocks.map((b) => b.hour)))}>{open.size ? 'Свернуть все' : 'Развернуть все'}</button></div>
+            <div class="sched-hours">{blocks.map((b) => { const on = open.has(b.hour), cur = b.hour === curHour; return (<div key={b.hour} class={`sched-hour ${on ? 'open' : ''}`}>
+              <button class="h" aria-expanded={on} aria-controls={'sh-' + b.hour} onClick={() => toggle(b.hour)}><span class="tnum hh">{String(b.hour % 24).padStart(2, '0')}:00{b.hour >= 24 ? <span class="plus1"> +1 день</span> : null}</span><span class="muted small">{b.items.length ? `${b.items.length} отпр.` : 'нет'}</span>{cur && <i class="cur" title="Ближайшее отправление в этом часе" />}<i class="chev" aria-hidden="true" /></button>
+              {on && <div class="t" id={'sh-' + b.hour}>{b.items.length ? b.items.map((x) => { const tp = tripAt(data, day, track, st, x); return <span key={x} class={`tnum ${showNext && x === nx.sec ? 'next' : ''} ${disputed.has(x) ? 'disp' : ''}`} title={disputed.has(x) ? 'Требует сверки' : tp ? `№ ${tp.n} · маршрут ${tp.r}` : undefined}>{hms(x)}{disputed.has(x) ? <small> ?</small> : null}</span>; }) : <span class="muted">Отправлений нет</span>}</div>}</div>); })}</div>
           </>}
       </div>
     </div>
@@ -124,39 +130,18 @@ function Board({ data, assign, now }) {
     if (r.status === 'finished') return <td><div class="b-fin">Движение завершено</div>{r.next && <div class="small">Первый в <span class="tnum">{hms(r.next.sec)}</span></div>}</td>;
     return <td><button class="b-cell" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
       <span class="b-cd tnum">{countdown(r.wait)}</span><span class="b-lbl">{r.wait === 0 ? 'Отправление' : r.isFirst ? `Первый в ${hms(r.sec)}` : 'До отправления'}</span></button>
-      {open === key && <div class="small b-det">{hms(r.sec)}{r.sec >= 86400 ? ' (+1 день)' : ''} · {TRACKS[tr].short} · маршрут: нет подтверждённых данных</div>}</td>;
+      {open === key && <div class="small b-det">{hms(r.sec)}{r.sec >= 86400 ? ' (+1 день)' : ''} · {TRACKS[tr].short}{(() => { const t = tripAt(data, r.dayType, tr, st, r.sec); return t ? ` · поезд № ${t.n} · маршрут ${t.r} · ${trainKind(t.p)}` : ' · маршрут: нет подтверждённых данных'; })()}</div>}</td>;
   };
   return (<div class="table-scroll sched-board"><table class="table"><thead><tr><th>Станция</th><th>I {TRACKS.I.arrow} к Ботанической</th><th>II {TRACKS.II.arrow} к Проспекту Космонавтов</th></tr></thead>
     <tbody>{STATIONS.map((s) => <tr key={s.id}><th scope="row">{s.name}</th>{cell(s.id, 'I')}{cell(s.id, 'II')}</tr>)}</tbody></table></div>);
 }
 
-// ---------- Экран 3 ----------
-function Line({ data, assign, now }) {
-  const [sel, setSel] = useState(null), box = useRef(null);
-  const L = ekb(now), prevD = addDay(L.date, -1);
-  const tToday = useMemo(() => buildTrips(data, dayTypeOf(L.date, assign)), [data, L.date]);
-  const tPrev = useMemo(() => (L.sec < NIGHT_WINDOW ? buildTrips(data, dayTypeOf(prevD, assign)) : null), [data, prevD, L.sec < NIGHT_WINDOW]);
-  const markers = [...(tPrev ? trainsAt(tPrev, L.sec + 86400) : []), ...(tToday ? trainsAt(tToday, L.sec) : [])];
-  const noData = !tToday && !tPrev;
-  const H = 46, top = 30, W = 300, xI = 120, xII = 180;
-  const y = (pos) => top + pos * H;
-  const m = markers.find((x) => x.id === sel);
-  const full = () => { const el = box.current; if (!document.fullscreenElement) el?.requestFullscreen?.(); else document.exitFullscreen?.(); };
-  const label = (x) => x.kind === 'run' ? `В пути: ${stName(x.from)} → ${stName(x.to)}${x.arrival ? ' (прибытие на конечную)' : ''}` : x.kind === 'dwell' ? `Стоянка ориентировочная: ${stName(x.st)}, отправление ${hms(x.dep)}` : x.kind === 'turn' ? `На обороте: ${stName(x.st)}, ${hms(x.from)}–${hms(x.to)} (${Math.round((x.to - x.from) / 60)} мин)` : `Прибыл на конечную ${stName(x.st)}; дальнейшее движение не подтверждено`;
-  return (
-    <div class="sched-line" ref={box}>
-      <div class="row wrap" style="gap:12px;align-items:center"><span>На линии: <b>{markers.length}</b></span><span class="muted small">Количество в депо неизвестно</span><span class="muted small">Номера маршрутов: нет подтверждённых данных — показано по станционному расписанию</span><Btn kind="ghost" onClick={full}>Во весь экран</Btn></div>
-      {noData ? <p class="sched-note">Нет подтверждённых данных для типа дня «{DAY_TYPES[dayTypeOf(L.date, assign)]}»</p> : <svg viewBox={`0 0 ${W} ${top * 2 + 8 * H + 40}`} class="sched-svg" role="img" aria-label="Схема линии с поездами">
-        <line x1={xI} y1={y(0)} x2={xI} y2={y(8)} class="lane" /><line x1={xII} y1={y(0)} x2={xII} y2={y(8)} class="lane" />
-        <text x={xI} y={14} class="lane-t" text-anchor="middle">I ↓</text><text x={xII} y={14} class="lane-t" text-anchor="middle">II ↑</text>
-        {STATIONS.map((s, i) => <g key={s.id}><rect x={xI - 8} y={y(i) - 4} width={xII - xI + 16} height={8} rx={4} class="st" /><text x={xI - 14} y={y(i) + 4} text-anchor="end" class="st-t">{s.name}</text></g>)}
-        <path d={`M ${xII} ${y(0)} q 30 0 40 -18`} class="depot" /><text x={xII + 44} y={y(0) - 18} class="st-t small">эл. депо Калиновское</text>
-        {markers.map((x) => { const cx = x.kind === 'turn' ? (xI + xII) / 2 : x.track === 'I' ? xI : xII; const cy = y(x.pos); return <g key={x.id} class={`tr tr-${x.kind} ${sel === x.id ? 'on' : ''}`} onClick={() => setSel(x.id)} role="button" tabIndex={0} aria-label={label(x)} onKeyDown={(e) => e.key === 'Enter' && setSel(x.id)}>
-          <circle cx={cx} cy={cy} r={x.kind === 'turn' ? 10 : 9} /><text x={cx} y={cy + 4} text-anchor="middle">{x.kind === 'turn' ? '⟲' : x.track === 'I' ? '▼' : '▲'}</text></g>; })}
-      </svg>}
-      {m && <Card class="small"><b>{TRACKS[m.track].title}</b><div>{label(m)}</div><div class="muted">Номер маршрута: нет подтверждённых данных · положение расчётное</div></Card>}
-    </div>
-  );
+// ---------- Экран 3: схема грузится только при открытии вкладки ----------
+let lineMod = null;
+function LazyLine(props) {
+  const [M, setM] = useState(() => lineMod);
+  useEffect(() => { if (!lineMod) import('./ScheduleLine.jsx').then((m) => { lineMod = m.default; setM(() => m.default); }); }, []);
+  return M ? <M {...props} /> : <Loading />;
 }
 
 // ---------- Админка: версии, отчёт сверки, публикация, тип дня ----------
@@ -180,8 +165,8 @@ export function AdminSchedule() {
         {v.report.coverage && <ul>{Object.entries(v.report.coverage).map(([k, t]) => <li key={k}><b>{DAY_TYPES[k] || k}:</b> {t}</li>)}</ul>}
         {(v.report.notes || []).map((n) => <div key={n}>{n}</div>)}</details>}
     </Card>)}
-    <Card><h3>Электродепо Калиновское</h3><p class="small muted">Сколько поездов стоит в депо на начало дня. Используется на экране «Поезда на линии».</p>
-      <DepotCfg value={r.data.config?.depot_start ?? 11} onSaved={r.reload} /></Card>
+    <Card><h3>Электродепо Калиновское и стоянка</h3><p class="small muted">Сколько поездов стоит в депо на начало дня и сколько секунд длится стоянка на станции (по умолчанию 30). Используется на экране «Поезда на линии».</p>
+      <DepotCfg value={r.data.config?.depot_start ?? 11} dwell={r.data.config?.dwell ?? 30} onSaved={r.reload} /></Card>
     <Card><h3>Тип дня движения на дату</h3><p class="small muted">Подтверждённое назначение важнее правила «пн–пт будни, сб–вс выходные». Зарплатный праздник тип графика не меняет.</p>
       <div class="row wrap" style="gap:8px;align-items:flex-end"><Field label="Дата"><input type="date" value={dt.date} onInput={(e) => setDt({ ...dt, date: e.target.value })} /></Field>
         <Field label="Тип"><select value={dt.day_type} onChange={(e) => setDt({ ...dt, day_type: e.target.value })}><option value="weekday">Будни</option><option value="weekend">Выходные</option><option value="">Снять назначение</option></select></Field>
@@ -191,8 +176,9 @@ export function AdminSchedule() {
   </div>);
 }
 
-function DepotCfg({ value, onSaved }) {
-  const [n, setN] = useState(String(value));
+function DepotCfg({ value, dwell, onSaved }) {
+  const [n, setN] = useState(String(value)), [w, setW] = useState(String(dwell));
   return (<div class="row wrap" style="gap:8px;align-items:flex-end"><Field label="Поездов в депо на начало дня"><input type="number" min="0" max="200" value={n} onInput={(e) => setN(e.target.value)} style="width:90px" /></Field>
-    <Btn onClick={async () => { try { await api('/api/metro/admin/schedule/config', { method: 'PUT', body: { depot_start: Number(n) } }); toast('Сохранено'); onSaved(); } catch (e) { toast(e.message, 'err'); } }}>Сохранить</Btn></div>);
+    <Field label="Стоянка на станции, с"><input type="number" min="10" max="120" value={w} onInput={(e) => setW(e.target.value)} style="width:90px" /></Field>
+    <Btn onClick={async () => { try { await api('/api/metro/admin/schedule/config', { method: 'PUT', body: { depot_start: Number(n), dwell: Number(w) } }); toast('Сохранено'); onSaved(); } catch (e) { toast(e.message, 'err'); } }}>Сохранить</Btn></div>);
 }

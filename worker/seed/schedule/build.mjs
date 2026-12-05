@@ -3,9 +3,11 @@
 // node build.mjs > schedule_v1.json
 import { readFileSync } from 'node:fs';
 import { STATIONS, SECONDS, ARRIVE } from '../../../web/src/lib/schedule-core.js';
+import { buildOps, toData } from './ops.mjs';
 const src = JSON.parse(readFileSync(new URL('./weekend_official_2026-12-05.json', import.meta.url), 'utf8'));
 const byName = Object.fromEntries(STATIONS.map((s) => [s.name, s.id]));
 const days = { weekend: { I: {}, II: {} } };
+const wdInp = JSON.parse(readFileSync(new URL('./weekday_gpd.json', import.meta.url), 'utf8'));
 const report = { generated: new Date().toISOString(), source: 'https://metro-ektb.ru/podrobnye-grafiki-po-stanciyam/ (страницы «grafik_12», получены 05.12.2026)', rows: [], totals: {} };
 for (const [k, mins] of Object.entries(src)) {
   const [name, dir] = k.split('|'); const id = byName[name]; const tr = dir === 'bot' ? 'I' : 'II';
@@ -28,7 +30,20 @@ for (const tr of ['I', 'II']) {
   }
 }
 report.totals = report.rows.reduce((a, r) => ({ source: a.source + r.source, matched: a.matched + r.matched, disputed: a.disputed + r.disputed, excluded: 0 }), { source: 0, matched: 0, disputed: 0 });
-report.coverage = { weekend: 'все 9 станций, оба пути — официальные станционные таблицы', weekday: 'Нет подтверждённых данных: на официальном сайте опубликованы только таблицы выходного дня; ГПД рабочего дня ещё не сверен' };
-report.notes = ['Секунды — по справочнику «станция + путь» (карточка маршрута М6).', 'Прибытие на конечную не считается отправлением.', 'Номера маршрутов, обороты и депо — по ГПД не сверены: «Нет подтверждённых данных».'];
-const data = { v: 1, tz: 'Asia/Yekaterinburg', stations: STATIONS, seconds: SECONDS, arrive: ARRIVE, days, disputed, status: { weekend: 'reconciled', weekday: 'no_data' } };
+// ---- Будни: Космонавтов I — по официальной таблице станции (фото 05.12.2026); остальное — ГПД рабочего дня (вариант № 6) ----
+const wd = buildOps(wdInp); const wdd = toData(wd, wdInp);
+days.weekday = { derive: true, I: { kos: wdd.I.kos }, II: { bot: wdd.II.bot }, ops: wdd.ops };
+const nI = wd.I.length, nII = wd.II.filter((x) => x.p).length;
+for (const id of STATIONS.map((s) => s.id)) {
+  if (id !== 'bot') report.rows.push({ day: 'weekday', track: 'I', station: id, source: id === 'kos' ? nI : 0, matched: id === 'kos' ? nI : 0, excluded: 0, disputed: 0, derived: id === 'kos' ? 0 : nI });
+  if (id !== 'kos') report.rows.push({ day: 'weekday', track: 'II', station: id, source: 0, matched: 0, excluded: 0, disputed: 0, derived: nII });
+}
+report.totals.derived = report.rows.reduce((a, r) => a + (r.derived || 0), 0);
+report.coverage = {
+  weekend: 'все 9 станций, оба пути — официальные станционные таблицы',
+  weekday: `Проспект Космонавтов → Ботаническая (${nI} отпр.) — по официальной таблице станции (расшифровка фото 05.12.2026, сверено построчно). Остальные станции I пути — расчёт от Космонавтов по перегонным временам (проверены на выходных). II путь (${nII} отпр.) — по ГПД рабочего дня: прибытие на Ботаническую = отправление с Космонавтов + 19:00, оборот по ГПД (целые минуты) — «требует сверки», точность ± 1 мин на переходных часах (06, 09–11, 16–20, 23–00).`,
+};
+report.notes = ['Секунды — по справочнику «станция + путь» (карточка маршрута М6).', 'Прибытие на конечную не считается отправлением.', `Будни: маршруты (оборотные нитки), номера поездов, обороты и заходы/выходы из депо — по ГПД (вариант № 6) от 05.12.2026; ${wd.warnings.length} замечаний автосверки; требует сверки: время захода в депо (± 1 мин), время хода по ССВ (≈ 9 мин выход / ≈ 7,5 мин заход), оборот на Ботанической вне подтверждённых часов.`, 'Выходные: номера маршрутов и поездов, депо — не сверены по ГПД: «Нет подтверждённых данных».'];
+report.autocheck = { weekday: { warnings: wd.warnings } };
+const data = { v: 2, tz: 'Asia/Yekaterinburg', stations: STATIONS, seconds: SECONDS, arrive: ARRIVE, days, disputed, status: { weekend: 'reconciled', weekday: 'gpd_derived' } };
 process.stdout.write(JSON.stringify({ data, report }));

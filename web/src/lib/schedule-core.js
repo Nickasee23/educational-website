@@ -18,6 +18,12 @@ export const SECONDS = {
 };
 // Прибытие на конечную по карточке М6: Чкаловская 10:10:40 → Ботаническая 10:13:00; Уралмаш 10:34:00 → Космонавтов 10:36:00
 export const ARRIVE = { I: { from: 'chk', sec: 140 }, II: { from: 'uralmash', sec: 120 } };
+export const OFFSETS = {
+  I: { kos: 0, uralmash: 140, mash: 260, uralskaya: 460, dinamo: 570, p1905: 680, geol: 790, chk: 1000 },
+  II: { bot: 0, chk: 160, geol: 350, p1905: 460, dinamo: 570, uralskaya: 690, mash: 900, uralmash: 1020 },
+};
+export const RUN = 19 * 60; // время хода конечная — конечная (с)
+export const CFG_DEFAULT = { depot_start: 11, dwell: 30 };
 export const DWELL = 30; // стоянка ориентировочная: прибытие = отправление − 30 с
 export const NIGHT_WINDOW = 4 * 3600; // до 04:00 проверяем и предыдущие операционные сутки
 export const DAY_TYPES = { weekday: 'Будни', weekend: 'Выходные' };
@@ -144,4 +150,36 @@ export function trainsAt(trips, sec) {
     if (t.arr && !t.next && sec >= t.arr.at && sec < t.arr.at + 120) out.push({ id: t.id, track: t.track, kind: 'end', pos: P(t.arr.st), st: t.arr.st, at: t.arr.at });
   }
   return out;
+}
+
+/** Данные поезда для карточки рейса: номер по ГПД и пассажирский признак */
+export const trainKind = (p) => (p ? 'с пассажирами' : 'без пассажиров');
+const tripIdx = new WeakMap();
+/** Поезд по отправлению со станции: { n: номер, r: маршрут, p: пассажирский } либо null */
+export function tripAt(data, day, track, st, sec) {
+  const ops = data?.days?.[day]?.ops; if (!ops) return null;
+  let m = tripIdx.get(ops);
+  if (!m) { m = new Map(); for (const [n, r, p, k, t] of ops.trips) m.set(`${k ? 'II' : 'I'}${t}`, { n, r, p }); tripIdx.set(ops, m); }
+  return m.get(`${track}${sec - (OFFSETS[track][st] ?? 0)}`) || null;
+}
+/** Плановая метка источника данных для станции/пути/типа дня */
+export function sourceNote(data, day, track, st) {
+  if (data?.status?.[day] !== 'gpd_derived') return null;
+  if (track === 'I' && st === 'kos') return 'Официальная таблица станции';
+  if (track === 'I') return 'Расчёт: отправление с Космонавтов + перегоны · требует сверки с таблицей станции';
+  return 'По ГПД рабочего дня (± 1 мин на переходных часах) · требует сверки';
+}
+
+const expanded = new WeakSet();
+/** Дни с флагом derive хранят только Космонавтов (I) и Ботаническую (II): остальные станции — по перегонным временам. Идемпотентно. */
+export function expandSchedule(data) {
+  if (!data?.days || expanded.has(data)) return data;
+  for (const d of Object.values(data.days)) {
+    if (!d?.derive) continue;
+    for (const [tr, base] of [['I', 'kos'], ['II', 'bot']]) {
+      const src = d[tr]?.[base]; if (!src) continue;
+      for (const id of Object.keys(OFFSETS[tr])) if (id !== base && !d[tr][id]) d[tr][id] = src.map((t) => t + OFFSETS[tr][id]);
+    }
+  }
+  expanded.add(data); return data;
 }
