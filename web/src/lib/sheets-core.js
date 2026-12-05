@@ -1,4 +1,11 @@
 // Ведомости путей и «баранки» (ТЗ стр. 7). Чистые функции: проверка строк и определение снятых/добавленных рейсов.
+/** «2 баранки», «3 баранки», «1 баранка», «5 баранок» — число баранок (кругов) из пометки «N бар» */
+export function barankiWord(n) {
+  const k = Math.round(Number(n)); if (!(k > 0)) return '';
+  const m10 = k % 10, m100 = k % 100;
+  const w = m10 === 1 && m100 !== 11 ? 'баранка' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'баранки' : 'баранок';
+  return `${k} ${w}`;
+}
 export const normY = (y) => String(y ?? '').trim().replace(',', '.').replace(/_/g, '.');
 /** Проверка строк ведомости: пропуски, сомнительное время, конфликт исполнителей (один исполнитель на рейс) */
 export function checkRows(rows = []) {
@@ -22,7 +29,7 @@ export function baranki(sheets, code, dayType) {
     for (const r of s.rows || []) {
       const p = normY(r.plan), a = normY(r.actual);
       if (!a || a === p) continue;
-      const ref = { sheet: s.title, sheet_id: s.id, track: s.track, route: r.route, time: r.time, trip: r.trip, note: r.note, conflict: !!r.conflict };
+      const ref = { sheet: s.title, sheet_id: s.id, track: s.track, route: r.route, time: r.time, trip: r.trip, note: r.note, conflict: !!r.conflict, baranki: r.baranki || null };
       if (p === c) removed.push({ ...ref, by: a });
       if (a === c) added.push({ ...ref, from: p });
     }

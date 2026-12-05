@@ -1,0 +1,2340 @@
+{
+ "wd1": {
+  "rows": [
+   {
+    "route": "М2",
+    "time": "5.48",
+    "plan": "1_02",
+    "actual": "",
+    "note": "явка 4.42",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "5.57",
+    "plan": "1_04",
+    "actual": "",
+    "note": "явка 4.53",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "6.05",
+    "plan": "1_06",
+    "actual": "",
+    "note": "явка 5.01",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "6.13",
+    "plan": "1_05",
+    "actual": "",
+    "note": "явка 5.09",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "6.21",
+    "plan": "1_03",
+    "actual": "",
+    "note": "явка 5.17",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "6.29",
+    "plan": "1_01",
+    "actual": "",
+    "note": "явка 5.25",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "6.37",
+    "plan": "11П",
+    "actual": "",
+    "note": "явка 5.55 11П",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "6.44",
+    "plan": "12П",
+    "actual": "",
+    "note": "явка 5.55 12П",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "6.51",
+    "plan": "1_04",
+    "actual": "",
+    "note": "явка 4.53",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "6.56",
+    "plan": "1_06",
+    "actual": "",
+    "note": "явка 5.01",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "7.01",
+    "plan": "1_05",
+    "actual": "",
+    "note": "явка 5.09",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "7.06",
+    "plan": "1_03",
+    "actual": "",
+    "note": "явка 5.17",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "7.10",
+    "plan": "1_07",
+    "actual": "",
+    "note": "явка 6.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "7.14",
+    "plan": "2_01",
+    "actual": "",
+    "note": "явка 6.57",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "7.18",
+    "plan": "1_11",
+    "actual": "",
+    "note": "явка 6.14",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "7.23",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М8",
+    "time": "7.27",
+    "plan": "1_08",
+    "actual": "",
+    "note": "явка 6.23",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "7.32",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М6",
+    "time": "7.36",
+    "plan": "1_04",
+    "actual": "",
+    "note": "явка 4.53",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "7.41",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "7.45",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21; исправлено ручкой: 7.28 → 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "7.50",
+    "plan": "1_01",
+    "actual": "",
+    "note": "явка 5.25",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "7.54",
+    "plan": "1_06",
+    "actual": "",
+    "note": "явка 5.01",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "7.59",
+    "plan": "1_09",
+    "actual": "",
+    "note": "явка 6.55",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "8.03",
+    "plan": "1_10",
+    "actual": "",
+    "note": "явка 5.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "8.08",
+    "plan": "1_05",
+    "actual": "",
+    "note": "явка 5.09",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "8.12",
+    "plan": "1_03",
+    "actual": "",
+    "note": "явка 5.17",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "8.17",
+    "plan": "1_11",
+    "actual": "",
+    "note": "явка 6.14; по 1 пути едет явка 6.14; явка 1_07 едет со 2 пути (М4 8.25) — подтверждено владельцем",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "8.21",
+    "plan": "2_06",
+    "actual": "",
+    "note": "явка 8.04",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "8.26",
+    "plan": "2_10",
+    "actual": "22П",
+    "note": "явка 7.06 (8.09); едет 7.06, а при наличии — явка 8.09 — подтверждено владельцем",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "8.30",
+    "plan": "12П",
+    "actual": "21П",
+    "note": "явка 5.55 12П (8.13); «(8.13)» дописано ручкой",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "8.35",
+    "plan": "2_01",
+    "actual": "",
+    "note": "явка 6.57",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "8.39",
+    "plan": "1_08",
+    "actual": "",
+    "note": "явка 6.23",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "8.44",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "8.48",
+    "plan": "11П",
+    "actual": "",
+    "note": "явка 5.55 11П",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "8.53",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21; исправлено ручкой: 7.28 → 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "8.57",
+    "plan": "1_10",
+    "actual": "",
+    "note": "явка 5.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "9.02",
+    "plan": "1_11",
+    "actual": "",
+    "note": "явка 6.14",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "9.06",
+    "plan": "2_06",
+    "actual": "2_08",
+    "note": "явка 8.04 (8.49)",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "9.11",
+    "plan": "1_07",
+    "actual": "",
+    "note": "явка 6.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "9.15",
+    "plan": "1_09",
+    "actual": "",
+    "note": "явка 6.55",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "9.20",
+    "plan": "21П",
+    "actual": "",
+    "note": "явка 8.13",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "9.25",
+    "plan": "1_08",
+    "actual": "",
+    "note": "явка 6.23",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "9.30",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "9.35",
+    "plan": "2_01",
+    "actual": "22П",
+    "note": "явка 6.57 (8.09)",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "9.40",
+    "plan": "2_02",
+    "actual": "",
+    "note": "явка 9.08",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "9.46",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "9.52",
+    "plan": "20П",
+    "actual": "",
+    "note": "явка 7.37",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "9.58",
+    "plan": "2_08",
+    "actual": "",
+    "note": "явка 8.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "10.04",
+    "plan": "2_06",
+    "actual": "",
+    "note": "явка 8.04",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "10.10",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21; исправлено ручкой: 7.28 → 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "10.16",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "10.22",
+    "plan": "2_01",
+    "actual": "",
+    "note": "явка 6.57",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "10.28",
+    "plan": "2_02",
+    "actual": "",
+    "note": "явка 9.08",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "10.34",
+    "plan": "2_09",
+    "actual": "22П",
+    "note": "явка 8.27 (8.09)",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "10.40",
+    "plan": "20П",
+    "actual": "",
+    "note": "явка 7.37",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "10.46",
+    "plan": "2_11",
+    "actual": "",
+    "note": "явка 10.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "10.52",
+    "plan": "2_04",
+    "actual": "",
+    "note": "явка 10.16",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "10.59",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "11.06",
+    "plan": "2_08",
+    "actual": "",
+    "note": "явка 8.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "11.14",
+    "plan": "2_06",
+    "actual": "",
+    "note": "явка 8.04",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "11.21",
+    "plan": "2_07",
+    "actual": "",
+    "note": "явка 10.40",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "11.29",
+    "plan": "31П",
+    "actual": "22П",
+    "note": "явка 11.12 (8.09)",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "11.36",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "11.44",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "11.51",
+    "plan": "2_01",
+    "actual": "",
+    "note": "явка 6.57",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "11.59",
+    "plan": "2_11",
+    "actual": "31П",
+    "note": "явка 10.29 (11.12)",
+    "layout_ok": false
+   },
+   {
+    "route": "М8",
+    "time": "12.06",
+    "plan": "20П",
+    "actual": "",
+    "note": "явка 7.37",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "12.14",
+    "plan": "2_07",
+    "actual": "",
+    "note": "явка 10.40",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "12.21",
+    "plan": "2_05",
+    "actual": "33П",
+    "note": "явка 7.21 (11.39); едет 7.21 (11.39 — если есть); ручная правка 7.28 → 7.21 подтверждена владельцем",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "12.29",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "12.36",
+    "plan": "2_01",
+    "actual": "2_06",
+    "note": "явка 6.57 (8.04)",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "12.44",
+    "plan": "2_08",
+    "actual": "32П",
+    "note": "явка 8.49 (12.00)",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "12.51",
+    "plan": "20П",
+    "actual": "22П",
+    "note": "явка 7.37 (8.09)",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "12.59",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "13.06",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "13.14",
+    "plan": "2_11",
+    "actual": "",
+    "note": "явка 10.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "13.21",
+    "plan": "2_06",
+    "actual": "31П",
+    "note": "явка 8.04 (11.12)",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "13.29",
+    "plan": "2_08",
+    "actual": "",
+    "note": "явка 8.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "13.36",
+    "plan": "33П",
+    "actual": "",
+    "note": "явка 11.39",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "13.44",
+    "plan": "2_01",
+    "actual": "",
+    "note": "явка 6.57",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "13.51",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "13.59",
+    "plan": "2_07",
+    "actual": "",
+    "note": "явка 10.40",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "14.06",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "14.14",
+    "plan": "2_05",
+    "actual": "",
+    "note": "явка 7.21; исправлено ручкой: 7.28 → 7.21",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "14.21",
+    "plan": "33П",
+    "actual": "2_06",
+    "note": "явка 11.39 (8.04)",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "14.29",
+    "plan": "2_01",
+    "actual": "31П",
+    "note": "явка 6.57 (11.12); в ведомости: «6.57, 8.49 (11.12)»",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "14.36",
+    "plan": "2_09",
+    "actual": "2_11",
+    "note": "явка 8.27 (10.29)",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "14.44",
+    "plan": "2_10",
+    "actual": "",
+    "note": "явка 7.06",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "14.51",
+    "plan": "20П",
+    "actual": "",
+    "note": "явка 7.37",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "14.59",
+    "plan": "2_05",
+    "actual": "22П",
+    "note": "явка 7.21 (8.09)",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "15.06",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "15.14",
+    "plan": "2_08",
+    "actual": "",
+    "note": "явка 8.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "15.21",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "15.29",
+    "plan": "2_06",
+    "actual": "",
+    "note": "явка 8.04",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "15.36",
+    "plan": "2_11",
+    "actual": "2_07",
+    "note": "явка 10.29 (10.40)",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "15.44",
+    "plan": "2_09",
+    "actual": "",
+    "note": "явка 8.27",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "15.51",
+    "plan": "3_09",
+    "actual": "33П",
+    "note": "явка 15.34 (11.39)",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "15.59",
+    "plan": "31П",
+    "actual": "",
+    "note": "явка 11.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "16.06",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "16.14",
+    "plan": "2_08",
+    "actual": "",
+    "note": "явка 8.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "16.21",
+    "plan": "2_11",
+    "actual": "",
+    "note": "явка 10.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "16.27",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "16.33",
+    "plan": "2_07",
+    "actual": "",
+    "note": "явка 10.40",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "16.38",
+    "plan": "3_09",
+    "actual": "",
+    "note": "явка 15.34",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "16.43",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М6",
+    "time": "16.48",
+    "plan": "3_08",
+    "actual": "",
+    "note": "явка 16.31",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "16.54",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "16.59",
+    "plan": "31П",
+    "actual": "",
+    "note": "явка 11.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "17.04",
+    "plan": "2_04",
+    "actual": "",
+    "note": "явка 10.16",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "17.09",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "17.13",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "17.18",
+    "plan": "2_11",
+    "actual": "",
+    "note": "явка 10.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "17.22",
+    "plan": "3_03",
+    "actual": "33П",
+    "note": "явка 16.56 (11.39); «(11.39)» дописано ручкой",
+    "layout_ok": false
+   },
+   {
+    "route": "М8",
+    "time": "17.27",
+    "plan": "3_09",
+    "actual": "",
+    "note": "явка 15.34",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "17.31",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "17.36",
+    "plan": "3_11",
+    "actual": "",
+    "note": "явка 16.33",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "17.40",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "17.45",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "17.49",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "17.54",
+    "plan": "2_04",
+    "actual": "",
+    "note": "явка 10.16",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "17.58",
+    "plan": "3_01",
+    "actual": "",
+    "note": "явка 15.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "18.03",
+    "plan": "2_11",
+    "actual": "",
+    "note": "явка 10.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "18.07",
+    "plan": "3_03",
+    "actual": "",
+    "note": "явка 16.56",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "18.12",
+    "plan": "2_07",
+    "actual": "",
+    "note": "явка 10.40",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "18.16",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "18.21",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "18.25",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "18.30",
+    "plan": "31П",
+    "actual": "",
+    "note": "явка 11.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "18.34",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "18.39",
+    "plan": "3_11",
+    "actual": "",
+    "note": "явка 16.33",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "18.43",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "18.48",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "18.53",
+    "plan": "3_03",
+    "actual": "",
+    "note": "явка 16.56",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "18.58",
+    "plan": "33П",
+    "actual": "",
+    "note": "явка 11.39",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "19.03",
+    "plan": "3_01",
+    "actual": "",
+    "note": "явка 15.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "19.08",
+    "plan": "3_09",
+    "actual": "",
+    "note": "явка 15.34",
+    "layout_ok": true
+   },
+   {
+    "route": "М10",
+    "time": "19.13",
+    "plan": "32П",
+    "actual": "",
+    "note": "явка 12.00",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "19.18",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "19.24",
+    "plan": "3_11",
+    "actual": "",
+    "note": "явка 16.33",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "19.30",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "19.36",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "19.42",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "19.49",
+    "plan": "3_01",
+    "actual": "",
+    "note": "явка 15.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "19.56",
+    "plan": "3_03",
+    "actual": "3_09",
+    "note": "явка 16.56 (15.34)",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "20.03",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М9",
+    "time": "20.10",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М3",
+    "time": "20.17",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М11",
+    "time": "20.24",
+    "plan": "3_07",
+    "actual": "",
+    "note": "явка 14.49",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "20.31",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "20.38",
+    "plan": "3_08",
+    "actual": "",
+    "note": "явка 16.31",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "20.45",
+    "plan": "3_09",
+    "actual": "",
+    "note": "явка 15.34",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "20.54",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "21.05",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "21.16",
+    "plan": "3_03",
+    "actual": "",
+    "note": "явка 16.56",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "21.27",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "21.38",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "21.49",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "22.00",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М6",
+    "time": "22.11",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "22.22",
+    "plan": "3_08",
+    "actual": "",
+    "note": "явка 16.31",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "22.33",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "22.44",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "22.55",
+    "plan": "3_05",
+    "actual": "",
+    "note": "явка 16.12",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "23.06",
+    "plan": "3_08",
+    "actual": "",
+    "note": "явка 16.31",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "23.17",
+    "plan": "3_03",
+    "actual": "",
+    "note": "явка 16.56",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "23.28",
+    "plan": "3_02",
+    "actual": "",
+    "note": "явка 17.02",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "23.39",
+    "plan": "3_06",
+    "actual": "",
+    "note": "явка 16.29",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "23.51",
+    "plan": "3_04",
+    "actual": "",
+    "note": "явка 16.52",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "00.04",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М5",
+    "time": "00.18",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   }
+  ],
+  "issues": [],
+  "mism": [
+   "М11 11.59 2_11→31П",
+   "М5 17.22 3_03→33П"
+  ]
+ },
+ "we1": {
+  "rows": [
+   {
+    "route": "М1",
+    "time": "6.52",
+    "plan": "1_01",
+    "actual": "",
+    "note": "в ведомости «6.52» — вероятно 5.52 (идёт перед 6.05)",
+    "layout_ok": false
+   },
+   {
+    "route": "М2",
+    "time": "6.05",
+    "plan": "1_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "6.17",
+    "plan": "1_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "6.29",
+    "plan": "1_04",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "6.41",
+    "plan": "11П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "6.53",
+    "plan": "1_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "7.04",
+    "plan": "1_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "7.15",
+    "plan": "1_05",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "7.24",
+    "plan": "12П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "7.33",
+    "plan": "11П",
+    "actual": "13П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "7.43",
+    "plan": "1_04",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "7.52",
+    "plan": "1_06",
+    "actual": "14П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "8.01",
+    "plan": "2_05",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "8.10",
+    "plan": "1_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "8.19",
+    "plan": "12П",
+    "actual": "",
+    "note": "в ведомости «12п (5.43)»",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "8.29",
+    "plan": "1_04",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "8.38",
+    "plan": "1_05",
+    "actual": "14П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "8.47",
+    "plan": "11П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "8.56",
+    "plan": "1_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "9.05",
+    "plan": "12П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "9.15",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "9.24",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "9.33",
+    "plan": "2_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "9.42",
+    "plan": "2_04",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "9.51",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "10.01",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "10.10",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "10.19",
+    "plan": "2_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "10.28",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М1",
+    "time": "10.37",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "10.47",
+    "plan": "2_02",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "10.56",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "11.05",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М4",
+    "time": "11.14",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "11.23",
+    "plan": "22П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "11.33",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "11.42",
+    "plan": "2_04",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "11.51",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "12.00",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "12.09",
+    "plan": "22П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "12.19",
+    "plan": "23П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "12.28",
+    "plan": "2_04",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "12.37",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "12.46",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "12.55",
+    "plan": "22П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "13.05",
+    "plan": "20П",
+    "actual": "23П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "13.14",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "13.23",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "13.32",
+    "plan": "2_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "13.41",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "13.51",
+    "plan": "2_04",
+    "actual": "",
+    "note": "",
+    "layout_ok": false
+   },
+   {
+    "route": "М6",
+    "time": "14.00",
+    "plan": "2_01",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "14.09",
+    "plan": "23П",
+    "actual": "",
+    "note": "дописано ручкой «11.56»",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "14.18",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "14.27",
+    "plan": "22П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "14.37",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М6",
+    "time": "14.46",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "14.55",
+    "plan": "2_03",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "15.04",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "15.13",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М2",
+    "time": "15.23",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "15.32",
+    "plan": "3106",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "15.41",
+    "plan": "23П",
+    "actual": "",
+    "note": "дописано ручкой «38П»",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "15.50",
+    "plan": "21П",
+    "actual": "20П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "15.59",
+    "plan": "2_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "16.09",
+    "plan": "2_02",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "16.18",
+    "plan": "2_01",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "16.27",
+    "plan": "2_06",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "16.36",
+    "plan": "3107",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "16.45",
+    "plan": "2_03",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "16.55",
+    "plan": "2_04",
+    "actual": "3102",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "17.04",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "17.13",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "17.22",
+    "plan": "31П",
+    "actual": "35П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "17.31",
+    "plan": "3105",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "17.41",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "17.50",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М3",
+    "time": "17.59",
+    "plan": "21П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "18.08",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "18.17",
+    "plan": "23П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "18.26",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "18.36",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "18.45",
+    "plan": "33П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "18.54",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М5",
+    "time": "19.03",
+    "plan": "23П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "19.13",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "19.22",
+    "plan": "3105",
+    "actual": "35П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "19.31",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "19.40",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "19.49",
+    "plan": "33П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М2",
+    "time": "19.59",
+    "plan": "3106",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "20.08",
+    "plan": "3105",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "20.17",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "20.26",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "20.35",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М4",
+    "time": "20.45",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "20.54",
+    "plan": "3105",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "21.03",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "21.12",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "21.21",
+    "plan": "3108",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "21.31",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "21.40",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "21.49",
+    "plan": "3102",
+    "actual": "35П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "21.58",
+    "plan": "33П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "22.07",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   },
+   {
+    "route": "М4",
+    "time": "22.17",
+    "plan": "3105",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "22.26",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "22.35",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "22.44",
+    "plan": "35П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "22.53",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "23.03",
+    "plan": "3108",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "23.12",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "23.21",
+    "plan": "34П",
+    "actual": "33П",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "23.30",
+    "plan": "3105",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М6",
+    "time": "23.39",
+    "plan": "3102",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М4",
+    "time": "23.49",
+    "plan": "32П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М7",
+    "time": "23.58",
+    "plan": "31П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М1",
+    "time": "00.07",
+    "plan": "34П",
+    "actual": "",
+    "note": "",
+    "layout_ok": true
+   },
+   {
+    "route": "М8",
+    "time": "00.18",
+    "plan": "",
+    "actual": "",
+    "note": "",
+    "layout_ok": null
+   }
+  ],
+  "issues": [],
+  "mism": [
+   "М1 6.52 1_01",
+   "М3 13.51 2_04"
+  ]
+ }
+}

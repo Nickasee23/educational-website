@@ -59,6 +59,20 @@ describe('Сверхурочные автоматически', () => {
     const l1 = r.lines.find((l) => l.code === '72.74'), l2 = r.lines.find((l) => l.code === '73.76');
     expect(l1.auto).toBe(true); expect(l1.amount).toBeCloseTo(Math.round(C * 6.5 * 100) / 100, 2); expect(l2.amount).toBe(l1.amount);
   });
+  it('строка 7 считается без сверхурочных: часы не оплачиваются дважды (ответ владельца)', () => {
+    const C = 60501 * 3 / 528;
+    const r = computeMonth({ ...base, overtime_auto: { hours: 6.5 } });
+    const l7 = r.lines.find((l) => l.code === '7');
+    expect(l7.hours).toBe(93.5); expect(l7.overtime_excluded).toBe(6.5);
+    expect(l7.amount).toBe(Math.round(C * 93.5 * 100) / 100);
+    // часы строки 7 + сверхурочные часы = табель
+    expect(l7.hours + r.lines.find((l) => l.code === '72.74').hours).toBe(100);
+    // вручную введённые часы строки 7 (из квитка) уже без сверхурочных — повторно не вычитаются
+    const t = computeMonth({ ...base, override: { tabel: 93.5 }, overtime_auto: { hours: 6.5 } });
+    expect(t.lines.find((l) => l.code === '7').hours).toBe(93.5);
+    // без сверхурочных ничего не меняется
+    expect(computeMonth(base).lines.find((l) => l.code === '7').hours).toBe(100);
+  });
   it('суммы из квитка имеют приоритет; аванс без сверхурочных', () => {
     const r = computeMonth({ ...base, overtime_auto: { hours: 6.5 }, confirmed: { overtime: [2502.54, 2502.54], overtime_hours: 6.5 } });
     expect(r.lines.filter((l) => l.code.startsWith('7') && l.code.includes('.')).every((l) => l.confirmed)).toBe(true);

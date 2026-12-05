@@ -62,10 +62,11 @@ function SheetEditor({ s: s0, onClose, onSaved }) {
             <Field label="Станция"><input value={s.station || ''} disabled={ro} onInput={(e) => set({ station: e.target.value })} /></Field>
             <Field label="Действует с"><input type="date" value={s.period_from || ''} disabled={ro} onInput={(e) => set({ period_from: e.target.value })} /></Field>
           </div>
-          <div class="table-scroll"><table class="table small sheet-rows"><thead><tr><th>#</th><th>Рейс / маршрут</th><th>Время</th><th>Исходная явка</th><th>Едет фактически</th><th>Примечание (основание)</th><th>Фото</th><th /></tr></thead>
+          <div class="table-scroll"><table class="table small sheet-rows"><thead><tr><th>#</th><th>Рейс / маршрут</th><th>Время</th><th>Исходная явка</th><th>Едет фактически</th><th>Примечание (основание)</th><th>Баранок</th><th>Фото</th><th /></tr></thead>
             <tbody>{s.rows.map((r, i) => <tr key={i} class={bad.has(i) ? 'row-warn' : ''}>
               <td>{i + 1}</td>
               {['route', 'time', 'plan', 'actual', 'note'].map((k) => <td key={k}><input value={r[k] || ''} disabled={ro} aria-label={k} onInput={(e) => setRow(i, { [k]: e.target.value })} style={k === 'note' ? 'min-width:140px' : 'width:80px'} /></td>)}
+              <td><input type="number" min="0" max="20" value={r.baranki || ''} disabled={ro} aria-label="Число баранок" onInput={(e) => setRow(i, { baranki: Number(e.target.value) || undefined })} style="width:52px" /></td>
               <td><input type="number" min="1" value={r.photo || ''} disabled={ro} aria-label="Номер фото" onInput={(e) => setRow(i, { photo: Number(e.target.value) || null })} style="width:52px" onFocus={() => r.photo && setPhoto(r.photo - 1)} /></td>
               <td>{!ro && <button class="icon-btn" aria-label="Удалить строку" onClick={() => set({ rows: s.rows.filter((_, j) => j !== i) })}>✕</button>}</td></tr>)}</tbody></table></div>
           {!ro && <Btn kind="ghost" onClick={() => set({ rows: [...s.rows, { photo: photo + 1 }] })}>+ Строка</Btn>}

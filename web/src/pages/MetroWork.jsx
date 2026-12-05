@@ -9,7 +9,7 @@ import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
 import { holidaySet } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
-import { baranki } from '../lib/sheets-core.js';
+import { baranki, barankiWord } from '../lib/sheets-core.js';
 import { layoutNotice } from '../lib/layouts.js';
 
 export function LayoutNotice({ settings, date }) {
@@ -290,7 +290,7 @@ export function ExplainPage({ id }) {
       </Card>
       <div class="ops">{chk.rows.map((o) => o.group_head ? <div key={o.i} class="op-group"><b>{o.label}</b>{groups[o.label] && <span class="small muted"> · справочно {fmtH(groups[o.label].reduce((s, x) => s + (x.min || 0), 0))}</span>}</div> : (
         <div key={o.i} class={`op op-${o.type || 'other'} ${o.group ? 'in-group' : ''} ${o.unclear ? 'unclear' : ''}`}>
-          <div class="op-top"><Icon name={OP_ICON[o.type] || 'info'} size={18} /><b class="op-time">{o.start}–{o.end}</b>{o.nextDay && <span class="badge badge-blue">следующий день</span>}<span class="op-min">{o.min != null ? `${o.min} мин` : ''}</span></div>
+          <div class="op-top"><Icon name={OP_ICON[o.type] || 'info'} size={18} /><b class="op-time">{o.start}–{o.end}</b>{o.nextDay && <span class="badge badge-blue">следующий день</span>}{o.baranki > 0 && <span class="badge badge-orange">{barankiWord(o.baranki)}</span>}<span class="op-min">{o.min != null ? `${o.min} мин` : ''}</span></div>
           <div class="op-label">{o.label}</div>
           {(o.from || o.to || o.path_in || o.path_out) && <div class="small">{o.from || o.path_in ? `Сесть: ${o.from || '—'}${o.path_in ? `, путь ${o.path_in}` : ''}. ` : ''}{o.to || o.path_out ? `Выйти: ${o.to || '—'}${o.path_out ? `, путь ${o.path_out}` : ''}.` : ''}</div>}
           {o.note && <div class="small muted">Примечание: {o.note}</div>}
@@ -298,7 +298,7 @@ export function ExplainPage({ id }) {
           <FeedbackButton compact kind="shift_op" refId={`${e.id}:${o.i}`} version={e.updated_at} context={{ code: e.code, row: o.i + 1, label: o.label }} />
         </div>))}</div>
       {(() => { const dt = /выход/i.test(e.variant || '') ? 'weekend' : /будн|рабоч/i.test(e.variant || '') ? 'weekday' : null; const b = baranki(sh.data?.items || [], e.code, dt); if (!b.removed.length && !b.added.length) return null; return <Card><b>Баранки по ведомости пути</b>
-        {b.removed.map((x, i) => <div key={'r' + i} class="baranka removed"><span class="badge badge-orange">Баранка снята · едет {x.by}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''} <span class="small muted">({x.sheet}{x.note ? `; ${x.note}` : ''})</span></div>)}
+        {b.removed.map((x, i) => <div key={'r' + i} class="baranka removed"><span class="badge badge-orange">Баранка снята · едет {x.by}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''}{x.baranki ? ` · ${barankiWord(x.baranki)}` : ''} <span class="small muted">({x.sheet}{x.note ? `; ${x.note}` : ''})</span></div>)}
         {b.added.map((x, i) => <div key={'a' + i} class="baranka added"><span class="badge badge-blue">Добавлена · вместо явки {x.from}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''} <span class="small muted">({x.sheet})</span></div>)}
         <p class="small muted">Метка снятия не меняет табель и оплату. Исходные интервалы разъяснения выше сохранены без изменений.</p></Card>; })()}
       {e.text && <Card><b>Пояснение владельца</b><p style="white-space:pre-line">{e.text}</p></Card>}

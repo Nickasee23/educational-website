@@ -73,22 +73,27 @@ export function computeMonth(input) {
   const L = []; const add = (code, title, amount, meta = {}) => { const a = rub(amount); L.push({ code, title, amount: a, ...meta }); return a; };
   // справочно: оклад при полной норме месяца
   const fullSalary = input.monthNorm ? rub(C * input.monthNorm) : null;
-  const base7 = add('7', 'Оплата по окладу', C * H.tabel, { hours: H.tabel, formula: 'С × Ч', bonus: true, district: true });
+  // Сверхурочные оплачиваются отдельно (72.74 + 73.76), поэтому оклад (7) и зависящие от него надбавки считаются БЕЗ часов сверхурочных:
+  // иначе эти часы были бы оплачены дважды. Если владелец сам ввёл часы строки 7 из квитка — они уже без сверхурочных, ничего не вычитаем.
+  const conf = input.confirmed || {};
+  const otHours = conf.overtime_hours != null && conf.overtime_hours !== '' ? Number(conf.overtime_hours) || 0 : Number(input.overtime_auto?.hours) || 0;
+  const tabelTyped = ov.tabel != null && ov.tabel !== '';
+  const otExcl = !tabelTyped && otHours > 0 ? Math.min(otHours, H.tabel) : 0;
+  const HB = Math.round((H.tabel - otExcl) * 1000) / 1000;
+  const base7 = add('7', 'Оплата по окладу', C * HB, { hours: HB, formula: otExcl ? `С × (Ч − сверхурочные ${otExcl} ч)` : 'С × Ч', overtime_excluded: otExcl || null, bonus: true, district: true });
   const night = add('26', 'Доплата за работу в ночное время (35%)', C * H.night * pct(P.night_pct) * K, { hours: H.night, formula: `С × ночные ч × ${P.night_pct}% × ${K}`, bonus: true, district: true });
   const evening = add('90', 'Доплата за работу в вечернее время машиниста на линии', C * H.evening * pct(P.evening_pct) * K, { hours: H.evening, formula: `С × вечерние ч × ${P.evening_pct}% × ${K}`, bonus: true, district: true });
   const split = add('161/162', 'Доплата за работу с разделённым рабочим временем', C * H.split * pct(P.split_pct) * K, { hours: H.split, formula: `С × разрывные ч × ${P.split_pct}% × ${K}`, bonus: true, district: true });
   // класс и выслуга — по дате работы (смена процента в середине месяца раскладывается по датам)
   const prof = input.profile || {};
-  const byDate = (fn) => { if (!days.length || ov.tabel != null) { const r = fn(prof, `${input.month}-15`); return { amount: C * H.tabel * pct(r.pct), pcts: [r] }; } let a = 0; const pcts = []; for (const d of days) { const r = fn(prof, d.date); a += C * (Number(d.tabel) || 0) * pct(r.pct); if (!pcts.some((x) => x.pct === r.pct)) pcts.push({ ...r, from: d.date }); } return { amount: a, pcts }; };
+  const byDate = (fn) => { if (!days.length || ov.tabel != null) { const r = fn(prof, `${input.month}-15`); return { amount: C * H.tabel * pct(r.pct), pcts: [r] }; } const f = H.tabel > 0 ? HB / H.tabel : 1; let a = 0; const pcts = []; for (const d of days) { const r = fn(prof, d.date); a += C * (Number(d.tabel) || 0) * f * pct(r.pct); if (!pcts.some((x) => x.pct === r.pct)) pcts.push({ ...r, from: d.date }); } return { amount: a, pcts }; };
   const cl = byDate(classOn);
-  const clsAmt = cl.pcts.some((x) => x.pct) ? add('class', 'Надбавка за класс квалификации', cl.amount * K, { hours: H.tabel, formula: `С × Ч × % класса × ${K}`, pcts: cl.pcts, bonus: true, district: true }) : 0;
-  const harm = add('57', 'Надбавка за вредные условия труда', C * H.tabel * pct(P.harm_pct), { hours: H.tabel, formula: `С × Ч × ${P.harm_pct}% (без ${K})`, bonus: true, district: true });
+  const clsAmt = cl.pcts.some((x) => x.pct) ? add('class', 'Надбавка за класс квалификации', cl.amount * K, { hours: HB, formula: `С × Ч × % класса × ${K}`, pcts: cl.pcts, bonus: true, district: true }) : 0;
+  const harm = add('57', 'Надбавка за вредные условия труда', C * HB * pct(P.harm_pct), { hours: HB, formula: `С × Ч × ${P.harm_pct}% (без ${K})`, bonus: true, district: true });
   const holiday = H.holiday ? add('13', 'Доплата за работу в праздничные дни', C * H.holiday * K, { hours: H.holiday, formula: `С × праздничные ч × ${K}`, bonus: false, district: true }) : 0;
-  const conf = input.confirmed || {};
   const otLines = (conf.overtime || []).map(Number).filter((x) => Number.isFinite(x) && x);
   // Сверхурочные: суммы из квитка (если введены) или автоматически по часам — оплата С × ч и доплата С × ч (двойной размер, стр. 15).
   // Часы — введённые или рассчитанные за учётный период (квартал: табель квартала − норма квартала, в последнем месяце квартала).
-  const otHours = conf.overtime_hours != null && conf.overtime_hours !== '' ? Number(conf.overtime_hours) || 0 : Number(input.overtime_auto?.hours) || 0;
   const otAuto = !otLines.length && otHours > 0;
   const ot = otAuto
     ? [add('72.74', 'Оплата за работу в сверхурочное время', C * otHours, { hours: otHours, formula: 'С × сверхурочные ч', auto: true, bonus: !!input.bonus_overtime, district: true }),
@@ -96,8 +101,8 @@ export function computeMonth(input) {
     : otLines.map((a, i) => add(i ? '73.76' : '72.74', i ? 'Доплата за работу в сверхурочное время' : 'Оплата за работу в сверхурочное время', a, { hours: otHours || null, confirmed: true, bonus: !!input.bonus_overtime, district: true }));
   const sen = byDate(seniorityOn);
   const senCalc = rub(sen.amount * K);
-  const senAmt = conf.seniority != null && conf.seniority !== '' ? add('49', 'Надбавка за выслугу лет', Number(conf.seniority), { hours: H.tabel, confirmed: true, calc: senCalc, pcts: sen.pcts, district: true, note: senCalc !== rub(Number(conf.seniority)) ? `По формуле ${fmtRub(senCalc)} — расхождение требует сверки` : null })
-    : add('49', 'Надбавка за выслугу лет', sen.amount * K, { hours: H.tabel, formula: `С × Ч × % выслуги × ${K}`, pcts: sen.pcts, district: true });
+  const senAmt = conf.seniority != null && conf.seniority !== '' ? add('49', 'Надбавка за выслугу лет', Number(conf.seniority), { hours: HB, confirmed: true, calc: senCalc, pcts: sen.pcts, district: true, note: senCalc !== rub(Number(conf.seniority)) ? `По формуле ${fmtRub(senCalc)} — расхождение требует сверки` : null })
+    : add('49', 'Надбавка за выслугу лет', sen.amount * K, { hours: HB, formula: `С × Ч × % выслуги × ${K}`, pcts: sen.pcts, district: true });
   // премия (вид 11): 40 % базы; выслуга, РК и праздничные — не входят; сверхурочные — только с галочкой
   const bonusBase = base7 + night + clsAmt + harm + evening + split + (input.bonus_overtime ? ot.reduce((s, x) => s + x, 0) : 0);
   const bonusCalc = rub(rub(bonusBase) * pct(P.bonus_pct));
