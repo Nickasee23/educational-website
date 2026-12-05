@@ -3,7 +3,7 @@
 // Записи — только при изменении (guarded UPDATE / UPSERT … WHERE IS NOT). Расчёт выполняется общим модулем (сайт и тесты).
 import { Hono } from 'hono';
 import { requireAuth, requirePerm, can } from './auth.js';
-import { cached } from './cache.js';
+import { cached, bumpVersion } from './cache.js';
 import { J, nowIso } from './util.js';
 import { saveSetting } from './admin.js';
 import { mediaHref } from './media.js';
@@ -34,7 +34,9 @@ metroWork.get('/shifts/templates', async (c) => {
   return c.json({ items: all.filter((t) => t.status !== 'draft' && (!t.is_sample || c.req.query('samples'))) });
 });
 // ручные отметки праздника (главный администратор) за год ± 1: {date: {on, name, reason, by, at}}
-async function holidayOverrides(c, y) {
+// в кэше по версии контента: отметки меняются редко, при изменении версия поднимается (bumpVersion)
+const holidayOverrides = (c, y) => cached(c, `holov:v1:${y}`, () => holidayOverridesDb(c, y), { ttl: 3600 });
+async function holidayOverridesDb(c, y) {
   const r = await c.env.DB.prepare('SELECT date, is_holiday, name, reason, author_name, created_at FROM holiday_overrides WHERE date BETWEEN ? AND ?').bind(`${y - 1}-01-01`, `${y + 1}-12-31`).all();
   return Object.fromEntries(r.results.map((x) => [x.date, { on: !!x.is_holiday, name: x.name || '', reason: x.reason || '', by: x.author_name || '', at: x.created_at }]));
 }
@@ -56,6 +58,7 @@ metroWork.put('/holidays/override', ownerOnlyMw, async (c) => {
     c.env.DB.prepare('INSERT INTO holiday_overrides (date, is_holiday, name, reason, author_id, author_name, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(date) DO UPDATE SET is_holiday=excluded.is_holiday, name=excluded.name, reason=excluded.reason, author_id=excluded.author_id, author_name=excluded.author_name, created_at=excluded.created_at').bind(b.date, on, name, reason, u.id, who, at),
     c.env.DB.prepare('INSERT INTO holiday_override_log (date, action, is_holiday, name, reason, author_id, author_name, at) VALUES (?,?,?,?,?,?,?,?)').bind(b.date, on ? 'set' : 'unset', on, name, reason, u.id, who, at),
   ]);
+  await bumpVersion(c.env);
   return c.json({ ok: true });
 });
 metroWork.delete('/holidays/override/:date', ownerOnlyMw, async (c) => {
@@ -65,6 +68,7 @@ metroWork.delete('/holidays/override/:date', ownerOnlyMw, async (c) => {
     c.env.DB.prepare('DELETE FROM holiday_overrides WHERE date=?').bind(d),
     c.env.DB.prepare('INSERT INTO holiday_override_log (date, action, reason, author_id, author_name, at) VALUES (?,?,?,?,?,?)').bind(d, 'remove', reason, u.id, u.full_name || u.login || String(u.id), nowIso()),
   ]);
+  await bumpVersion(c.env);
   return c.json({ ok: true });
 });
 // Отсутствия и выходные диапазоном (последняя дата включительно): совпадающие даты пропускаются, смены заменяются только на выбранных датах
