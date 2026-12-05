@@ -118,19 +118,37 @@ export function calcShift(date, tpl, opts = {}) {
   return { date, segs, breaks, pieces, work, paid, extra, paidBreaks, night: sum('night'), evening: sum('evening'), holiday: sum('holiday'), gaps, gapMin: gaps.reduce((s, g) => s + g.min, 0), span, norm, normDiff: diff, beforeMid, afterMid: work - beforeMid, months, issues, cross: segs.some((s) => s.end > 1440) };
 }
 
-/** Подходит ли шаблон к дате (дни применения, период действия, праздник) */
+/** Подходит ли шаблон к дате (дни применения, период действия, праздник).
+ *  Праздничная дата раскладывается как «выходной» (по умолчанию) или как «будний» день: holidays.mode(date) → 'weekend' | 'weekday'
+ *  (настройка layouts.holidays; у обычного Set режима нет — тогда выходной). Шаблоны с пометкой «holiday» подходят к любому празднику. */
 export function tplMatches(t, date, holidays = new Set()) {
   if (t.valid_from && date < t.valid_from) return false;
   if (t.valid_to && date > t.valid_to) return false;
   const days = Array.isArray(t.days) ? t.days : ['any'];
   if (!days.length || days.includes('any')) return true;
   const w = dow(date), isHol = holidays.has(date);
+  const hm = isHol ? (typeof holidays.mode === 'function' && holidays.mode(date) === 'weekday' ? 'weekday' : 'weekend') : null;
   const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  return days.some((d) => (d === 'holiday' && isHol) || (d === 'weekday' && !isHol && w >= 1 && w <= 5) || (d === 'weekend' && (w === 0 || w === 6)) || d === names[w]);
+  const isWe = w === 0 || w === 6;
+  const weekdayKind = isHol ? hm === 'weekday' : !isWe, weekendKind = isHol ? hm === 'weekend' : isWe;
+  // дни недели по названию на праздничной дате подходят только если день недели совпадает с выбранным видом раскладки
+  const nameOk = !isHol || (hm === 'weekend' ? isWe : !isWe);
+  return days.some((d) => (d === 'holiday' && isHol) || (d === 'weekday' && weekdayKind) || (d === 'weekend' && weekendKind) || (nameOk && d === names[w]));
 }
-/** Варианты кода на дату: если подходит несколько — вернуть все (машинисту показываются различия) */
+const GENERIC_DAYS = ['any', 'weekday', 'weekend', 'holiday'];
+const isDaySpecific = (t) => Array.isArray(t.days) && t.days.length > 0 && !t.days.some((d) => GENERIC_DAYS.includes(d));
+/** Варианты кода на дату: если подходит несколько — вернуть все (машинисту показываются различия).
+ *  Но раскладка конкретного дня (пт, сб…) главнее общей «будни/выходные», а более новый набор раскладок (по дате «действует с») главнее прежнего. */
 export function variantsFor(templates, code, date, holidays) {
-  return templates.filter((t) => t.code === code && t.status !== 'draft' && tplMatches(t, date, holidays));
+  let r = templates.filter((t) => t.code === code && t.status !== 'draft' && tplMatches(t, date, holidays));
+  if (r.some(isDaySpecific) && r.some((t) => !isDaySpecific(t))) r = r.filter(isDaySpecific);
+  const sets = new Set(r.map((t) => t.layout_set || ''));
+  if (sets.size > 1) {
+    const top = r.reduce((m, t) => ((t.valid_from || '') > m ? (t.valid_from || '') : m), '');
+    const keep = new Set(r.filter((t) => (t.valid_from || '') === top).map((t) => t.layout_set || ''));
+    r = r.filter((t) => keep.has(t.layout_set || ''));
+  }
+  return r;
 }
 export const DAY_LABEL = { any: 'любой день', weekday: 'будни', weekend: 'выходные', holiday: 'праздники', mon: 'пн', tue: 'вт', wed: 'ср', thu: 'чт', fri: 'пт', sat: 'сб', sun: 'вс' };
 
@@ -172,7 +190,7 @@ export function monthTotals(ym, entries, opts = {}) {
 }
 
 // ---- Разрывные смены (ответ владельца, п. 2): смена 3хх и на следующую дату смена 1хх — человек не ночевал дома.
-// Пара идёт целиком как одна смена (≈12 ч по таблице переходов); доплата 30 % — за все часы обеих частей.
+// Пара идёт целиком как одна смена; часы пары = сумма часов двух смен (может быть больше или меньше 12 ч, ответ владельца); доплата 30 % — за все часы обеих частей.
 // Если на следующий день выходной, дневная, снова ночная или любая смена не на «1» — это «ночь без ночи», не разрывная.
 export const isNightCode = (c) => String(c ?? '').trim()[0] === '3';
 export const isMorningCode = (c) => String(c ?? '').trim()[0] === '1';

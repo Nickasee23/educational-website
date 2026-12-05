@@ -30,6 +30,7 @@ for (const line of fs.readFileSync('./transitions.txt', 'utf8').split('\n')) {
   const ch = row.map((v, i) => (String(v) !== String(old[i]) ? `${['', 'явка', 'место', 'сдача', 'ч', 'разрыв', '', 'явка у', 'сдача у', 'место у', 'ч у', 'всего'][i]} ${old[i]}→${v}` : null)).filter(Boolean);
   if (ch.length) diffs.push(`${block} ${n}→${m}: ${ch.join('; ')}`);
   out.push(row.join('|'));
+  if (!ch.length) continue; // совпадает с раскладкой — строку не трогаем
   const notes = `${({ 'mon-thu': 'ПЕРЕХОД С ПОНЕДЕЛЬНИКА ПО ПЯТНИЦУ', fri: 'ПЕРЕХОД С ПЯТНИЦЫ НА СУББОТУ', sat: 'ПЕРЕХОД С СУББОТЫ НА ВОСКРЕСЕНЬЕ', sun: 'ПЕРЕХОД С ВОСКРЕСЕНЬЯ НА ПОНЕДЕЛЬНИК' })[block]}: ${n} ${row[1]}–${row[3]} (${row[4]} ч), разрыв ${row[5]} ч, ${m} ${row[7]}–${row[8]} (${row[10]} ч), всего ${row[11]} ч`;
   const pad = (t) => t.padStart(5, '0');
   sql.push(`UPDATE shift_pairs SET start1=${q(pad(row[1]))}, end1=${q(pad(row[3]))}, place1=${q(row[2])}, hours1=${q(row[4])}, gap=${q(row[5])}, start2=${q(pad(row[7]))}, end2=${q(pad(row[8]))}, place2=${q(row[9])}, hours2=${q(row[10])}, total=${q(row[11])} WHERE ext_key=${q(ext)} AND code1=${q(n)} AND code2=${q(m)};`);
@@ -37,4 +38,4 @@ for (const line of fs.readFileSync('./transitions.txt', 'utf8').split('\n')) {
 }
 fs.writeFileSync('transitions_fixed.txt', out.join('\n') + '\n');
 fs.writeFileSync('transitions_fix.sql', '-- Таблицы переходов приведены к раскладкам 2026 (раскладки — источник истины)\n' + sql.join('\n') + '\n');
-console.log('rows', sql.length / 2, 'changed', diffs.length); console.log(diffs.join('\n')); console.log('MISSING', missing);
+console.log('rows', out.length, 'changed', diffs.length); console.log(diffs.join('\n')); console.log('MISSING', missing);

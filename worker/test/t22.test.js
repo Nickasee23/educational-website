@@ -40,9 +40,9 @@ describe('смены: прочее', () => {
     const r = calcShift('2026-12-31', { segments: [{ start: '20:00', end: '04:00' }] }, { holidays: new Set(['2027-01-01']) });
     expect(r.work).toBe(480); expect(r.holiday).toBe(240); expect(r.night).toBe(360);
   });
-  it('выбор варианта кода по дате', () => {
+  it('выбор варианта кода по дате: раскладка конкретного дня главнее общей', () => {
     const T = [{ id: 1, code: '33П', days: ['fri'] }, { id: 2, code: '33П', days: ['weekday'] }, { id: 3, code: '33П', days: ['sat'] }];
-    expect(variantsFor(T, '33П', '2026-12-04').map((x) => x.id)).toEqual([1, 2]);
+    expect(variantsFor(T, '33П', '2026-12-04').map((x) => x.id)).toEqual([1]);
     expect(variantsFor(T, '33П', '2026-12-05').map((x) => x.id)).toEqual([3]);
   });
   it('разъяснение 35П: 7:55 по строкам, следующая дата после полуночи', () => {

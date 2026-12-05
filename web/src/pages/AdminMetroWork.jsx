@@ -104,7 +104,15 @@ function LayoutSets() {
   const [busy, setBusy] = useState(false);
   const setSet = (i, k, v) => setL({ ...L, sets: L.sets.map((x, j) => (j === i ? { ...x, [k]: v || null } : x)) });
   const save = async () => { setBusy(true); try { await api('/api/admin/settings/layouts', { method: 'PUT', body: L }); toast('Сохранено'); reloadSettings?.(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
-  const apply = async (x) => { if (!confirm(`Записать период ${x.from || '…'} — ${x.to || '…'} всем строкам набора «${x.id}»?`)) return; setBusy(true); try { const r = await api('/api/metro/admin/work/layouts/apply', { method: 'POST', body: { set: x.id, from: x.from, to: x.to } }); toast(`Готово: шаблонов ${r.changed[0]}, разъяснений ${r.changed[1]}, переходов ${r.changed[2]}`); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  const apply = async (x) => { if (!confirm(`Записать период ${x.from || '…'} — ${x.to || '…'} (${x.after_end === 'off' ? 'после даты выключить' : 'после даты оставить включёнными'}) всем строкам набора «${x.id}»?`)) return; setBusy(true); try { const r = await api('/api/metro/admin/work/layouts/apply', { method: 'POST', body: { set: x.id, from: x.from, to: x.to, after_end: x.after_end === 'off' ? 'off' : 'keep' } }); toast(`Готово: шаблонов ${r.changed[0]}, разъяснений ${r.changed[1]}, переходов ${r.changed[2]}`); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  // одна кнопка: «после даты оставить» ⇄ «после даты выключить» — сохраняет настройку и сразу применяет к строкам набора
+  const toggleAfter = async (i) => {
+    const x = L.sets[i], off = x.after_end !== 'off';
+    if (!confirm(off ? `Выключить набор «${x.id}» после ${x.to}? Смены, разъяснения и переходы набора перестанут предлагаться с этой даты.` : `Оставить набор «${x.id}» включённым и после ${x.to}?`)) return;
+    const next = { ...L, sets: L.sets.map((y, j) => (j === i ? { ...y, after_end: off ? 'off' : 'keep' } : y)) };
+    setBusy(true);
+    try { await api('/api/admin/settings/layouts', { method: 'PUT', body: next }); await api('/api/metro/admin/work/layouts/apply', { method: 'POST', body: { set: x.id, from: x.from, to: x.to, after_end: next.sets[i].after_end } }); setL(next); toast(off ? 'Набор будет выключен после даты окончания' : 'Набор остаётся включённым'); reloadSettings?.(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
   const n = layoutNotice({ layouts: L }, new Date().toISOString().slice(0, 10));
   return (
     <Card>
@@ -116,14 +124,37 @@ function LayoutSets() {
         <Field label="Действует с"><input type="date" value={x.from || ''} onInput={(e) => setSet(i, 'from', e.target.value)} /></Field>
         <Field label="по"><input type="date" value={x.to || ''} onInput={(e) => setSet(i, 'to', e.target.value)} /></Field>
         <Btn kind="secondary" disabled={busy || !x.id} onClick={() => apply(x)}>Применить срок к строкам</Btn>
+        <Btn kind={x.after_end === 'off' ? 'primary' : 'secondary'} disabled={busy || !x.id || !x.to} onClick={() => toggleAfter(i)}>{x.after_end === 'off' ? `Выключен после ${x.to || '…'} — включить` : `Включён после ${x.to || '…'} — выключить`}</Btn>
         <button class="icon-btn" aria-label="Удалить набор" onClick={() => setL({ ...L, sets: L.sets.filter((_, j) => j !== i) })}>✕</button>
       </div>)}
       <Btn kind="ghost" onClick={() => setL({ ...L, sets: [...L.sets, { id: '', title: '', from: null, to: null }] })}>Добавить набор</Btn>
       <Field label="Надпись о следующих раскладках"><input value={L.next_note || ''} onInput={(e) => setL({ ...L, next_note: e.target.value })} style="width:100%" /></Field>
       {n && <p class="small">Сейчас на сайте: <b>{n.text}</b></p>}
       <Btn disabled={busy} onClick={save}>Сохранить наборы</Btn>
+      <HolidayLayouts L={L} setL={setL} busy={busy} save={save} />
     </Card>
   );
+}
+
+// Праздничные даты и раскладки: по умолчанию праздник = выходной день; для отдельной даты можно выбрать будний
+function HolidayLayouts({ L, setL, busy, save }) {
+  const pay = useAsync(() => api('/api/metro/admin/work/pay'), []);
+  const cfg = L.holidays || { default: 'weekend', by_date: {} };
+  const set = (p) => setL({ ...L, holidays: { ...cfg, ...p } });
+  const y = new Date().getFullYear();
+  const dates = pay.data ? [y, y + 1].flatMap((yy) => holidaysOf(pay.data.calendar || WORKCAL_DEFAULT, yy)).sort() : [];
+  const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const mode = (d) => cfg.by_date?.[d] || '';
+  const setDate = (d, v) => { const by = { ...(cfg.by_date || {}) }; if (v) by[d] = v; else delete by[d]; set({ by_date: by }); };
+  return (<div style="margin-top:14px">
+    <h4 style="margin:0 0 4px">Праздничные даты и раскладки</h4>
+    <p class="small muted">Какую раскладку показывать в праздничную дату: выходного или рабочего дня. Для большинства праздников — выходной. Любую дату можно переключить отдельно.</p>
+    <Field label="По умолчанию для праздников"><select value={cfg.default || 'weekend'} onChange={(e) => set({ default: e.target.value })}><option value="weekend">раскладка выходного дня</option><option value="weekday">раскладка рабочего дня</option></select></Field>
+    <div class="table-scroll" style="max-height:260px;overflow:auto"><table class="table small"><thead><tr><th>Дата</th><th>День</th><th>Раскладка</th></tr></thead><tbody>
+      {dates.map((d) => <tr key={d}><td>{d.slice(8, 10)}.{d.slice(5, 7)}.{d.slice(0, 4)}</td><td>{WD[new Date(d + 'T12:00:00Z').getUTCDay()]}</td><td><select value={mode(d)} onChange={(e) => setDate(d, e.target.value)} aria-label={`Раскладка ${d}`}><option value="">как по умолчанию</option><option value="weekend">выходного дня</option><option value="weekday">рабочего дня</option></select></td></tr>)}
+    </tbody></table></div>
+    <Btn disabled={busy} onClick={save}>Сохранить праздничные раскладки</Btn>
+  </div>);
 }
 
 function Transitions() {

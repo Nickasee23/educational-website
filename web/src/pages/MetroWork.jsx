@@ -6,11 +6,11 @@ import { useApp, can } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, navigate, useAsync, fmtDate, SampleBadge } from '../ui.jsx';
 import { calcShift, monthTotals, variantsFor, tplMatches, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
 import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
-import { holidaySet } from '../lib/workcal.js';
+import { holidaySet, withHolidayModes } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
 import { baranki, barankiWord } from '../lib/sheets-core.js';
-import { layoutNotice } from '../lib/layouts.js';
+import { layoutNotice, layoutsOf } from '../lib/layouts.js';
 
 export function LayoutNotice({ settings, date }) {
   const n = layoutNotice(settings, date || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date()));
@@ -29,6 +29,7 @@ function UserPick({ uid, setUid, users }) {
   return <select value={uid || ''} onChange={(e) => setUid(Number(e.target.value) || null)} aria-label="Машинист"><option value="">Мои данные</option>{users.data.items.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>;
 }
 export function useMonthData(ym, uid) {
+  const { settings: appSettings } = useApp();
   const q = uid ? `&user_id=${uid}` : '';
   const m = useAsync(() => api(`/api/metro/work/shifts/month?m=${ym}${q}`), [ym, uid]);
   const tp = useAsync(() => api(`/api/metro/work/shifts/templates${uid ? '?user_id=' + uid : ''}`), [uid]);
@@ -36,10 +37,10 @@ export function useMonthData(ym, uid) {
   const totals = useMemo(() => {
     if (!m.data) return null;
     const y = Number(ym.slice(0, 4));
-    const hol = holidaySet(m.data.calendar, [y - 1, y, y + 1]);
+    const hol = withHolidayModes(holidaySet(m.data.calendar, [y - 1, y, y + 1]), layoutsOf(appSettings).holidays);
     const opts = { night: m.data.night, evening: m.data.evening, holidays: hol, fullSpan: true, splitAuto: true, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
     return { ...monthTotals(ym, m.data.entries, opts), hol, opts };
-  }, [m.data, ym]);
+  }, [m.data, ym, appSettings?.layouts]);
   return { m, tp, tr, totals };
 }
 
@@ -129,7 +130,7 @@ function DayModal({ date, entry, entries, transitions, templates, totals, uid, o
   const Item = ({ x }) => { const r = calcShift(date, x, totals.opts); return <button class={`list-item ${sel === x.id ? 'on' : ''}`} onClick={() => { setSel(x.id); setChg(null); }}><span class="grow"><b>{x.code}</b> <TypeChip code={x.code} /> {x.name && <span class="muted">· {x.name}</span>}<br /><span class="small muted">{r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(' + ')} · оплач. {fmtH(r.paid)} · {(x.days || []).map((d) => DAY_LABEL[d] || d).join(', ')}{x.valid_to ? ` · до ${x.valid_to}` : ''}</span></span></button>; };
   return (
     <Modal title={fmtDate(date + 'T12:00:00+05:00', { weekday: 'long', day: 'numeric', month: 'long' })} onClose={onClose} wide>
-      {totals.hol.has(date) && <Badge tone="orange">Праздничная дата</Badge>}
+      {totals.hol.has(date) && <Badge tone="orange">Праздничная дата · раскладка {totals.hol.mode(date) === 'weekday' ? 'рабочего' : 'выходного'} дня</Badge>}
       <div class="row wrap" style="gap:8px;margin:6px 0"><Btn kind="secondary" disabled={busy} onClick={() => save({ kind: 'dayoff' })}>Выходной по моему графику</Btn>{entry && <Btn kind="ghost" disabled={busy} onClick={() => save({ kind: 'clear', ...(autoMorning && confirm(`Снять и утреннюю смену ${nextE.data.code}, добавленную вместе с этой ночной?`) ? { morning_action: 'remove' } : {}) })}>Очистить дату</Btn>}</div>
       <input type="search" placeholder="Код или название смены" value={q} onInput={(e) => setQ(e.target.value)} style="width:100%" autoFocus />
       <div class="list" style="max-height:36vh;overflow:auto;margin-top:6px">{fits.map((x) => <Item key={x.id} x={x} />)}
@@ -260,7 +261,7 @@ export function ExplainList() {
           <span class="small muted">{e.start || '—'}–{e.end || '—'}{dur != null ? ` · ${fmtH(dur)}` : ''}{e.variant ? ` · ${e.variant}` : ''}{e.valid_from ? ` · с ${e.valid_from}` : ''}{e.valid_to ? ` по ${e.valid_to}` : ''}</span></span><Icon name="back" size={16} /></a>); })}
         {!list.length && <Empty>{tx(settings, 'expl.empty')}</Empty>}</div>
       <Card><h3>Переходы разделённого рабочего дня {realPairs.length ? null : <Badge tone="orange">Пример</Badge>}</h3>
-        {realPairs.length ? <p class="small muted">Таблицы переходов из раскладок: ночная 3хх и утренняя 1хх на следующий день — разрывная пара, идёт целиком как одна смена (≈12 ч). Если утром не 1хх — «ночь без ночи».</p>
+        {realPairs.length ? <p class="small muted">Таблицы переходов из раскладок: ночная 3хх и утренняя 1хх на следующий день — разрывная пара, идёт целиком как одна смена: часы пары = сумма часов двух смен (больше или меньше 12 ч — как по таблице). Если утром не 1хх — «ночь без ночи».</p>
           : <p class="small muted">Демонстрационные данные из приложения к ТЗ (IMG_4139). В действующий календарь, табель и расчёт не вносятся.</p>}
         <div class="seg">{[...(realPairs.length ? [['mon-fri', 'Пн → Пт']] : []), ['fri-sat', 'Пт → Сб'], ['sat-sun', 'Сб → Вс'], ['sun-mon', 'Вс → Пн']].map(([k, t]) => <button key={k} class={daysEff === k ? 'on' : ''} onClick={() => setDays(k)}>{t}</button>)}</div>
         <div class="list" style="margin-top:8px">{pairs.map((p) => <div key={p.id}><button class="list-item" onClick={() => setOpenPair(openPair === p.id ? null : p.id)} aria-expanded={openPair === p.id}><span class="grow"><b>{p.code1}</b> → <b>{p.code2}</b>{p.status === 'unclear' && <Badge tone="orange">На уточнении</Badge>}<br /><span class="small muted">разрыв {p.gap} ч · всего {p.total} ч</span></span></button>

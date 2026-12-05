@@ -14,5 +14,12 @@ export function holidaysOf(cal, year) {
   return FIXED.map((d) => `${year}-${d}`);
 }
 export function holidaySet(cal, years) { const s = new Set(); for (const y of years) for (const d of holidaysOf(cal, y)) s.add(d); return s; }
+/** Как раскладывать праздничные даты по шаблонам смен: 'weekend' (по умолчанию) или 'weekday'. cfg = settings.layouts.holidays {default, by_date}.
+ *  Возвращает тот же Set с методом mode(date). */
+export function withHolidayModes(set, cfg) {
+  const def = cfg?.default === 'weekday' ? 'weekday' : 'weekend', by = cfg?.by_date || {};
+  set.mode = (d) => (by[d] === 'weekday' || by[d] === 'weekend' ? by[d] : def);
+  return set;
+}
 /** Перенесённые нерабочие дни (для пятидневки; у сменного работника выходные — по графику) */
 export function transferDays(cal, year) { return ((cal?.years || {})[year]?.transfers || []).map((t) => t.to); }

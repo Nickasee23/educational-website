@@ -269,7 +269,9 @@ metroWorkAdmin.delete('/transitions/:id', editor, async (c) => {
 // Так новый набор с 01.01.2027 добавляется данными: прежний закрывается датой, новый получает свой период — без изменения кода.
 metroWorkAdmin.post('/layouts/apply', editor, async (c) => {
   const b = await c.req.json();
-  const set = String(b.set || '').trim().slice(0, 40), from = b.from || null, to = b.to || null;
+  const set = String(b.set || '').trim().slice(0, 40), from = b.from || null;
+  // after_end='keep' — дата «по» остаётся формальной (строки не закрываются); 'off' — строки выключаются после этой даты
+  const to = b.after_end === 'keep' ? null : (b.to || null);
   if (!set) return c.json({ error: 'Укажите набор' }, 400);
   if ((from && !dateOk(from)) || (to && !dateOk(to))) return c.json({ error: 'Дата в формате ГГГГ-ММ-ДД' }, 400);
   const rs = await c.env.DB.batch(['shift_templates', 'shift_explanations', 'shift_transitions'].map((t) => c.env.DB.prepare(`UPDATE ${t} SET valid_from=?, valid_to=?, updated_at=? WHERE layout_set=? AND (valid_from IS NOT ? OR valid_to IS NOT ?)`).bind(from, to, nowIso(), set, from, to)));

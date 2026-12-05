@@ -1,8 +1,9 @@
 // Раскладки 2026, разрывные пары «3хх + 1хх», категории часов по полному интервалу, выслуга, сверхурочные авто
 import { describe, it, expect } from 'vitest';
-import { splitPairs, monthTotals, calcShift, pairLabel } from '../../web/src/lib/shifts-core.js';
+import { splitPairs, monthTotals, calcShift, pairLabel, tplMatches, variantsFor } from '../../web/src/lib/shifts-core.js';
 import { computeMonth, seniorityOn, computeAdvance } from '../../web/src/lib/payroll.js';
 import { layoutNotice } from '../../web/src/lib/layouts.js';
+import { withHolidayModes } from '../../web/src/lib/workcal.js';
 
 const sh = (date, code, segments, breaks = [], tabel) => ({ date, kind: 'shift', data: { code, segments, breaks, tabel_hours: tabel } });
 const N307 = (d) => sh(d, '3_07', [{ start: '14:49', end: '23:13' }], [{ start: '15:52', end: '16:28', type: 'special', paid: true }], '8.4');
@@ -84,9 +85,41 @@ describe('Сверхурочные автоматически', () => {
 describe('Срок действия раскладок', () => {
   it('до 31.12.2026 — надпись про 01.01.2027; после — предупреждение', () => {
     expect(layoutNotice({}, '2026-12-05').text).toMatch(/до 31\.12\.2026.*01\.01\.2027/);
-    expect(layoutNotice({}, '2027-01-02').tone).toBe('warn');
+    // дата «по» формальная: по умолчанию раскладки остаются включёнными; после кнопки «выключить» — предупреждение
+    expect(layoutNotice({}, '2027-01-02').tone).toBe('info');
+    expect(layoutNotice({}, '2027-01-02').text).toMatch(/остаются включёнными/);
+    expect(layoutNotice({ layouts: { sets: [{ id: '2026', to: '2026-12-31', after_end: 'off' }] } }, '2027-01-02').tone).toBe('warn');
     const s = { layouts: { sets: [{ id: '2026', title: 'Раскладки 2026', to: '2026-12-31' }, { id: '2027', title: 'Раскладки 2027', from: '2027-01-01' }] } };
     expect(layoutNotice(s, '2026-12-05').text).toMatch(/С 01\.01\.2027 — Раскладки 2027/);
     expect(layoutNotice(s, '2027-02-01').set.id).toBe('2027');
+  });
+});
+
+describe('Праздничные даты и раскладка конкретного дня', () => {
+  const WD = { code: '2_01', days: ['weekday', 'mon', 'tue', 'wed', 'thu', 'fri'], layout_set: '2026', status: 'published' };
+  const WE = { code: '2_01', days: ['weekend'], layout_set: '2026', status: 'published' };
+  const hol = (cfg) => withHolidayModes(new Set(['2026-05-01', '2026-06-13']), cfg); // 1 мая — пятница, 13 июня — суббота
+  it('по умолчанию праздник на будний день = раскладка выходного', () => {
+    expect(tplMatches(WE, '2026-05-01', hol())).toBe(true);
+    expect(tplMatches(WD, '2026-05-01', hol())).toBe(false);
+    expect(tplMatches(WD, '2026-05-04', hol())).toBe(true); // обычный понедельник
+    expect(tplMatches(WE, '2026-06-13', hol())).toBe(true);
+  });
+  it('отдельную дату можно переключить на будний вариант; по умолчанию — тоже можно', () => {
+    const c = { default: 'weekend', by_date: { '2026-05-01': 'weekday' } };
+    expect(tplMatches(WD, '2026-05-01', hol(c))).toBe(true); expect(tplMatches(WE, '2026-05-01', hol(c))).toBe(false);
+    const d = { default: 'weekday', by_date: { '2026-06-13': 'weekend' } };
+    expect(tplMatches(WD, '2026-05-01', hol(d))).toBe(true); expect(tplMatches(WE, '2026-06-13', hol(d))).toBe(true); expect(tplMatches(WD, '2026-06-13', hol(d))).toBe(false);
+  });
+  it('обычный Set без режима работает как раньше (праздник = выходной)', () => {
+    expect(tplMatches(WE, '2026-05-01', new Set(['2026-05-01']))).toBe(true);
+  });
+  it('раскладка конкретного дня главнее общей, новый набор главнее прежнего', () => {
+    const FRI = { code: '2_01', days: ['fri'], layout_set: '2026', status: 'published', name: 'пт' };
+    expect(variantsFor([WD, FRI], '2_01', '2026-05-08', new Set()).map((t) => t.name)).toEqual(['пт']);
+    expect(variantsFor([WD, FRI], '2_01', '2026-05-07', new Set())).toEqual([WD]);
+    const N = { ...WD, layout_set: '2027', valid_from: '2027-01-01', name: 'new' };
+    expect(variantsFor([WD, N], '2_01', '2027-01-12', new Set()).map((t) => t.name)).toEqual(['new']);
+    expect(variantsFor([WD, N], '2_01', '2026-12-10', new Set()).includes(N)).toBe(false);
   });
 });
