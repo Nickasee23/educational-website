@@ -156,12 +156,12 @@ export const DAY_LABEL = { any: 'любой день', weekday: 'будни', we
 
 /** Месячный итог по записям календаря. entries: [{date, kind, data:{segments,breaks,extra,norm_paid_min,code,category}}] */
 export function monthTotals(ym, entries, opts = {}) {
-  const t = { tabelParts: [], shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
+  const t = { tabelParts: [], absences: {}, shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
   const own = new Set(entries.filter((e) => e.kind === 'dayoff').map((e) => e.date));
   const pairs = opts.splitAuto ? splitPairs(entries) : null;
   t.pairs = 0; t.nightNoNight = 0;
   for (const e of entries) {
-    if (e.kind === 'dayoff') { if (monthOf(e.date) === ym) { t.dayoffs++; t.filled++; } continue; }
+    if (e.kind === 'dayoff') { if (monthOf(e.date) === ym) { t.dayoffs++; t.filled++; const a = e.data?.absence; if (a) (t.absences[a] ||= { n: 0, title: e.data.title || a }).n++; } continue; }
     const r = calcShift(e.date, e.data || {}, opts);
     const m = r.months[ym];
     const tb = tabelOfEntry(e.data);

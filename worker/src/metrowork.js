@@ -33,16 +33,79 @@ metroWork.get('/shifts/templates', async (c) => {
   const all = await templatesAll(c);
   return c.json({ items: all.filter((t) => t.status !== 'draft' && (!t.is_sample || c.req.query('samples'))) });
 });
+// ручные отметки праздника (главный администратор) за год ± 1: {date: {on, name, reason, by, at}}
+async function holidayOverrides(c, y) {
+  const r = await c.env.DB.prepare('SELECT date, is_holiday, name, reason, author_name, created_at FROM holiday_overrides WHERE date BETWEEN ? AND ?').bind(`${y - 1}-01-01`, `${y + 1}-12-31`).all();
+  return Object.fromEntries(r.results.map((x) => [x.date, { on: !!x.is_holiday, name: x.name || '', reason: x.reason || '', by: x.author_name || '', at: x.created_at }]));
+}
+const ownerOnlyMw = async (c, next) => { if (!c.get('user')?.is_owner) return c.json({ error: 'Праздничные даты меняет только главный администратор' }, 403); await next(); };
+metroWork.get('/holidays/overrides', async (c) => {
+  const r = await c.env.DB.prepare('SELECT * FROM holiday_override_log ORDER BY id DESC LIMIT 200').all();
+  const cur = await c.env.DB.prepare('SELECT * FROM holiday_overrides ORDER BY date').all();
+  return c.json({ items: cur.results, log: c.get('user')?.is_owner ? r.results : [] });
+});
+metroWork.put('/holidays/override', ownerOnlyMw, async (c) => {
+  const b = await c.req.json(), u = c.get('user');
+  if (!dateOk(b.date)) return c.json({ error: 'Дата' }, 400);
+  const on = b.is_holiday === false || b.is_holiday === 0 ? 0 : 1;
+  const name = String(b.name || '').trim().slice(0, 120), reason = String(b.reason || '').trim().slice(0, 300);
+  if (on && !name) return c.json({ error: 'Укажите название праздника' }, 400);
+  if (!reason) return c.json({ error: 'Укажите основание' }, 400);
+  const at = nowIso(), who = u.full_name || u.login || String(u.id);
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO holiday_overrides (date, is_holiday, name, reason, author_id, author_name, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(date) DO UPDATE SET is_holiday=excluded.is_holiday, name=excluded.name, reason=excluded.reason, author_id=excluded.author_id, author_name=excluded.author_name, created_at=excluded.created_at').bind(b.date, on, name, reason, u.id, who, at),
+    c.env.DB.prepare('INSERT INTO holiday_override_log (date, action, is_holiday, name, reason, author_id, author_name, at) VALUES (?,?,?,?,?,?,?,?)').bind(b.date, on ? 'set' : 'unset', on, name, reason, u.id, who, at),
+  ]);
+  return c.json({ ok: true });
+});
+metroWork.delete('/holidays/override/:date', ownerOnlyMw, async (c) => {
+  const d = c.req.param('date'), u = c.get('user'); if (!dateOk(d)) return c.json({ error: 'Дата' }, 400);
+  const reason = String(c.req.query('reason') || '').slice(0, 300);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM holiday_overrides WHERE date=?').bind(d),
+    c.env.DB.prepare('INSERT INTO holiday_override_log (date, action, reason, author_id, author_name, at) VALUES (?,?,?,?,?,?)').bind(d, 'remove', reason, u.id, u.full_name || u.login || String(u.id), nowIso()),
+  ]);
+  return c.json({ ok: true });
+});
+// Отсутствия и выходные диапазоном (последняя дата включительно): совпадающие даты пропускаются, смены заменяются только на выбранных датах
+const ABSENCE = { dayoff: 'Выходной', vacation: 'Ежегодный отпуск', study: 'Учебный отпуск / сессия', unpaid: 'Отпуск без сохранения зарплаты', sick: 'Больничный', other: 'Другое отсутствие' };
+metroWork.put('/shifts/range', async (c) => {
+  const uid = targetUser(c); if (!uid) return deny(c);
+  const b = await c.req.json();
+  if (!dateOk(b.from) || !dateOk(b.to || b.from)) return c.json({ error: 'Даты' }, 400);
+  const to = b.to || b.from; if (to < b.from) return c.json({ error: 'Последняя дата раньше первой' }, 400);
+  const n = Math.round((Date.parse(to) - Date.parse(b.from)) / 864e5) + 1; if (n > 93) return c.json({ error: 'Не больше 93 дней за раз' }, 400);
+  const type = ABSENCE[b.type] ? b.type : null; if (!type) return c.json({ error: 'Вид отсутствия' }, 400);
+  const title = type === 'other' ? String(b.title || '').trim().slice(0, 80) : ''; if (type === 'other' && !title) return c.json({ error: 'Укажите название отсутствия' }, 400);
+  const replace = new Set(Array.isArray(b.replace) ? b.replace.filter(dateOk) : []);
+  const ex = await c.env.DB.prepare('SELECT date, kind, data FROM shift_entries WHERE user_id=? AND date BETWEEN ? AND ?').bind(uid, b.from, to).all();
+  const have = new Map(ex.results.map((r) => [r.date, { ...r, data: J(r.data, {}) }]));
+  const data = type === 'dayoff' ? {} : { absence: type, title: title || ABSENCE[type] };
+  const d = JSON.stringify(data), at = nowIso(), st = [], res = { saved: [], same: [], kept: [] };
+  for (let i = 0; i < n; i++) {
+    const date = new Date(Date.parse(b.from + 'T12:00:00Z') + i * 864e5).toISOString().slice(0, 10);
+    const cur = have.get(date);
+    if (cur && cur.kind === 'dayoff' && (cur.data.absence || null) === (data.absence || null) && (cur.data.title || '') === (data.title || '')) { res.same.push(date); continue; }
+    if (cur && cur.kind === 'shift' && !replace.has(date)) { res.kept.push(date); continue; }
+    if (cur && cur.kind === 'dayoff' && !replace.has(date) && b.keep_other_absence) { res.kept.push(date); continue; }
+    st.push(c.env.DB.prepare(`INSERT INTO shift_entries (user_id, date, kind, template_id, data, updated_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(user_id, date) DO UPDATE SET kind=excluded.kind, template_id=NULL, data=excluded.data, updated_at=excluded.updated_at`).bind(uid, date, 'dayoff', null, d, at));
+    res.saved.push(date);
+  }
+  if (st.length) await c.env.DB.batch(st);
+  return c.json({ ok: true, ...res });
+});
 metroWork.get('/shifts/month', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const m = c.req.query('m'); if (!ymOk(m)) return c.json({ error: 'Месяц в формате ГГГГ-ММ' }, 400);
   const [y, mo] = m.split('-').map(Number);
   const prev = new Date(Date.UTC(y, mo - 1, 0)).toISOString().slice(0, 10); // последний день прошлого месяца (переходящая смена)
   const last = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10); // + первый день следующего месяца (разрывная пара «ночь 31-го + утро 1-го»)
-  const [rows, cal, pay] = await Promise.all([
+  const [rows, cal0, pay, ovr] = await Promise.all([
     c.env.DB.prepare('SELECT date, kind, template_id, data, updated_at FROM shift_entries WHERE user_id=? AND date BETWEEN ? AND ? ORDER BY date').bind(uid, prev, last).all(),
-    setting(c, 'work_calendar', WORKCAL_DEFAULT), setting(c, 'pay', DEFAULT_PAY),
+    setting(c, 'work_calendar', WORKCAL_DEFAULT), setting(c, 'pay', DEFAULT_PAY), holidayOverrides(c, y),
   ]);
+  const cal = { ...cal0, overrides: ovr };
   return c.json({ month: m, user_id: uid, entries: rows.results.map((r) => ({ ...r, data: J(r.data, {}) })), calendar: cal, night: pay.night || DEFAULT_PAY.night, evening: eveningRule(pay), code_map: pay.code_map || [] });
 });
 metroWork.put('/shifts/entry', async (c) => {
@@ -71,7 +134,9 @@ metroWork.put('/shifts/entry', async (c) => {
       if (Array.isArray(b.changed.breaks)) data.breaks = b.changed.breaks;
       data.changed = true; data.change_note = String(b.changed.note || '').slice(0, 300);
     }
-  } else if (b.kind !== 'dayoff') return c.json({ error: 'kind' }, 400);
+  } else if (b.kind === 'dayoff') {
+    if (b.absence && ABSENCE[b.absence] && b.absence !== 'dayoff') { data = { absence: b.absence, title: (b.absence === 'other' ? String(b.title || '').trim().slice(0, 80) : '') || ABSENCE[b.absence] }; }
+  } else return c.json({ error: 'kind' }, 400);
   const kind = b.kind, d = JSON.stringify(data);
   const UPSERT = `INSERT INTO shift_entries (user_id, date, kind, template_id, data, updated_at) VALUES (?,?,?,?,?,?)
     ON CONFLICT(user_id, date) DO UPDATE SET kind=excluded.kind, template_id=excluded.template_id, data=excluded.data, updated_at=excluded.updated_at
@@ -374,7 +439,10 @@ metroWorkAdmin.put('/explanations/:id', editor, async (c) => {
 metroWorkAdmin.delete('/explanations/:id', editor, async (c) => { await c.env.DB.prepare('DELETE FROM shift_explanations WHERE id=?').bind(Number(c.req.param('id'))).run(); return c.json({ ok: true }); });
 // Правила зарплаты и календарь — редактор с правом pay.view или metro.edit (история версий — settings_history)
 metroWorkAdmin.get('/pay', requirePerm('pay.view', 'metro.edit'), async (c) => c.json({ pay: { ...DEFAULT_PAY, ...(await setting(c, 'pay', DEFAULT_PAY)) }, calendar: await setting(c, 'work_calendar', WORKCAL_DEFAULT), shift_types: await setting(c, 'shift_types', {}) }));
-metroWorkAdmin.put('/pay', requirePerm('pay.view', 'metro.edit'), async (c) => { const b = await c.req.json(); if (b.pay) await saveSetting(c, 'pay', b.pay); if (b.calendar) await saveSetting(c, 'work_calendar', b.calendar); if (b.shift_types) await saveSetting(c, 'shift_types', b.shift_types); return c.json({ ok: true }); });
+metroWorkAdmin.put('/pay', requirePerm('pay.view', 'metro.edit'), async (c) => { const b = await c.req.json();
+  // праздничный календарь меняет только главный администратор (ТЗ-2, стр. 4); неизменённый календарь в запросе не мешает сохранить остальное
+  if (b.calendar && !c.get('user')?.is_owner && JSON.stringify(b.calendar) !== JSON.stringify(await setting(c, 'work_calendar', WORKCAL_DEFAULT))) return c.json({ error: 'Праздничные даты меняет только главный администратор' }, 403);
+  if (b.pay) await saveSetting(c, 'pay', b.pay); if (b.calendar && c.get('user')?.is_owner) await saveSetting(c, 'work_calendar', b.calendar); if (b.shift_types) await saveSetting(c, 'shift_types', b.shift_types); return c.json({ ok: true }); });
 // Машинисты для просмотра уполномоченными ролями
 metroWorkAdmin.get('/pay/users', requirePerm('pay.view'), async (c) => c.json({ items: (await c.env.DB.prepare("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.section='metro' AND u.active=1 ORDER BY u.full_name").all()).results }));
 // Изменения инструкций

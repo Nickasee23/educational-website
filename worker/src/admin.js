@@ -83,6 +83,7 @@ adminRoutes.put('/settings/:key', requirePerm('admin.design'), async (c) => {
   const key = c.req.param('key');
   if (!SETTING_KEYS.includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
   const value = await c.req.json();
+  if (key === 'work_calendar' && !c.get('user')?.is_owner) return c.json({ error: 'Праздничные даты меняет только главный администратор' }, 403);
   if (key === 'holidays') { const err = holidayConflicts(value); if (err) return c.json({ error: err }, 400); }
   if (key === 'images' || key === 'tiles' || key === 'metro_blocks' || key === 'holidays') await makeReferencedPublic(c.env, key === 'holidays' ? (value.themes || []).map((t) => t.images || {}) : value);
   if (MEDIA_KEYS.includes(key) || key === 'holidays') { const ids = mediaFieldIds(value); if (ids.length) await makeReferencedPublic(c.env, ids); }
@@ -105,6 +106,7 @@ adminRoutes.get('/settings/:key/history', requirePerm('admin.design'), async (c)
 });
 adminRoutes.post('/settings/:key/restore/:id', requirePerm('admin.design'), async (c) => {
   const key = c.req.param('key');
+  if (key === 'work_calendar' && !c.get('user')?.is_owner) return c.json({ error: 'Праздничные даты меняет только главный администратор' }, 403);
   if (!SETTING_KEYS.includes(key)) return c.json({ error: 'Неизвестная настройка' }, 400);
   const h = await c.env.DB.prepare('SELECT value FROM settings_history WHERE id=? AND key=?').bind(Number(c.req.param('id')), key).first();
   if (!h) return c.json({ error: 'Версия не найдена' }, 404);

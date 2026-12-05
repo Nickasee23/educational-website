@@ -13,7 +13,16 @@ export function holidaysOf(cal, year) {
   if (Array.isArray(y.holidays) && y.holidays.length) return y.holidays;
   return FIXED.map((d) => `${year}-${d}`);
 }
-export function holidaySet(cal, years) { const s = new Set(); for (const y of years) for (const d of holidaysOf(cal, y)) s.add(d); return s; }
+const NAMES = { '01-07': 'Рождество Христово', '02-23': 'День защитника Отечества', '03-08': 'Международный женский день', '05-01': 'Праздник Весны и Труда', '05-09': 'День Победы', '06-12': 'День России', '11-04': 'День народного единства' };
+export const holidayName = (d) => NAMES[d.slice(5)] || (d.slice(5, 7) === '01' && Number(d.slice(8)) <= 8 ? 'Новогодние каникулы' : 'Праздничный день');
+/** Праздничные даты: импортированный/настроенный календарь + ручные отметки главного администратора (cal.overrides {date: {on, name}}).
+ *  Снятая отметка возвращает результат источника. У множества есть names: Map(date → название). Норма и тип дня метро от этого не меняются. */
+export function holidaySet(cal, years) {
+  const s = new Set(); s.names = new Map(); s.manual = new Map();
+  for (const y of years) for (const d of holidaysOf(cal, y)) { s.add(d); s.names.set(d, holidayName(d)); }
+  for (const [d, o] of Object.entries(cal?.overrides || {})) { s.manual.set(d, o); if (o.on) { s.add(d); s.names.set(d, o.name || 'Праздничный день'); } else { s.delete(d); s.names.delete(d); } }
+  return s;
+}
 /** Как раскладывать праздничные даты по шаблонам смен: 'weekend' (по умолчанию) или 'weekday'. cfg = settings.layouts.holidays {default, by_date}.
  *  Возвращает тот же Set с методом mode(date). */
 export function withHolidayModes(set, cfg) {

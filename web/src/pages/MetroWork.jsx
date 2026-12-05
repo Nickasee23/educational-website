@@ -9,7 +9,7 @@ import { computePay, codeMatch, VARS, EVENING_RULE } from '../lib/pay-core.js';
 import { holidaySet, withHolidayModes } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
-import { baranki, barankiWord } from '../lib/sheets-core.js';
+import { baranki, barankiWord, removedByOp, ordinal } from '../lib/sheets-core.js';
 import { layoutNotice, layoutsOf } from '../lib/layouts.js';
 
 export function LayoutNotice({ settings, date }) {
@@ -72,14 +72,14 @@ export function ShiftsPage() {
         {cells.map((d, i) => {
           if (!d) return <div key={'e' + i} class="cal-e" />;
           const e = entries[d], hol = totals.hol.has(d), we = [0, 6].includes(dow(d));
-          return (<button key={d} class={`cal-d ${e ? 'k-' + e.kind : 'k-empty'} ${hol ? 'hol' : ''} ${we ? 'we' : ''} ${d === today ? 'today' : ''}`} onClick={() => setPick(d)} aria-label={`${d}: ${e ? (e.kind === 'dayoff' ? 'выходной' : e.data.code) : 'не заполнено'}`}>
+          return (<button key={d} class={`cal-d ${e ? 'k-' + e.kind : 'k-empty'} ${hol ? 'hol' : ''} ${we ? 'we' : ''} ${d === today ? 'today' : ''}`} onClick={() => setPick(d)} aria-label={`${d}: ${e ? (e.kind === 'dayoff' ? (e.data?.title || 'выходной') : e.data.code) : 'не заполнено'}${hol ? ', праздничный день' : ''}`}>
             <span class="cal-n">{Number(d.slice(8))}</span>
             {e?.kind === 'shift' && (() => { const ty = typeOf(e.data.code); return <span class="cal-code" style={{ background: ty.bg, color: ty.color }} title={ty.label}>{e.data.code}</span>; })()}{e?.kind === 'shift' && <span class="cal-t">{e.data.segments?.[0]?.start}</span>}
-            {e?.kind === 'dayoff' && <span class="cal-code off">вых</span>}{e?.data?.changed && <span class="cal-mark" title="Изменено фактически">✎</span>}
+            {e?.kind === 'dayoff' && <span class="cal-code off" title={e.data?.title || 'Выходной'}>{ABS_SHORT[e.data?.absence] || (e.data?.absence === 'other' ? String(e.data.title || 'отс').slice(0, 5) : 'вых')}</span>}{hol && <span class="cal-hol" title={totals.hol.names?.get(d) || 'Праздничный день'}>праздник</span>}{e?.data?.changed && <span class="cal-mark" title="Изменено фактически">✎</span>}
           </button>);
         })}
       </div>
-      <div class="cal-legend small muted"><span><i class="lg" style="background:#fef3c7;border-color:#d97706" /> утренняя</span><span><i class="lg" style="background:#dcfce7;border-color:#15803d" /> дневная</span><span><i class="lg" style="background:#dbeafe;border-color:#1d4ed8" /> ночная</span><span><i class="lg k-dayoff" /> выходной по графику</span><span><i class="lg k-empty" /> не заполнено</span><span><i class="lg hol" /> праздничная дата</span></div>
+      <div class="cal-legend small muted"><span><i class="lg" style="background:#fef3c7;border-color:#d97706" /> утренняя</span><span><i class="lg" style="background:#dcfce7;border-color:#15803d" /> дневная</span><span><i class="lg" style="background:#dbeafe;border-color:#1d4ed8" /> ночная</span><span><i class="lg k-dayoff" /> выходной по графику</span><span><i class="lg k-empty" /> не заполнено</span><span><i class="lg hol" /> праздничный день</span><span>отп — отпуск · учеб — учебный · б/с — без содержания · бол — больничный</span></div>
       <Card>
         <div class="row"><h3 style="margin:0" class="grow">Итог за {monthName(ym)}</h3>{totals.preliminary && <Badge tone="orange">Предварительный</Badge>}</div>
         {totals.preliminary && <p class="small muted">{tx(settings, 'shifts.prelim')}: заполнено {totals.filled} из {totals.days}. Пустая дата отличается от подтверждённого выходного.</p>}
@@ -93,9 +93,58 @@ export function ShiftsPage() {
   );
 }
 
+const ABS_SHORT = { vacation: 'отп', study: 'учеб', unpaid: 'б/с', sick: 'бол' };
+const ABS_KINDS = [['dayoff', 'Выходной'], ['vacation', 'Ежегодный отпуск'], ['study', 'Учебный отпуск / сессия'], ['unpaid', 'Отпуск без сохранения зарплаты'], ['sick', 'Больничный'], ['other', 'Другое отсутствие']];
+const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+/** Отсутствие или выходной на дату или диапазон: число дней, уже назначенные смены, замена только выбранных дат (ТЗ-2, стр. 4) */
+function AbsenceBox({ date, entry, entries, uid, onSaved }) {
+  const [type, setType] = useState(entry?.kind === 'dayoff' ? entry.data?.absence || 'dayoff' : 'dayoff'), [title, setTitle] = useState(entry?.data?.absence === 'other' ? entry.data.title || '' : ''), [to, setTo] = useState(date), [repl, setRepl] = useState({}), [busy, setBusy] = useState(false), [res, setRes] = useState(null);
+  const last = to && to >= date ? to : date;
+  const n = Math.round((Date.parse(last) - Date.parse(date)) / 864e5) + 1;
+  const dates = n > 0 && n <= 93 ? Array.from({ length: n }, (_, i) => addDays(date, i)) : [];
+  const busyD = dates.filter((d) => entries?.[d]?.kind === 'shift');
+  const prevE = entries?.[addDays(date, -1)];
+  const prevCross = prevE?.kind === 'shift' && (prevE.data?.segments || []).some((s) => toMin(s.end) != null && toMin(s.end) <= toMin(s.start));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api('/api/metro/work/shifts/range' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: { from: date, to: last, type, title, replace: Object.keys(repl).filter((k) => repl[k]) } });
+      setRes(r); toast(`Сохранено дней: ${r.saved.length}${r.same.length ? ` · без изменений: ${r.same.length}` : ''}${r.kept.length ? ` · смены оставлены: ${r.kept.length}` : ''}`); onSaved();
+    } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  return (<details class="absence-box" open={entry?.kind === 'dayoff'}><summary>Выходной или отсутствие (один день или период)</summary>
+    <div class="row wrap" style="gap:8px;align-items:flex-end">
+      <Field label="Вид"><select value={type} onChange={(e) => setType(e.target.value)}>{ABS_KINDS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+      {type === 'other' && <Field label="Название"><input value={title} maxLength={80} onInput={(e) => setTitle(e.target.value)} placeholder="Например, донорский день" /></Field>}
+      <Field label="По дату (включительно)"><input type="date" value={to} min={date} onInput={(e) => setTo(e.target.value)} /></Field>
+    </div>
+    <div class="small">{n > 93 ? <span class="warn-text">Не больше 93 дней за раз</span> : <>Дней: <b>{n}</b>{busyD.length ? ` · уже назначены смены: ${busyD.length}` : ''}</>}</div>
+    {busyD.length > 0 && <div class="small warn">Смены на этих датах останутся, если не отметить замену:{busyD.map((d) => <label key={d} class="row" style="gap:6px"><input type="checkbox" checked={!!repl[d]} onChange={(e) => setRepl({ ...repl, [d]: e.target.checked })} /> {d.slice(8)}.{d.slice(5, 7)} — {entries[d].data.code} → заменить</label>)}</div>}
+    {prevCross && <div class="small warn">Накануне ({addDays(date, -1).slice(8)}.{addDays(date, -1).slice(5, 7)}) смена {prevE.data.code} переходит через полночь на эту дату — проверьте, не пересекается ли она с отсутствием.</div>}
+    {type !== 'dayoff' && <div class="small muted">Рабочих, вечерних и сверхурочных часов отсутствие не даёт.{type === 'unpaid' ? ' Без сохранения зарплаты — без оплаты.' : type === 'vacation' || type === 'sick' || type === 'study' ? ' Фактическую сумму (отпускные, больничный) внесите в «Расчёт зарплаты» → «Прочие начисления»; уже перечисленные отпускные — в «Межрасчётные выплаты».' : ''}</div>}
+    {res && res.kept.length > 0 && <div class="small muted">Вне показанного месяца оставлены смены: {res.kept.join(', ')}</div>}
+    <Btn kind="secondary" disabled={busy || n > 93 || (type === 'other' && !title.trim())} onClick={save}>Сохранить{n > 1 ? ` (${n} дн.)` : ''}</Btn>
+  </details>);
+}
+/** Ручная отметка праздника — только главный администратор (проверка и на сервере) */
+function HolidayOwnerBox({ date, hol, onSaved }) {
+  const man = hol.manual?.get(date), [name, setName] = useState(man?.name || ''), [reason, setReason] = useState(''), [busy, setBusy] = useState(false);
+  const run = async (fn) => { setBusy(true); try { await fn(); toast('Календарь праздников обновлён'); onSaved(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  return (<details class="small"><summary>Праздник на эту дату (главный администратор)</summary>
+    {man && <div>Ручная отметка: <b>{man.on ? `праздник «${man.name}»` : 'праздник снят'}</b> · {man.by}{man.at ? `, ${man.at.slice(0, 10)}` : ''}{man.reason ? ` · основание: ${man.reason}` : ''}</div>}
+    <div class="row wrap" style="gap:6px;margin-top:4px"><input placeholder="Название праздника" value={name} onInput={(e) => setName(e.target.value)} /><input placeholder="Основание (обязательно)" value={reason} onInput={(e) => setReason(e.target.value)} style="flex:1" /></div>
+    <div class="row wrap" style="gap:6px;margin-top:4px">
+      <Btn kind="secondary" disabled={busy || !name.trim() || !reason.trim()} onClick={() => run(() => api('/api/metro/work/holidays/override', { method: 'PUT', body: { date, is_holiday: true, name, reason } }))}>Отметить праздником</Btn>
+      {hol.has(date) && !man && <Btn kind="ghost" disabled={busy || !reason.trim()} onClick={() => run(() => api('/api/metro/work/holidays/override', { method: 'PUT', body: { date, is_holiday: false, name: '', reason } }))}>Снять праздник источника</Btn>}
+      {man && <Btn kind="ghost" disabled={busy} onClick={() => run(() => api(`/api/metro/work/holidays/override/${date}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }))}>Убрать ручную отметку (вернуть источник)</Btn>}
+    </div>
+    <div class="muted">Праздник не меняет норму часов и тип графика движения метро.</div>
+  </details>);
+}
 const nextDay = (d) => new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
 const TypeChip = ({ code }) => { const t = typeOf(code); return <span class="type-chip" style={{ background: t.bg, color: t.color, borderColor: t.color }}>{t.label}</span>; };
 function DayModal({ date, entry, entries, transitions, templates, totals, uid, onClose, onSaved }) {
+  const { user } = useApp();
   const [q, setQ] = useState(''), [sel, setSel] = useState(entry?.template_id || null), [chg, setChg] = useState(entry?.data?.changed ? { segments: entry.data.segments, breaks: entry.data.breaks, note: entry.data.change_note } : null), [busy, setBusy] = useState(false);
   const qn = q.trim().toLowerCase();
   const list = templates.filter((t) => (!qn || String(t.code).toLowerCase().includes(qn) || String(t.name || '').toLowerCase().includes(qn)));
@@ -130,8 +179,11 @@ function DayModal({ date, entry, entries, transitions, templates, totals, uid, o
   const Item = ({ x }) => { const r = calcShift(date, x, totals.opts); return <button class={`list-item ${sel === x.id ? 'on' : ''}`} onClick={() => { setSel(x.id); setChg(null); }}><span class="grow"><b>{x.code}</b> <TypeChip code={x.code} /> {x.name && <span class="muted">· {x.name}</span>}<br /><span class="small muted">{r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(' + ')} · оплач. {fmtH(r.paid)} · {(x.days || []).map((d) => DAY_LABEL[d] || d).join(', ')}{x.valid_to ? ` · до ${x.valid_to}` : ''}</span></span></button>; };
   return (
     <Modal title={fmtDate(date + 'T12:00:00+05:00', { weekday: 'long', day: 'numeric', month: 'long' })} onClose={onClose} wide>
-      {totals.hol.has(date) && <Badge tone="orange">Праздничная дата · раскладка {totals.hol.mode(date) === 'weekday' ? 'рабочего' : 'выходного'} дня</Badge>}
-      <div class="row wrap" style="gap:8px;margin:6px 0"><Btn kind="secondary" disabled={busy} onClick={() => save({ kind: 'dayoff' })}>Выходной по моему графику</Btn>{entry && <Btn kind="ghost" disabled={busy} onClick={() => save({ kind: 'clear', ...(autoMorning && confirm(`Снять и утреннюю смену ${nextE.data.code}, добавленную вместе с этой ночной?`) ? { morning_action: 'remove' } : {}) })}>Очистить дату</Btn>}</div>
+      {totals.hol.has(date) && <div class="hol-day"><b>Праздничный день</b> · {totals.hol.names?.get(date) || ''}{totals.hol.manual?.get(date) ? ' (отметка главного администратора)' : ''} <span class="small muted">· раскладка смен {totals.hol.mode(date) === 'weekday' ? 'рабочего' : 'выходного'} дня</span>
+        {entry?.kind === 'shift' && (() => { const r = calcShift(date, entry.data, totals.opts); const h = r.pieces.filter((p) => p.date === date).reduce((s, p) => s + p.holiday, 0); return <div class="small">Работа в праздник: <b>{fmtHM0(h)}</b> в пределах этой даты</div>; })()}</div>}
+      {user?.is_owner && <HolidayOwnerBox date={date} hol={totals.hol} onSaved={onSaved} />}
+      <AbsenceBox date={date} entry={entry} entries={entries} uid={uid} onSaved={onSaved} />
+      <div class="row wrap" style="gap:8px;margin:6px 0">{entry && <Btn kind="ghost" disabled={busy} onClick={() => save({ kind: 'clear', ...(autoMorning && confirm(`Снять и утреннюю смену ${nextE.data.code}, добавленную вместе с этой ночной?`) ? { morning_action: 'remove' } : {}) })}>Очистить дату</Btn>}</div>
       <input type="search" placeholder="Код или название смены" value={q} onInput={(e) => setQ(e.target.value)} style="width:100%" autoFocus />
       <div class="list" style="max-height:36vh;overflow:auto;margin-top:6px">{fits.map((x) => <Item key={x.id} x={x} />)}
         {others.length > 0 && <div class="small muted" style="padding:6px">Не подходят к этой дате по дням применения или сроку:</div>}{others.map((x) => <Item key={x.id} x={x} />)}
@@ -279,6 +331,11 @@ export function ExplainPage({ id }) {
   if (r.error) return <div class="container"><Header title={tx(settings, 'expl.title')} back="/metro/explain" /><ErrorBox error={r.error} /></div>;
   const e = r.data, chk = checkOps(e.ops);
   const groups = {}; for (const o of chk.rows) if (o.group) (groups[o.group] ||= []).push(o);
+  const dt = /выход/i.test(e.variant || '') ? 'weekend' : /будн|рабоч/i.test(e.variant || '') ? 'weekday' : null;
+  const bar = baranki(sh.data?.items || [], e.code, dt), rb = removedByOp(chk.rows, bar.removed);
+  // «Подробнее о передаче ↓»: прокрутить к пояснению, раскрыть его и перевести фокус
+  const goTransfer = (id) => { const el = document.getElementById(id); if (!el) return; el.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); el.querySelector('summary')?.focus(); };
+  const tid = (x) => 'transfer-' + String(x.trip || x.route + x.time).replace(/[^\w-]/g, '_');
   return (
     <div class="container narrow">
       <Header title={`Смена ${e.code}`} back="/metro/explain" />
@@ -293,13 +350,17 @@ export function ExplainPage({ id }) {
         <div key={o.i} class={`op op-${o.type || 'other'} ${o.group ? 'in-group' : ''} ${o.unclear ? 'unclear' : ''}`}>
           <div class="op-top"><Icon name={OP_ICON[o.type] || 'info'} size={18} /><b class="op-time">{o.start}–{o.end}</b>{o.nextDay && <span class="badge badge-blue">следующий день</span>}{o.baranki > 0 && <span class="badge badge-orange">{barankiWord(o.baranki)}</span>}<span class="op-min">{o.min != null ? `${o.min} мин` : ''}</span></div>
           <div class="op-label">{o.label}</div>
+          {(o.baranki > 0 || rb.map.has(o.i)) && <div class="op-laps">{Array.from({ length: Math.max(Number(o.baranki) || 0, ...(rb.map.get(o.i) || []).map((x) => x.n)) }, (_, j) => j + 1).map((n) => { const rm = (rb.map.get(o.i) || []).filter((x) => x.n === n); return <div key={n} class={`op-lap ${rm.length ? 'removed' : ''}`}><span>{ordinal(n)} «баранка»</span>
+            {rm.map((x) => <span key={x.trip} class="lap-removed"><span class="red-mark" aria-hidden="true">✕</span> <b>Снята {ordinal(n)} «баранка» · едет явка {x.by}</b> <span class="small">рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''}</span>{x.conflict && <span class="badge badge-orange">Требует сверки</span>} <button class="link-btn" onClick={() => goTransfer(tid(x))}>Подробнее о передаче ↓</button></span>)}</div>; })}</div>}
           {(o.from || o.to || o.path_in || o.path_out) && <div class="small">{o.from || o.path_in ? `Сесть: ${o.from || '—'}${o.path_in ? `, путь ${o.path_in}` : ''}. ` : ''}{o.to || o.path_out ? `Выйти: ${o.to || '—'}${o.path_out ? `, путь ${o.path_out}` : ''}.` : ''}</div>}
           {o.note && <div class="small muted">Примечание: {o.note}</div>}
           {o.unclear && <div class="small warn-text">Поле на уточнении: {o.unclear}</div>}
           <FeedbackButton compact kind="shift_op" refId={`${e.id}:${o.i}`} version={e.updated_at} context={{ code: e.code, row: o.i + 1, label: o.label }} />
         </div>))}</div>
-      {(() => { const dt = /выход/i.test(e.variant || '') ? 'weekend' : /будн|рабоч/i.test(e.variant || '') ? 'weekday' : null; const b = baranki(sh.data?.items || [], e.code, dt); if (!b.removed.length && !b.added.length) return null; return <Card><b>Баранки по ведомости пути</b>
-        {b.removed.map((x, i) => <div key={'r' + i} class="baranka removed"><span class="badge badge-orange">Баранка снята · едет {x.by}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''}{x.baranki ? ` · ${barankiWord(x.baranki)}` : ''} <span class="small muted">({x.sheet}{x.note ? `; ${x.note}` : ''})</span></div>)}
+      {(() => { const b = bar; if (!b.removed.length && !b.added.length) return null; const nOf = (x) => [...rb.map.values()].flat().find((y) => y.trip === x.trip)?.n; return <Card><b>Баранки по ведомости пути</b>
+        {b.removed.map((x, i) => <details key={'r' + i} id={tid(x)} class="baranka removed"><summary><span class="red-mark" aria-hidden="true">✕</span> <b>{nOf(x) ? `Снята ${ordinal(nOf(x))} «баранка»` : 'Баранка снята'} · едет явка {x.by}</b> — рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''}{x.conflict ? ' · Требует сверки' : ''}</summary>
+          <div class="small">Исходная явка: {e.code} · исполнитель: явка {x.by}{x.baranki ? ` · ${barankiWord(x.baranki)}` : ''}{nOf(x) ? ` · номер «баранки»: ${[...rb.map.values()].flat().find((y) => y.trip === x.trip).n_source}` : ' · строка работы в разъяснении не найдена'}</div>
+          <div class="small muted">Основание: {x.sheet}{x.note ? `; ${x.note}` : ''}</div>{x.conflict && <div class="small warn-text">Разные ведомости называют разных исполнителей этой поездки — требует сверки.</div>}</details>)}
         {b.added.map((x, i) => <div key={'a' + i} class="baranka added"><span class="badge badge-blue">Добавлена · вместо явки {x.from}</span> рейс {x.route} в {x.time}{x.track ? `, путь ${x.track}` : ''} <span class="small muted">({x.sheet})</span></div>)}
         <p class="small muted">Метка снятия не меняет табель и оплату. Исходные интервалы разъяснения выше сохранены без изменений.</p></Card>; })()}
       {e.text && <Card><b>Пояснение владельца</b><p style="white-space:pre-line">{e.text}</p></Card>}

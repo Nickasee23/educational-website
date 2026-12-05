@@ -22,17 +22,42 @@ export function checkRows(rows = []) {
   return issues;
 }
 /** «Баранки» для явки: снятые с неё (едет другая) и добавленные ей рейсы по опубликованным ведомостям */
+export const tripId = (track, route, time) => `${String(track || '').trim()}|${String(route || '').trim()}|${String(time || '').trim().replace('.', ':')}`;
 export function baranki(sheets, code, dayType) {
   const c = normY(code), removed = [], added = [];
+  // стабильный идентификатор поездки: путь + маршрут + время; разные исполнители одной поездки в опубликованных ведомостях — «Требует сверки»
+  const who = new Map();
+  for (const s of sheets) { if (dayType && s.day_type && s.day_type !== dayType) continue; for (const r of s.rows || []) { if (!r.route || !r.time) continue; const k = r.trip || tripId(s.track, r.route, r.time); const a = normY(r.actual || r.plan); (who.get(k) || who.set(k, new Set()).get(k)).add(a); } }
   for (const s of sheets) {
     if (dayType && s.day_type && s.day_type !== dayType) continue;
     for (const r of s.rows || []) {
       const p = normY(r.plan), a = normY(r.actual);
       if (!a || a === p) continue;
-      const ref = { sheet: s.title, sheet_id: s.id, track: s.track, route: r.route, time: r.time, trip: r.trip, note: r.note, conflict: !!r.conflict, baranki: r.baranki || null };
+      const trip = r.trip || tripId(s.track, r.route, r.time);
+      const ref = { sheet: s.title, sheet_id: s.id, track: s.track, route: r.route, time: r.time, trip, note: r.note, conflict: !!r.conflict || (who.get(trip)?.size || 0) > 1, baranki: r.baranki || null, lap: Number(r.lap) || null };
       if (p === c) removed.push({ ...ref, by: a });
       if (a === c) added.push({ ...ref, from: p });
     }
   }
   return { removed, added };
+}
+
+/** «1-я», «2-я» … */
+export const ordinal = (n) => `${n}-я`;
+const toM = (t) => { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(t || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+/** Привязка снятых поездок к строкам работы/подмены разъяснения и номер «баранки» (ТЗ-2, стр. 5).
+ *  ops — строки checkOps (start/end «ЧЧ:ММ», baranki); removed — из baranki(). Номер: указанный в ведомости (lap) или по доле времени строки.
+ *  Возвращает Map(индекс строки → [{n, ...removed}]) и список снятых без подходящей строки. */
+export function removedByOp(ops, removed) {
+  const map = new Map(), loose = [];
+  for (const x of removed) {
+    const t = toM(x.time);
+    const i = t == null ? -1 : ops.findIndex((o) => { if (!o || !(o.type === 'work' || o.type === 'sub' || o.baranki > 0)) return false; let a = toM(o.start), b = toM(o.end); if (a == null || b == null) return false; if (b <= a) b += 1440; const tt = t < a ? t + 1440 : t; return tt >= a && tt <= b; });
+    if (i < 0) { loose.push(x); continue; }
+    const o = ops[i], k = Math.max(1, Number(o.baranki) || 1);
+    let a = toM(o.start), b = toM(o.end); if (b <= a) b += 1440; const tt = t < a ? t + 1440 : t;
+    const n = x.lap && x.lap <= k ? x.lap : Math.min(k, Math.floor(((tt - a) / Math.max(1, b - a)) * k) + 1);
+    const key = o.i ?? i; (map.get(key) || map.set(key, []).get(key)).push({ ...x, n, n_source: x.lap ? 'ведомость' : 'по времени строки' });
+  }
+  return { map, loose };
 }

@@ -125,6 +125,7 @@ export function PayPage() {
 
       <Card>
         <h3 style="margin-top:0">Часы за месяц</h3>
+        {Object.keys(totals.absences || {}).length > 0 && <div class="small">Отсутствия (часов не дают): {Object.values(totals.absences).map((a) => `${a.title} — ${a.n} дн.`).join(' · ')}{totals.absences.unpaid ? ' · без сохранения зарплаты не оплачивается' : ''}</div>}
         <div class="table-scroll"><table class="table"><thead><tr><th>Категория</th><th>По сменам</th><th>Ручная правка</th></tr></thead><tbody>
           {[['tabel', 'Табельные часы (Ч)'], ['night', 'Ночные 22:00–06:00'], ['evening', 'Вечерние 16:00–22:00'], ['split', 'Разделённое рабочее время'], ['holiday', 'В праздничные дни']].map(([k, t]) => <tr key={k}>
             <td>{t}</td><td>{h3(k === 'tabel' ? totals.tabel : totals.days_list.reduce((s, d) => s + d[k], 0))}</td>

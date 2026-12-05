@@ -86,3 +86,33 @@ describe('праздник через полночь (стр. 4)', () => {
     expect(r.holiday).toBe(120);
   });
 });
+
+describe('ручные праздники и отсутствия (стр. 4)', () => {
+  it('ручная отметка главного администратора добавляет и снимает праздник; без отметки — результат источника', async () => {
+    const { holidaySet } = await import('../../web/src/lib/workcal.js');
+    const s = holidaySet({ overrides: { '2027-03-03': { on: true, name: 'Тестовый' }, '2027-05-09': { on: false } } }, [2027]);
+    expect(s.has('2027-03-03')).toBe(true); expect(s.names.get('2027-03-03')).toBe('Тестовый');
+    expect(s.has('2027-05-09')).toBe(false);
+    expect(holidaySet({}, [2027]).has('2027-05-09')).toBe(true);
+  });
+  it('отсутствие не даёт часов и считается по видам', () => {
+    const t = monthTotals('2027-03', [{ date: '2027-03-01', kind: 'dayoff', data: { absence: 'vacation', title: 'Ежегодный отпуск' } }, { date: '2027-03-02', kind: 'dayoff', data: { absence: 'vacation', title: 'Ежегодный отпуск' } }], { night: NIGHT, evening: EVENING_RULE, holidays: new Set() });
+    expect(t.tabel).toBe(0); expect(t.evening).toBe(0); expect(t.absences.vacation.n).toBe(2);
+  });
+});
+
+describe('снятая «баранка» (стр. 5)', () => {
+  it('две баранки в строке работы: снята вторая → номер 2; номер из ведомости важнее; конфликт исполнителей — «Требует сверки»', async () => {
+    const { baranki, removedByOp } = await import('../../web/src/lib/sheets-core.js');
+    const ops = [{ i: 0, type: 'pz', start: '08:00', end: '08:10' }, { i: 1, type: 'work', start: '08:10', end: '09:50', baranki: 2 }];
+    const sheets = [{ id: 1, title: 'Чкаловская I', track: 'I', day_type: 'weekday', rows: [{ route: '5', time: '9:20', plan: '2.06', actual: '2.02' }] },
+      { id: 2, title: 'Чкаловская I (копия)', track: 'I', day_type: 'weekday', rows: [{ route: '5', time: '9:20', plan: '2.06', actual: '2.03' }] }];
+    const b = baranki(sheets, '2.06', 'weekday');
+    expect(b.removed.length).toBe(2); expect(b.removed[0].conflict).toBe(true);
+    const r = removedByOp(ops, [b.removed[0]]);
+    expect(r.map.get(1)[0].n).toBe(2);
+    const r2 = removedByOp(ops, [{ ...b.removed[0], lap: 1 }]);
+    expect(r2.map.get(1)[0].n).toBe(1);
+    expect(removedByOp(ops, [{ ...b.removed[0], time: '12:00' }]).loose.length).toBe(1);
+  });
+});
