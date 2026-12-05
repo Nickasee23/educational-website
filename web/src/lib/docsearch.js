@@ -201,18 +201,18 @@ export const DEFAULT_INSTR_SYN = [
 ];
 const LAT2CYR = { a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', k: 'к', m: 'м', o: 'о', p: 'р', t: 'т', x: 'х', y: 'у' };
 const CYR2LAT = { а: 'a', в: 'b', с: 'c', е: 'e', н: 'h', к: 'k', м: 'm', о: 'o', р: 'p', т: 't', х: 'x', у: 'y' };
-/** Коды аппаратов («А21», «A-21», «а 21», «ВА21-29»): латиница-двойник → кириллица, без пробела между буквами и цифрами */
+/** Коды аппаратов («А21», «A-21», «а 21», «SF-6»): буквы-двойники латиницы → кириллица (если все буквы — двойники), без пробела и дефиса перед цифрами */
+const toCyr = (l) => ([...l].every((ch) => LAT2CYR[ch] || /[а-я]/.test(ch)) ? l.replace(/[a-z]/g, (ch) => LAT2CYR[ch]) : l);
 export function normCodes(t) {
-  return String(t).replace(/(^|\s)([a-zа-я]{1,4})\s*-?\s*(\d{1,3})(?=\s|$)/g, (m, s0, l, d) => s0 + l.replace(/[a-z]/g, (ch) => LAT2CYR[ch] || ch) + d)
-    .replace(/(^|\s)([a-zа-я]{1,4})-(\d{1,3})(?=\s|$)/g, (m, s0, l, d) => s0 + l + d)
-    .replace(/(^|\s)([a-z]{1,4})(\d{1,3})(?=\s|$)/g, (m, s0, l, d) => s0 + l.replace(/[a-z]/g, (ch) => LAT2CYR[ch] || ch) + d);
+  return String(t).replace(/(^|\s)([a-zа-я]{1,4})\s*-?\s*(\d{1,3})(?=\s|$)/g, (m, s0, l, d) => s0 + toCyr(l) + d);
 }
-const CODE_RE = /^([а-я]{1,4})(\d{1,3})$/;
-/** Написания кода в тексте лекций: «а21», «а-21», латиницей «a21», «a-21» */
+const CODE_RE = /^([a-zа-я]{1,4})(\d{1,3})$/;
+/** Написания кода в тексте: «а21», «а-21», двойником латиницей «a21», «a-21»; «sf6», «sf-6» */
 export function codeVariants(w) {
   const m = CODE_RE.exec(w); if (!m) return [w];
-  const [, l, d] = m, lat = [...l].every((ch) => CYR2LAT[ch]) ? [...l].map((ch) => CYR2LAT[ch]).join('') : null;
-  return [l + d, l + '-' + d, ...(lat ? [lat + d, lat + '-' + d] : [])];
+  const [, l, d] = m;
+  const other = /[а-я]/.test(l) ? ([...l].every((ch) => CYR2LAT[ch]) ? [...l].map((ch) => CYR2LAT[ch]).join('') : null) : toCyr(l) !== l ? toCyr(l) : null;
+  return [l + d, l + '-' + d, ...(other ? [other + d, other + '-' + d] : [])];
 }
 // общие слова, которые при наличии кода аппарата не обязательны («выбивает автомат А21» — в тексте просто «А-21 отключился»)
 const GENERIC_WITH_CODE = new Set(['автомат', 'автоматическ', 'выключател', 'аппарат', 'защит', 'кнопк', 'реле', 'провод']);

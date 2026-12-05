@@ -8,6 +8,8 @@ describe('поиск: коды аппаратов и жаргон', () => {
     expect(normCodes('а 21 выбило')).toBe('а21 выбило');
     expect(normCodes('а-21')).toBe('а21');
     expect(codeVariants('а21')).toEqual(['а21', 'а-21', 'a21', 'a-21']);
+    expect(normCodes('выбивает SF-6'.toLowerCase())).toBe('выбивает sf6');
+    expect(codeVariants('sf6')).toEqual(['sf6', 'sf-6']);
   });
   it('«выбивает автомат А21» находит «А-21 отключился», а не «А-210»', () => {
     for (const q of ['выбивает автомат А21', 'выбивает автомат A21', 'выбило а-21']) {
