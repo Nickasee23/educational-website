@@ -112,7 +112,10 @@ export const EVENING_RULE = { start: '16:00', end: '22:00', pct: 20, k: 1.12, ty
 /** Правило вечерних из настройки; пустое значение (старые сохранения с evening: null) → единое правило */
 export const eveningRule = (pay) => (pay && pay.evening && pay.evening.start ? pay.evening : EVENING_RULE);
 /** Правила по умолчанию: подтверждённые нормы ТК РФ отдельно от ожидающих локальных документов */
+/** Куда входит надбавка «Старший машинист 5 %» — по умолчанию никуда; включается в настройках правил зарплаты */
+export const SENIOR_IN_DEFAULT = { bonus: false, district: false, advance: false };
 export const DEFAULT_PAY = {
+  senior_in: SENIOR_IN_DEFAULT,
   night: { start: '22:00', end: '06:00', pct: 20, source: 'ТК РФ ст. 96, 154; постановление Правительства РФ № 436 от 04.04.2025 (не менее 20 % часовой ставки за каждый ночной час)' },
   // ТЗ-2, стр. 3: вид 90 = С × часы на линии 16:00–22:00 × 20 % × 1,12; 22:00 уже ночь. Одно правило для месяца, смены и расшифровки.
   evening: EVENING_RULE,

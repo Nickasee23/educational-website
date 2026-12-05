@@ -50,13 +50,31 @@ describe('старший машинист · 5 % (стр. 2)', () => {
     expect(senior(r).hours).toBe(6);
     expect(senior(r).amount).toBe(90); // 300 × 6 × 5 %
   });
-  it('в аванс и базу премии не входит; в базу РК входит', () => {
+  it('по умолчанию надбавка не входит никуда: ни в премию, ни в РК, ни в аванс; тумблеры включают каждую базу отдельно', () => {
     const inp = { ...BASE, month: '2027-01', days: days([['2027-01-10', 160]]), profile: prof };
     const r = computeMonth(inp), r0 = computeMonth({ ...inp, profile: {} });
-    expect(r.bonus.base).toBe(r0.bonus.base);
-    expect(Math.round((r.district.base - r0.district.base) * 100) / 100).toBe(2400);
-    const a = computeAdvance(inp);
-    expect(a.lines?.some?.((l) => l.code === 'senior') || false).toBe(false);
+    expect(r.bonus.base).toBe(r0.bonus.base); expect(r.district.base).toBe(r0.district.base);
+    expect(computeAdvance(inp).lines.some((l) => l.code === 'senior')).toBe(false);
+    const rb = computeMonth({ ...inp, senior_in: { bonus: true } });
+    expect(Math.round((rb.bonus.base - r0.bonus.base) * 100) / 100).toBe(2400); expect(Math.round((rb.district.base - r0.district.base) * 100) / 100).toBe(960); // РК берётся и с премии (40 % от 2 400)
+    const rd = computeMonth({ ...inp, senior_in: { district: true } });
+    expect(Math.round((rd.district.base - r0.district.base) * 100) / 100).toBe(2400); expect(rd.bonus.base).toBe(r0.bonus.base);
+    expect(computeAdvance({ ...inp, senior_in: { advance: true } }).lines.some((l) => l.code === 'senior')).toBe(true);
+  });
+});
+
+describe('НДФЛ нарастающим итогом', () => {
+  const SEP = { month: '2026-09', tariff: 60501, quarterNorm: 511, monthNorm: 176 };
+  it('налог = округление(доход года × 13 %) − удержано ранее; сумма совпадает с расчётом по месяцу, если прошлые месяцы округлены так же', () => {
+    const d = days([['2026-09-10', 100]]);
+    const m = computeMonth({ ...SEP, days: d }), y = computeMonth({ ...SEP, days: d, ytd: { income_prev: 400004, ndfl_prev: 52001 } });
+    expect(y.withholding.ndfl_method).toBe('ytd');
+    expect(y.withholding.ndfl).toBe(Math.round((400004 + m.accrued) * 0.13) - 52001);
+    expect(Math.abs(y.withholding.ndfl - m.withholding.ndfl)).toBeLessThanOrEqual(1);
+  });
+  it('январь — с нуля; без данных прошлых месяцев — расчёт по месяцу', () => {
+    expect(computeMonth({ ...SEP, month: '2027-01', days: days([['2027-01-10', 100]]) }).withholding.ndfl_method).toBe('ytd');
+    expect(computeMonth({ ...SEP, days: days([['2026-09-10', 100]]) }).withholding.ndfl_method).toBe('month');
   });
 });
 
@@ -114,5 +132,18 @@ describe('снятая «баранка» (стр. 5)', () => {
     const r2 = removedByOp(ops, [{ ...b.removed[0], lap: 1 }]);
     expect(r2.map.get(1)[0].n).toBe(1);
     expect(removedByOp(ops, [{ ...b.removed[0], time: '12:00' }]).loose.length).toBe(1);
+  });
+});
+
+describe('сверка с листком: построчная разница и подсказки', () => {
+  it('разница 1 ₽ по НДФЛ → подсказка про округление/нарастающий итог; множитель 1,12; нет расхождений — пусто', async () => {
+    const { slipDiff } = await import('../../web/src/lib/payroll.js');
+    const R = computeMonth({ ...BASE, month: '2026-09', days: days([['2026-09-10', 100]]) });
+    expect(slipDiff(R, {}).diffs.length).toBe(0);
+    const s1 = slipDiff(R, { ndfl: R.withholding.ndfl_calc - 1 });
+    expect(s1.diffs[0].code).toBe('ndfl'); expect(s1.hints[0]).toMatch(/1 ₽/);
+    const s2 = slipDiff(R, { q_26: 100 }); expect(s2.diffs.length).toBe(1); expect(s2.hints[0]).toMatch(/нет, а в листке есть/);
+    const l7 = R.lines.find((l) => l.code === '7');
+    const s3 = slipDiff(R, { q_7: Math.round(l7.amount * 1.12 * 100) / 100 }); expect(s3.hints[0]).toMatch(/1,12/);
   });
 });

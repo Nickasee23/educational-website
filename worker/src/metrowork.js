@@ -99,6 +99,38 @@ metroWork.put('/shifts/range', async (c) => {
   if (st.length) await c.env.DB.batch(st);
   return c.json({ ok: true, ...res });
 });
+// Подсказка по расхождению расчётного листка: детерминированная разница считается на клиенте, ИИ — только пояснение.
+// ИИ вызывается лишь при расхождении, результат кэшируется по содержимому (без имён и личных данных), в журнал ничего не пишется.
+const HINT_DAILY_LIMIT = 30;
+metroWork.post('/pay/hint', async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const diffs = (Array.isArray(b.diffs) ? b.diffs : []).slice(0, 12).map((x) => ({ code: String(x.code || '').slice(0, 12).replace(/[^0-9a-zA-Z./_]/g, ''), site: Number(x.site), slip: Number(x.slip), hours: x.hours == null ? null : Number(x.hours) }))
+    .filter((x) => x.code && Number.isFinite(x.site) && Number.isFinite(x.slip) && Math.abs(x.site - x.slip) >= 0.01);
+  if (!diffs.length) return c.json({ text: null, ai: false });
+  const flags = { overtime_auto: !!b.flags?.overtime_auto, ytd: !!b.flags?.ytd, senior: !!b.flags?.senior, hours_manual: !!b.flags?.hours_manual, bonus_ot: !!b.flags?.bonus_ot };
+  const payload = JSON.stringify({ diffs, flags });
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload)))].slice(0, 10).map((x) => x.toString(16).padStart(2, '0')).join('');
+  const key = `payhint:v1:${hash}`;
+  if (!c.env.AI) return c.json({ text: null, ai: false });
+  const day = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  let fromCache = true;
+  let text = null;
+  try { text = await cached(c, key, async () => {
+    fromCache = false;
+    const u = c.get('user').id;
+    const used = await c.env.DB.prepare('INSERT INTO ai_hint_usage (user_id, day, n) VALUES (?,?,1) ON CONFLICT(user_id, day) DO UPDATE SET n=n+1 RETURNING n').bind(u, day).first();
+    if (used && used.n > HINT_DAILY_LIMIT) throw new Error('limit');
+    {
+      const r = await c.env.AI.run(c.env.AI_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [
+        { role: 'system', content: 'Ты помощник по проверке расчётного листка машиниста метро. Правила: оклад по часовой ставке С = тариф×3/норма квартала; вид 7 = С×часы; ночные 35%×1,12; вечерние 20%×1,12; праздничные ×1,12; класс и выслуга × 1,12; вредность 12% без 1,12; премия 40% (база: вид 7, ночные, вечерние, разрывные, класс, вредность); районный коэффициент 15% от начислений; НДФЛ 13% нарастающим итогом с округлением до рубля; профвзнос 1%. Тебе дают расхождения «сайт» и «листок» по кодам. Назови 1–3 наиболее вероятные причины простыми словами, начни с самой вероятной. Не выдумывай чисел. До 90 слов, по-русски, без вступлений.' },
+        { role: 'user', content: payload }], max_tokens: 280 });
+      const t = String(r.response ?? r.result?.response ?? '').trim().slice(0, 900);
+      if (!t) throw new Error('empty'); // пустой ответ и сбои в кэш не попадают
+      return t;
+    }
+  }, { ttl: 7 * 86400 }); } catch { text = null; }
+  return c.json({ text, ai: !!text, cached: fromCache });
+});
 metroWork.get('/shifts/month', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const m = c.req.query('m'); if (!ymOk(m)) return c.json({ error: 'Месяц в формате ГГГГ-ММ' }, 400);

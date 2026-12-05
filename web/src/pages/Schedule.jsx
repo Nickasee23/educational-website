@@ -180,6 +180,8 @@ export function AdminSchedule() {
         {v.report.coverage && <ul>{Object.entries(v.report.coverage).map(([k, t]) => <li key={k}><b>{DAY_TYPES[k] || k}:</b> {t}</li>)}</ul>}
         {(v.report.notes || []).map((n) => <div key={n}>{n}</div>)}</details>}
     </Card>)}
+    <Card><h3>Электродепо Калиновское</h3><p class="small muted">Сколько поездов стоит в депо на начало дня. Используется на экране «Поезда на линии».</p>
+      <DepotCfg value={r.data.config?.depot_start ?? 11} onSaved={r.reload} /></Card>
     <Card><h3>Тип дня движения на дату</h3><p class="small muted">Подтверждённое назначение важнее правила «пн–пт будни, сб–вс выходные». Зарплатный праздник тип графика не меняет.</p>
       <div class="row wrap" style="gap:8px;align-items:flex-end"><Field label="Дата"><input type="date" value={dt.date} onInput={(e) => setDt({ ...dt, date: e.target.value })} /></Field>
         <Field label="Тип"><select value={dt.day_type} onChange={(e) => setDt({ ...dt, day_type: e.target.value })}><option value="weekday">Будни</option><option value="weekend">Выходные</option><option value="">Снять назначение</option></select></Field>
@@ -187,4 +189,10 @@ export function AdminSchedule() {
         <Btn disabled={!dt.date} onClick={() => act(() => api('/api/metro/admin/schedule/day-type', { method: 'PUT', body: dt }), 'Сохранено')}>Сохранить</Btn></div>
       <ul class="small">{r.data.day_types.map((x) => <li key={x.date}>{x.date}: {DAY_TYPES[x.day_type]}{x.note ? ` — ${x.note}` : ''}</li>)}</ul></Card>
   </div>);
+}
+
+function DepotCfg({ value, onSaved }) {
+  const [n, setN] = useState(String(value));
+  return (<div class="row wrap" style="gap:8px;align-items:flex-end"><Field label="Поездов в депо на начало дня"><input type="number" min="0" max="200" value={n} onInput={(e) => setN(e.target.value)} style="width:90px" /></Field>
+    <Btn onClick={async () => { try { await api('/api/metro/admin/schedule/config', { method: 'PUT', body: { depot_start: Number(n) } }); toast('Сохранено'); onSaved(); } catch (e) { toast(e.message, 'err'); } }}>Сохранить</Btn></div>);
 }

@@ -7,8 +7,8 @@ import { useApp } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Badge, toast, useAsync, Icon } from '../ui.jsx';
 import { monthTotals, fmtH, fmtTabel, fmtHM0, clock } from '../lib/shifts-core.js';
 import { holidaySet } from '../lib/workcal.js';
-import { EVENING_RULE } from '../lib/pay-core.js';
-import { computeMonth, computeAdvance, fmtRub, quarterOf, hourlyRate, seniorityOn, classOn, PAY_DEFAULTS, SENIORITY_SCALE } from '../lib/payroll.js';
+import { EVENING_RULE, SENIOR_IN_DEFAULT } from '../lib/pay-core.js';
+import { slipDiff, computeMonth, computeAdvance, fmtRub, quarterOf, hourlyRate, seniorityOn, classOn, PAY_DEFAULTS, SENIORITY_SCALE } from '../lib/payroll.js';
 
 const ekbToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
 const shiftMonth = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7); };
@@ -66,10 +66,19 @@ export function PayPage() {
   const input = {
     month: ym, tariff, quarterNorm, monthNorm, days: totals.days_list, parts: totals.tabelParts, override: ov, profile: P,
     confirmed: { overtime_hours: num(S.ot_hours), overtime: [num(S.ot1), num(S.ot2)].filter((x) => x), seniority: num(S.seniority), bonus_adjust: num(S.bonus_adjust), bonus_adjust_note: S.bonus_adjust_note, ndfl: num(S.ndfl), extra: (S.extra || []).map((x) => ({ ...x, amount: num(x.amount) })) },
-    overtime_auto: otAuto, bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
+    senior_in: { ...SENIOR_IN_DEFAULT, ...(p.data.rules?.senior_in || {}) }, ytd: S.ytd_income_prev != null && S.ytd_income_prev !== '' ? { income_prev: num(S.ytd_income_prev), ndfl_prev: num(S.ytd_ndfl_prev) } : null, overtime_auto: otAuto, bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
   };
   const R = computeMonth(input), A = quarterNorm ? computeAdvance(input) : null;
   const sen = seniorityOn(P, ym + '-15'), cls = classOn(P, ym + '-15');
+  const SD = slipDiff(R, S), flags = { overtime_auto: R.lines.some((l) => l.auto), ytd: R.withholding?.ndfl_method === 'ytd', senior: R.lines.some((l) => l.code === 'senior'), hours_manual: Object.values(ov).some((x) => x != null), bonus_ot: !!S.bonus_ot };
+  const [hint, setHint] = useState(null);
+  // ИИ-пояснение: только при расхождении, с задержкой после ввода; результат кэшируется на сервере
+  useEffect(() => {
+    setHint(null);
+    if (!SD.diffs.length) return undefined;
+    const t = setTimeout(() => { api('/api/metro/work/pay/hint', { method: 'POST', body: { month: ym, diffs: SD.diffs.map(({ code, site, slip, hours }) => ({ code, site, slip, hours })), flags } }).then((r) => setHint(r?.text || null)).catch(() => {}); }, 1500);
+    return () => clearTimeout(t);
+  }, [SD.key, ym]);
   const save = async (kind) => {
     try {
       if (kind === 'slip') await api('/api/metro/work/pay/slip' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: { month: ym, lines: S } });
@@ -174,10 +183,17 @@ export function PayPage() {
         </details>
       </Card>}
 
+      {SD.diffs.length > 0 && <Card class="slip-diff"><b>Расхождение с расчётным листком</b>
+        <table class="table small"><thead><tr><th>Строка</th><th>Сайт</th><th>Листок</th><th>Разница</th></tr></thead><tbody>{SD.diffs.map((x) => <tr key={x.code}><td>{x.code} · {x.title}</td><td>{fmtRub(x.site)}</td><td>{fmtRub(x.slip)}</td><td class="warn-text">{x.diff > 0 ? '+' : ''}{fmtRub(x.diff)}</td></tr>)}</tbody></table>
+        {SD.hints.length > 0 && <ul class="small">{SD.hints.map((h) => <li key={h}>{h}</li>)}</ul>}
+        {hint && <div class="small ai-hint"><b>Подсказка ИИ:</b> {hint}<div class="muted">Предположение, а не вывод — проверьте по листку.</div></div>}</Card>}
       {!R.error && <Card>
         <h3 style="margin-top:0">Удержания и к выплате</h3>
         <div class="table-scroll"><table class="table"><tbody>
           <tr><td>НДФЛ 13 %{R.withholding.ndfl_actual ? ' (фактически удержанный)' : ' (расчётно, до рубля)'}</td><td>{fmtRub(R.withholding.ndfl)}</td><td><NumIn value={S.ndfl} label="НДФЛ по квитку" ph="Фактический НДФЛ" onInput={(v) => setS('ndfl', v)} /></td></tr>
+          <tr class="small"><td colSpan={3}><details open={S.ytd_income_prev != null && S.ytd_income_prev !== ''}><summary>НДФЛ нарастающим итогом с начала года{R.withholding.ndfl_method === 'ytd' ? ` · налог с дохода за год ${fmtRub(R.withholding.income_ytd)}` : ' · для расчёта введите данные прошлых месяцев (в январе — не нужно)'}</summary>
+            <div class="row wrap" style="gap:8px;align-items:flex-end"><Field label="Доход с начала года до этого месяца, ₽" hint="По расчётному листку: «налогооблагаемый доход нарастающим»"><NumIn value={S.ytd_income_prev} label="Доход прошлых месяцев" onInput={(v) => setS('ytd_income_prev', v)} /></Field>
+            <Field label="НДФЛ, удержанный за прошлые месяцы, ₽" hint="Пусто — налог, округлённый с этого дохода"><NumIn value={S.ytd_ndfl_prev} label="НДФЛ прошлых месяцев" onInput={(v) => setS('ytd_ndfl_prev', v)} /></Field></div></details></td></tr>
           <tr><td>Профсоюзный взнос 1 % <span class="small muted">(база {fmtRub(R.withholding.union_base)})</span></td><td>{fmtRub(R.withholding.union)}</td><td /></tr>
           <tr><td>Аванс выплачен</td><td>{fmtRub(R.paid.advance)}</td><td><NumIn value={S.advance} label="Аванс" onInput={(v) => setS('advance', v)} /></td></tr>
           <tr><td>Межрасчётные выплаты</td><td>{fmtRub(R.paid.interim)}</td><td /></tr>
