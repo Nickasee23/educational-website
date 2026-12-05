@@ -9,7 +9,7 @@ export function AdminPasswordRequests() {
   const r = useAsync(() => (user.is_owner ? api('/api/admin/password-requests') : Promise.resolve(null)), []);
   const [dlg, setDlg] = useState(null);   // { req, password }
   const [shown, setShown] = useState(null);
-  if (!user.is_owner) return <div class="container"><Header title="Запросы на сброс пароля" back="/admin" /><Card>Эта страница доступна только главному администратору.</Card></div>;
+  if (!user.is_owner) return <div class="container"><Header title="Запросы на восстановление" back="/admin" /><Card>Эта страница доступна только главному администратору.</Card></div>;
   const open = async (req) => {
     try { const g = await api('/api/admin/password-requests/generate', { method: 'POST' }); setDlg({ req, password: g.password }); } catch (e) { toast(e.message, 'err'); }
   };
@@ -21,30 +21,34 @@ export function AdminPasswordRequests() {
     } catch (e) { toast(e.message, 'err'); }
   };
   const dismiss = async (req) => {
-    if (!confirm(`Отклонить запрос от «${req.full_name}»? Пароль не изменится.`)) return;
+    if (!confirm(`Закрыть заявку «${req.identifier}» без восстановления? Пароль не изменится.`)) return;
     try { await api(`/api/admin/password-requests/${req.id}/dismiss`, { method: 'POST' }); toast('Запрос отклонён'); r.reload(); } catch (e) { toast(e.message, 'err'); }
   };
   const copy = (t) => { navigator.clipboard?.writeText(t); toast('Скопировано'); };
   return (
     <div class="container">
-      <Header title="Запросы на сброс пароля" back="/admin" />
-      <p class="muted small">Сюда попадают запросы тех, кто нажал «Забыли пароль?». Прежде чем задать пароль, убедитесь, что просит именно этот человек. Пароль передайте лично: письма не отправляются.</p>
+      <Header title="Запросы на восстановление" back="/admin" />
+      <p class="muted small">Сюда попадают заявки со страницы входа («Забыли пароль?»): что ввёл человек (логин или телефон), время и совпавшая учётная запись. Сама заявка пароль не меняет. Проверьте личность, затем «Восстановить доступ» (временный пароль, передать лично) или «Закрыть».</p>
       {r.loading && !r.data ? <Loading /> : <ErrorBox error={r.error} />}
       {r.data && !r.data.open.length && <Card>Открытых запросов нет.</Card>}
       {r.data?.open.map((q) => (
         <Card key={q.id}>
           <div class="row wrap" style="align-items:center;gap:8px">
-            <div class="grow"><b>{q.full_name}</b> <span class="muted">· логин {q.login}{q.phone ? ` · ${q.phone}` : ''}</span><div class="small muted">Запрос: {fmtDate(q.created_at)}</div></div>
-            <Btn onClick={() => open(q)}>Задать временный пароль</Btn>
-            <Btn kind="ghost" onClick={() => dismiss(q)}>Отклонить</Btn>
+            <div class="grow">
+              <div><span class="muted small">{q.kind === 'phone' ? 'Телефон' : 'Логин'}:</span> <b class="mono">{q.identifier}</b> <Badge tone="orange">открыта</Badge></div>
+              <div class="small">{q.full_name ? <>Учётная запись: <b>{q.full_name}</b> · логин {q.login}{q.is_owner ? ' · главный администратор (пароль меняется через seed)' : ''}{q.active === 0 ? ' · отключена' : ''}</> : <span class="muted">Совпадающая учётная запись не найдена</span>}</div>
+              <div class="small muted">Заявка № {q.id} · {fmtDate(q.created_at)}</div>
+            </div>
+            {q.user_id && !q.is_owner && <Btn onClick={() => open(q)}>Восстановить доступ</Btn>}
+            <Btn kind="ghost" onClick={() => dismiss(q)}>Закрыть</Btn>
           </div>
         </Card>
       ))}
       {r.data?.recent.length > 0 && <><h3>Недавно обработанные</h3>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Кто</th><th>Логин</th><th>Итог</th><th>Когда</th></tr></thead>
-          <tbody>{r.data.recent.map((q) => <tr key={q.id}><td>{q.full_name}</td><td>{q.login}</td><td>{q.status === 'done' ? <Badge tone="green">пароль выдан</Badge> : <Badge>отклонён</Badge>}</td><td class="small">{fmtDate(q.resolved_at)}</td></tr>)}</tbody></table></div></>}
+        <div class="table-wrap"><table class="table"><thead><tr><th>Введено</th><th>Учётная запись</th><th>Итог</th><th>Подана</th><th>Закрыта</th></tr></thead>
+          <tbody>{r.data.recent.map((q) => <tr key={q.id}><td class="mono">{q.identifier}</td><td>{q.full_name || '—'}</td><td>{q.status === 'done' ? <Badge tone="green">доступ восстановлен</Badge> : <Badge>закрыта</Badge>}</td><td class="small">{fmtDate(q.created_at)}</td><td class="small">{fmtDate(q.resolved_at)}</td></tr>)}</tbody></table></div></>}
       {dlg && (
-        <Modal title={`Временный пароль для «${dlg.req.full_name}»`} onClose={() => setDlg(null)}>
+        <Modal title={`Восстановление доступа: «${dlg.req.full_name}»`} onClose={() => setDlg(null)}>
           <Field label="Временный пароль" hint="Не короче 10 символов, буквы и цифры. Можно оставить предложенный или ввести свой.">
             <input class="mono" value={dlg.password} onInput={(e) => setDlg({ ...dlg, password: e.target.value })} />
           </Field>

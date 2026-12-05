@@ -1,0 +1,181 @@
+// «Расчёт зарплаты» по ТЗ «Личный кабинет» (стр. 10–15): часовая ставка квартала по официальной норме, табельные часы,
+// доплаты по датам, премия 40 % (галочка сверхурочных), выслуга, районный коэффициент, аванс, удержания и остаток.
+// Чистый расчёт — lib/payroll.js (покрыт тестами с контрольными цифрами ТЗ).
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { useApp } from '../app.jsx';
+import { Header, Card, Btn, Field, Loading, ErrorBox, Badge, toast, useAsync, Icon } from '../ui.jsx';
+import { monthTotals, fmtH, fmtTabel } from '../lib/shifts-core.js';
+import { holidaySet } from '../lib/workcal.js';
+import { computeMonth, computeAdvance, fmtRub, quarterOf, hourlyRate, seniorityOn, classOn, PAY_DEFAULTS, SENIORITY_SCALE } from '../lib/payroll.js';
+
+const ekbToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
+const shiftMonth = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7); };
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const monthName = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
+const h3 = (x) => (x == null ? '—' : String(Math.round(x * 1000) / 1000).replace('.', ','));
+const EVENING = { start: '16:00', end: '22:00' }; // стр. 12: вечерние часы 16:00–22:00
+const tariffOn = (P, ym) => { const h = (P.tariff_history || []).filter((x) => x.from && x.from <= ym + '-31').sort((a, b) => (a.from < b.from ? 1 : -1))[0]; return Number(h?.tariff) || Number(P.tariff) || PAY_DEFAULTS.tariff; };
+
+function UserPick({ uid, setUid }) {
+  const r = useAsync(() => api('/api/metro/admin/work/pay/users').catch(() => ({ items: [] })), []);
+  if (!r.data?.items?.length) return null;
+  return <select value={uid || ''} onChange={(e) => setUid(Number(e.target.value) || null)} aria-label="Машинист"><option value="">Мои данные</option>{r.data.items.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>;
+}
+const NumIn = ({ value, onInput, label, step = '0.01', ph = 'Не введено' }) => <input type="text" inputMode="decimal" value={value ?? ''} placeholder={ph} aria-label={label} onInput={(e) => onInput(e.target.value === '' ? null : e.target.value)} style="width:100%" />;
+
+export function PayPage() {
+  const { settings, query } = useApp();
+  const [ym, setYm] = useState(query.m || ekbToday().slice(0, 7)), [uid, setUid] = useState(null);
+  const [prof, setProf] = useState(null), [slip, setSlip] = useState(null), [edit, setEdit] = useState(false), [open, setOpen] = useState(null);
+  const year = Number(ym.slice(0, 4)), q = uid ? `&user_id=${uid}` : '';
+  const m = useAsync(() => api(`/api/metro/work/shifts/month?m=${ym}${q}`), [ym, uid]);
+  const p = useAsync(() => api(`/api/metro/work/pay/month?m=${ym}${q}`), [ym, uid]);
+  const cal = useAsync(() => api(`/api/metro/work/calendar/${year}`), [year]);
+  useEffect(() => { setSlip(null); setProf(null); }, [ym, uid]);
+  const totals = useMemo(() => {
+    if (!m.data) return null;
+    const hol = holidaySet(m.data.calendar, [year - 1, year, year + 1]);
+    return monthTotals(ym, m.data.entries, { night: { start: '22:00', end: '06:00' }, evening: EVENING, holidays: hol, splitWork: (d) => (d.split_work != null ? !!Number(d.split_work) : d.category === 'split') });
+  }, [m.data, ym]);
+  const err = m.error || p.error;
+  if (err) return <div class="container"><Header title="Расчёт зарплаты" back="/metro" /><ErrorBox error={err} /></div>;
+  if (!totals || !p.data || !cal.data) return <Loading />;
+  const P = prof ?? p.data.profile ?? {}, S = slip ?? p.data.slip ?? {};
+  const setS = (k, v) => setSlip({ ...S, [k]: v });
+  const C = cal.data, mi = Number(ym.slice(5)) - 1;
+  const quarterNorm = C.quarters ? C.quarters[Math.ceil((mi + 1) / 3) - 1] : null, monthNorm = C.months ? C.months[mi].norm : null;
+  const tariff = tariffOn(P, ym);
+  const ov = { tabel: num(S.h_tabel), night: num(S.h_night), evening: num(S.h_evening), split: num(S.h_split), holiday: num(S.h_holiday) };
+  const input = {
+    month: ym, tariff, quarterNorm, monthNorm, days: totals.days_list, override: ov, profile: P,
+    confirmed: { overtime_hours: num(S.ot_hours), overtime: [num(S.ot1), num(S.ot2)].filter((x) => x), seniority: num(S.seniority), bonus_adjust: num(S.bonus_adjust), bonus_adjust_note: S.bonus_adjust_note, ndfl: num(S.ndfl), extra: (S.extra || []).map((x) => ({ ...x, amount: num(x.amount) })) },
+    bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
+  };
+  const R = computeMonth(input), A = quarterNorm ? computeAdvance(input) : null;
+  const sen = seniorityOn(P, ym + '-15'), cls = classOn(P, ym + '-15');
+  const save = async (kind) => {
+    try {
+      if (kind === 'slip') await api('/api/metro/work/pay/slip' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: { month: ym, lines: S } });
+      else await api('/api/metro/work/pay/profile' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: P });
+      toast('Сохранено'); kind === 'slip' ? setSlip(null) : (setProf(null), setEdit(false)); p.reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const QK = (code) => 'q_' + code.replace(/[^0-9a-z]/gi, '_');
+  const hoursFor = { '7': 'tabel', '26': 'night', '90': 'evening', '161/162': 'split', '13': 'holiday' };
+  const detailDays = (code) => { const k = hoursFor[code] || 'tabel'; return totals.days_list.filter((d) => d[k] > 0); };
+  return (
+    <div class="container wide pay-page">
+      <Header title={'Расчёт зарплаты'} back="/metro" right={<UserPick uid={uid} setUid={setUid} />} />
+      <div class="month-nav"><button class="icon-btn" aria-label="Предыдущий месяц" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button><b>{monthName(ym)}</b><button class="icon-btn" aria-label="Следующий месяц" onClick={() => setYm(shiftMonth(ym, 1))}>›</button><div class="grow" /><a class="btn btn-secondary" href={`#/metro/shifts?m=${ym}`}><Icon name="calendar" size={18} /> Смены</a></div>
+
+      <Card>
+        <div class="row wrap"><h3 class="grow" style="margin:0">Норма и ставка</h3>{C.status === 'missing' ? <Badge tone="orange">Норма не получена</Badge> : C.draft_newer ? <Badge tone="orange">Есть непроверенная версия календаря</Badge> : <Badge tone="green">Официальная норма</Badge>}</div>
+        {C.status === 'missing' ? <p class="warn small">{C.message}. Табель сохраняется, расчёт появится после получения нормы.</p> : <>
+          <div class="kv small">
+            <span>Норма месяца: <b>{monthNorm} ч</b></span><span>Норма квартала: <b>{quarterNorm} ч</b></span><span>Норма года: <b>{C.year_total} ч</b></span>
+            <span>Тариф: <b>{fmtRub(tariff)}</b></span><span>Часовая ставка: <b>{R.rate ? R.rate.toLocaleString('ru-RU', { maximumFractionDigits: 6 }) + ' ₽' : '—'}</b> <span class="muted">(тариф × 3 ÷ норма квартала)</span></span>
+            <span>Оклад при полной норме месяца: <b>{fmtRub(R.fullSalary)}</b></span>
+          </div>
+          <details class="small"><summary>Нормы по месяцам и источник</summary>
+            <div class="table-scroll"><table class="table"><thead><tr>{C.months.map((x) => <th key={x.m}>{MONTHS[x.m - 1].slice(0, 3)}</th>)}</tr></thead><tbody><tr>{C.months.map((x) => <td key={x.m}>{x.norm}</td>)}</tr></tbody></table></div>
+            <div>Кварталы: {C.quarters.join(' / ')} · год {C.year_total}. Источник: <a href={C.page} target="_blank" rel="noopener">{C.source}</a>, версия {C.version}, получено {new Date(C.fetched_at).toLocaleString('ru-RU')}.{C.published_check?.checked ? (C.published_check.ok ? ' Совпадает с опубликованными итогами.' : ' Не совпадает с опубликованными итогами!') : ''}</div>
+          </details>
+        </>}
+      </Card>
+
+      <Card>
+        <div class="row wrap"><h3 class="grow" style="margin:0">Мои данные</h3><Btn kind="secondary" onClick={() => setEdit(!edit)}>{edit ? 'Свернуть' : 'Изменить'}</Btn></div>
+        <div class="kv small"><span>Стаж: <b>{sen.years != null ? `${sen.years} полн. лет` : 'не указан'}</b></span><span>Выслуга: <b>{sen.pct} %</b> <span class="muted">({sen.basis})</span></span><span>Класс: <b>{cls.cls ? `${cls.cls}-й (${cls.pct} %)` : 'не указан'}</b></span><span>Профсоюз: <b>{P.union_member === false ? 'нет' : 'да'}</b></span></div>
+        {edit && <div class="pay-prof">
+          <Field label="Тариф (оклад), ₽" hint="По ТЗ — 60 501"><NumIn value={P.tariff ?? ''} label="Тариф" onInput={(v) => setProf({ ...P, tariff: num(v) })} /></Field>
+          <Field label="Дата начала непрерывного стажа"><input type="date" value={P.seniority_start || ''} onInput={(e) => setProf({ ...P, seniority_start: e.target.value || null })} /></Field>
+          <label class="row" style="gap:8px"><input type="checkbox" checked={!!P.young_specialist} onChange={(e) => setProf({ ...P, young_specialist: e.target.checked })} /> Молодой специалист (отмечается вручную по кадровому решению)</label>
+          <Field label="Класс квалификации"><select value={P.cls || ''} onChange={(e) => setProf({ ...P, cls: Number(e.target.value) || null })}><option value="">Нет</option><option value="3">3-й класс — 5 %</option><option value="2">2-й класс — 10 %</option><option value="1">1-й класс — 15 %</option></select></Field>
+          <label class="row" style="gap:8px"><input type="checkbox" checked={P.union_member !== false} onChange={(e) => setProf({ ...P, union_member: e.target.checked })} /> Член профсоюза (удержание 1 %)</label>
+          <HistoryEdit title="История тарифа" rows={P.tariff_history || []} cols={[['from', 'С даты', 'date'], ['tariff', 'Тариф, ₽', 'num']]} onChange={(v) => setProf({ ...P, tariff_history: v })} />
+          <HistoryEdit title="История класса" rows={P.class_history || []} cols={[['from', 'С даты', 'date'], ['cls', 'Класс (1–3)', 'num']]} onChange={(v) => setProf({ ...P, class_history: v })} />
+          <HistoryEdit title="История выслуги (кадровые решения — приоритет над расчётом)" rows={P.seniority_history || []} cols={[['from', 'С даты', 'date'], ['pct', '%', 'num'], ['basis', 'Основание', 'text']]} onChange={(v) => setProf({ ...P, seniority_history: v })} />
+          <details class="small"><summary>Шкала выслуги</summary><ul>{[{ label: 'Молодой специалист', pct: 10 }, ...SENIORITY_SCALE.slice().reverse()].map((s) => <li key={s.label}>{s.label} — {s.pct} %</li>)}</ul></details>
+          <Btn onClick={() => save('profile')}>Сохранить мои данные</Btn>
+        </div>}
+      </Card>
+
+      <Card>
+        <h3 style="margin-top:0">Часы за месяц</h3>
+        <div class="table-scroll"><table class="table"><thead><tr><th>Категория</th><th>По сменам</th><th>Ручная правка</th></tr></thead><tbody>
+          {[['tabel', 'Табельные часы (Ч)'], ['night', 'Ночные 22:00–06:00'], ['evening', 'Вечерние 16:00–22:00'], ['split', 'Разделённое рабочее время'], ['holiday', 'В праздничные дни']].map(([k, t]) => <tr key={k}>
+            <td>{t}</td><td>{h3(k === 'tabel' ? totals.tabel : totals.days_list.reduce((s, d) => s + d[k], 0))}</td>
+            <td><NumIn value={S['h_' + k]} label={`Ручная правка: ${t}`} ph="—" onInput={(v) => setS('h_' + k, v)} /></td></tr>)}
+        </tbody></table></div>
+        {(totals.tabelLegacy > 0 || totals.tabelMissing > 0) && <p class="small warn">{totals.tabelLegacy ? `${totals.tabelLegacy} смен(ы) введены до обновления — «По прежнему расчёту» (оплачиваемые часы). ` : ''}{totals.tabelMissing ? `${totals.tabelMissing} смен(ы) без «Часов в табель» — значение предварительное.` : ''}</p>}
+        {totals.preliminary && <p class="small muted">Месяц заполнен не полностью ({totals.filled} из {totals.days}) — итог предварительный.</p>}
+      </Card>
+
+      {R.error ? <Card><p class="warn">{R.error}</p></Card> : <Card class="pay-table-card">
+        <h3 style="margin-top:0">Начисления</h3>
+        <div class="table-scroll"><table class="table pay-table">
+          <thead><tr><th>Вид</th><th>Начисление</th><th>Часы</th><th>Рассчитано</th><th>По квитку</th><th>Разница</th></tr></thead>
+          <tbody>{R.lines.map((l) => { const qv = num(S[QK(l.code)]); const diff = qv != null ? Math.round((qv - l.amount) * 100) / 100 : null; return [
+            <tr key={l.code + l.title} onClick={() => setOpen(open === l.code ? null : l.code)} class={open === l.code ? 'open' : ''}>
+              <td>{l.code}</td><td><b>{l.title}</b>{l.confirmed && <Badge tone="gray">по квитку</Badge>}{l.note && <div class="small warn-text">{l.note}</div>}
+                {l.code === '11' && <label class="row small" style="gap:6px;margin-top:4px" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={!!S.bonus_ot} onChange={(e) => setS('bonus_ot', e.target.checked)} /> Начислять премию на сверхурочные</label>}</td>
+              <td>{l.hours != null ? h3(l.hours) : '—'}</td><td>{fmtRub(l.amount)}</td>
+              <td onClick={(e) => e.stopPropagation()}><NumIn value={S[QK(l.code)]} label={`По квитку: ${l.title}`} onInput={(v) => setS(QK(l.code), v)} /></td>
+              <td>{diff == null ? '—' : <span class={diff ? 'warn-text' : ''}>{diff > 0 ? '+' : ''}{fmtRub(diff)}</span>}</td></tr>,
+            open === l.code && <tr key={l.code + 'd'} class="detail"><td colSpan={6} class="small">
+              {l.formula && <div><b>Формула:</b> {l.formula}</div>}
+              {l.code === '11' && <div><b>База премии:</b> {fmtRub(R.bonus.base)} × {R.bonus.pct} % = {fmtRub(l.calc)}{R.bonus.overtime_included ? ' (со сверхурочными)' : ''}{l.adjust ? ` · корректировка ${fmtRub(l.adjust)}${l.adjust_note ? ' — ' + l.adjust_note : ''}` : ''}</div>}
+              {l.code === '44' && <div><b>База РК:</b> {fmtRub(l.base)} × 15 %</div>}
+              {l.pcts && <div><b>Процент:</b> {l.pcts.map((x) => `${x.pct} %${x.from ? ' с ' + x.from : ''}${x.basis ? ' (' + x.basis + ')' : ''}`).join('; ')}</div>}
+              {l.calc != null && l.code === '49' && <div><b>По формуле:</b> {fmtRub(l.calc)}</div>}
+              {hoursFor[l.code] && <div><b>По датам:</b> {detailDays(l.code).map((d) => <span key={d.date} class="chip">{d.date.slice(8)}.{d.date.slice(5, 7)} · {h3(d[hoursFor[l.code]])} ч</span>)}</div>}
+            </td></tr>]; })}</tbody>
+          <tfoot><tr><td colSpan={3}><b>Начислено</b></td><td><b>{fmtRub(R.accrued)}</b></td><td colSpan={2} /></tr></tfoot>
+        </table></div>
+        <details class="small" open={!!(S.ot1 || S.seniority || S.bonus_adjust || (S.extra || []).length)}><summary>Подтверждённые суммы из квитка (сверхурочные, выслуга, корректировки, прочие)</summary>
+          <div class="pay-prof">
+            <Field label="Сверхурочные, часы"><NumIn value={S.ot_hours} label="Сверхурочные часы" onInput={(v) => setS('ot_hours', v)} /></Field>
+            <Field label="Вид 72.74 — оплата сверхурочных, ₽"><NumIn value={S.ot1} label="72.74" onInput={(v) => setS('ot1', v)} /></Field>
+            <Field label="Вид 73.76 — доплата за сверхурочные, ₽"><NumIn value={S.ot2} label="73.76" onInput={(v) => setS('ot2', v)} /></Field>
+            <Field label="Выслуга (вид 49) по квитку, ₽" hint="Если указана — используется вместо расчётной, расчётная показывается рядом"><NumIn value={S.seniority} label="Выслуга по квитку" onInput={(v) => setS('seniority', v)} /></Field>
+            <Field label="Корректировка премии, ₽"><NumIn value={S.bonus_adjust} label="Корректировка премии" onInput={(v) => setS('bonus_adjust', v)} /></Field>
+            <Field label="Основание корректировки"><input value={S.bonus_adjust_note || ''} onInput={(e) => setS('bonus_adjust_note', e.target.value)} /></Field>
+            <HistoryEdit title="Прочие начисления (отпуск, больничный и т. п.)" rows={S.extra || []} cols={[['code', 'Вид', 'text'], ['title', 'Название', 'text'], ['amount', 'Сумма, ₽', 'num'], ['district', 'РК', 'bool'], ['union', 'В базу профвзноса', 'bool']]} onChange={(v) => setS('extra', v)} />
+          </div>
+        </details>
+      </Card>}
+
+      {!R.error && <Card>
+        <h3 style="margin-top:0">Удержания и к выплате</h3>
+        <div class="table-scroll"><table class="table"><tbody>
+          <tr><td>НДФЛ 13 %{R.withholding.ndfl_actual ? ' (фактически удержанный)' : ' (расчётно, до рубля)'}</td><td>{fmtRub(R.withholding.ndfl)}</td><td><NumIn value={S.ndfl} label="НДФЛ по квитку" ph="Фактический НДФЛ" onInput={(v) => setS('ndfl', v)} /></td></tr>
+          <tr><td>Профсоюзный взнос 1 % <span class="small muted">(база {fmtRub(R.withholding.union_base)})</span></td><td>{fmtRub(R.withholding.union)}</td><td /></tr>
+          <tr><td>Аванс выплачен</td><td>{fmtRub(R.paid.advance)}</td><td><NumIn value={S.advance} label="Аванс" onInput={(v) => setS('advance', v)} /></td></tr>
+          <tr><td>Межрасчётные выплаты</td><td>{fmtRub(R.paid.interim)}</td><td /></tr>
+          <tr><td><b>Остаток к выплате</b></td><td><b>{fmtRub(R.remainder)}</b></td><td /></tr>
+        </tbody></table></div>
+        <HistoryEdit title="Межрасчётные выплаты" rows={S.interim || []} cols={[['title', 'Название', 'text'], ['amount', 'Сумма, ₽', 'num']]} onChange={(v) => setS('interim', v)} />
+        {A && !A.error && <details class="small"><summary>Ожидаемый аванс за 1–15 число: {fmtRub(A.expected)}</summary>
+          <div>Часы 1–15: {h3(A.hours)} · начислено {fmtRub(A.accrued)} (с РК {fmtRub(A.district)}) · НДФЛ {fmtRub(A.ndfl)} · профвзнос {fmtRub(A.union)}. Премия и выслуга в аванс не входят.</div></details>}
+      </Card>}
+      <div class="row wrap" style="gap:8px;margin:10px 0"><Btn disabled={!slip} onClick={() => save('slip')}>Сохранить месяц</Btn><span class="small muted">Ручные правки часов, суммы квитка и галочка премии хранятся по месяцу.</span></div>
+      <p class="small muted"><a href={`#/metro/pay-legacy?m=${ym}`}>Прежний конструктор формул</a></p>
+    </div>
+  );
+}
+
+function HistoryEdit({ title, rows, cols, onChange }) {
+  const set = (i, k, v) => onChange(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  return (
+    <div class="hist-edit small"><b>{title}</b>
+      {rows.map((r, i) => <div class="row wrap" key={i} style="gap:6px;margin:4px 0">
+        {cols.map(([k, t, type]) => type === 'bool' ? <label key={k} class="row" style="gap:4px"><input type="checkbox" checked={r[k] !== false && (k !== 'district' || !!r[k])} onChange={(e) => set(i, k, e.target.checked)} />{t}</label>
+          : <input key={k} type={type === 'date' ? 'date' : 'text'} inputMode={type === 'num' ? 'decimal' : undefined} placeholder={t} aria-label={t} value={r[k] ?? ''} onInput={(e) => set(i, k, type === 'num' ? num(e.target.value) : e.target.value)} style="min-width:110px;flex:1" />)}
+        <button class="icon-btn" aria-label="Удалить строку" onClick={() => onChange(rows.filter((_, j) => j !== i))}>✕</button>
+      </div>)}
+      <Btn kind="ghost" onClick={() => onChange([...rows, {}])}>Добавить строку</Btn>
+    </div>
+  );
+}

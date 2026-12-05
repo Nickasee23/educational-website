@@ -27,7 +27,7 @@ export function LoginBackdrop({ site = {}, urls = {}, preview = false }) {
   );
 }
 
-export const ABOUT_DEFAULT = { title: 'Что это за сайт?', button: 'Что это за сайт?', pos: 'bottom', text: 'Учебный центр помогает сотрудникам и волонтёрам готовиться к работе. Здесь можно изучать материалы своего направления, повторять пройденное и проверять знания. После входа вы увидите разделы, к которым вам открыл доступ администратор.' };
+export const ABOUT_DEFAULT = { title: 'Что это за сайт?', button: 'Что это за сайт?', pos: 'bottom', text: 'Личный кабинет помогает сотрудникам и волонтёрам готовиться к работе. Здесь можно изучать материалы своего направления, повторять пройденное и проверять знания. После входа вы увидите разделы, к которым вам открыл доступ администратор.' };
 
 function Shell({ children }) {
   const { settings } = useApp();
@@ -40,9 +40,9 @@ function Shell({ children }) {
   return (
     <div class="login">
       {wall ? <VideoWall wall={wall} /> : <LoginBackdrop site={site} urls={settings.image_urls || {}} />}
-      <div class="login-bar"><div class="login-title">{site.title || 'Учебный центр'}</div></div>
+      <div class="login-bar"><div class="login-title">{site.title || 'Личный кабинет'}</div></div>
       <div class="login-center"><div class="login-card">{about.pos === 'top' && <div class="about-wrap">{btn}</div>}{children}{about.pos !== 'top' && <div class="about-wrap">{btn}</div>}</div></div>
-      <div class="login-author">{site.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div>
+      <div class="login-author">{site.author_caption || AUTHOR_DEFAULT}</div>
       {open && <div class="about-pop" role="dialog" aria-modal="true" aria-label={about.title} onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
         <div class="about-box"><div class="row"><h3 style="margin:0">{about.title}</h3><div class="grow" /><button class="icon-btn" aria-label="Закрыть" onClick={() => setOpen(false)}>✕</button></div>
           <p style="white-space:pre-line">{about.text}</p><Btn onClick={() => setOpen(false)} style="width:100%">Понятно, продолжить вход</Btn></div>
@@ -51,10 +51,39 @@ function Shell({ children }) {
   );
 }
 
+export const AUTHOR_DEFAULT = 'Автор личного кабинета — Никита Зиновьев';
+
+/** Окно «Восстановление пароля»: одно поле «Логин или телефон». Ответ сервера одинаков для любого идентификатора.
+ *  При ошибке связи ввод сохраняется и можно повторить; во время отправки повторное нажатие заблокировано. */
+export function ForgotModal({ onClose, initial = '' }) {
+  const [v, setV] = useState(initial), [state, setState] = useState('idle'), [err, setErr] = useState(null), [touched, setTouched] = useState(false);
+  const empty = !v.trim();
+  const send = async (e) => {
+    e?.preventDefault(); setTouched(true); if (empty || state === 'busy') return;
+    setState('busy'); setErr(null);
+    try { await api('/api/auth/forgot', { method: 'POST', body: { identifier: v.trim() } }); setState('done'); }
+    catch (x) { setErr(x.status ? x.message : 'Нет связи с сервером. Введённые данные сохранены — нажмите «Повторить».'); setState('idle'); }
+  };
+  return (
+    <div class="about-pop" role="dialog" aria-modal="true" aria-label="Восстановление пароля" onClick={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <form class="about-box" onSubmit={send} noValidate>
+        <div class="row"><h3 style="margin:0">Восстановление пароля</h3><div class="grow" /><button type="button" class="icon-btn" aria-label="Закрыть" onClick={onClose}>✕</button></div>
+        {state === 'done' ? <><div class="ok" role="status">Запрос принят</div><Btn type="button" onClick={onClose} style="width:100%">Закрыть</Btn></> : <>
+          <p>Введите логин или номер телефона, указанный в профиле. Главный администратор получит запрос и проверит данные для восстановления доступа.</p>
+          <Field label="Логин или телефон"><input autoFocus autoComplete="username" class={touched && empty ? 'invalid' : ''} aria-invalid={touched && empty ? 'true' : undefined} value={v} onInput={(e) => setV(e.target.value)} /></Field>
+          {touched && empty && <div class="error">Заполните поле «Логин или телефон»</div>}
+          {err && <div class="error">{err}</div>}
+          <Btn type="submit" disabled={state === 'busy'} style="width:100%">{state === 'busy' ? 'Отправка…' : err ? 'Повторить' : 'Отправить запрос'}</Btn>
+        </>}
+      </form>
+    </div>
+  );
+}
+
 export function Login({ preview } = {}) {
   const { setUser } = useApp();
   const [f, set] = useState({ login: '', password: '' });
-  const [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null), [busy, setBusy] = useState(false), [forgot, setForgot] = useState(false);
   const submit = async (e) => {
     e.preventDefault(); if (preview) return; setBusy(true); setErr(null);
     try {
@@ -72,26 +101,16 @@ export function Login({ preview } = {}) {
         <Field label="Пароль"><input type="password" autoComplete="current-password" value={f.password} onInput={(e) => set({ ...f, password: e.target.value })} required /></Field>
         {err && <div class="error">{err}</div>}
         <Btn type="submit" disabled={busy} style="width:100%">{busy ? 'Вход…' : 'Войти'}</Btn>
-        <a class="login-link" href="#/forgot">Забыли пароль? Оставьте запрос главному администратору</a>
+        <a class="login-link" href="#/forgot" onClick={(e) => { e.preventDefault(); if (!preview) setForgot(true); }}>Забыли пароль?</a>
       </form>
+      {forgot && <ForgotModal initial={f.login} onClose={() => setForgot(false)} />}
     </Shell>
   );
 }
 
+// Старая ссылка #/forgot: та же форма входа с открытым окном восстановления
 export function Forgot() {
-  const [login, setLogin] = useState(''), [msg, setMsg] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
-  return (
-    <Shell>
-      <form onSubmit={async (e) => { e.preventDefault(); setErr(null); setBusy(true); try { setMsg((await api('/api/auth/forgot', { method: 'POST', body: { login } })).message); } catch (x) { setErr(x.message); } finally { setBusy(false); } }}>
-        <h2 class="c">Не помню пароль</h2>
-        <p class="muted">Обратитесь к главному администратору: оставьте запрос. Он задаст вам временный пароль и передаст его лично (письма на почту не отправляются). При входе с временным паролем сайт попросит придумать свой.</p>
-        <Field label="Ваш логин или телефон"><input value={login} onInput={(e) => setLogin(e.target.value)} required /></Field>
-        {msg && <div class="ok">{msg}</div>}{err && <div class="error">{err}</div>}
-        <Btn type="submit" disabled={busy || !!msg} style="width:100%">{msg ? 'Запрос отправлен' : 'Оставить запрос'}</Btn>
-        <a class="login-link" href="#/login">← Ко входу</a>
-      </form>
-    </Shell>
-  );
+  return (<><Login />{<ForgotModal onClose={() => navigate('/login')} />}</>);
 }
 
 // Старые ссылки из писем больше не работают: письма не отправляются
@@ -101,7 +120,7 @@ export function Reset() {
       <div>
         <h2 class="c">Ссылка больше не работает</h2>
         <p class="muted">Восстановление по почте отключено. Оставьте запрос на странице входа — главный администратор задаст вам временный пароль.</p>
-        <a class="btn btn-primary" href="#/forgot" style="width:100%">Оставить запрос</a>
+        <a class="btn btn-primary" href="#/forgot" style="width:100%">Забыли пароль?</a>
         <a class="login-link" href="#/login">← Ко входу</a>
       </div>
     </Shell>

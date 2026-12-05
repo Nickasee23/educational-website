@@ -10,8 +10,10 @@ import { mediaHref } from './media.js';
 import { documentsBase, docAccessibleFor } from './content.js';
 import { DEFAULT_PAY } from '../../web/src/lib/pay-core.js';
 import { WORKCAL_DEFAULT } from '../../web/src/lib/workcal.js';
+import { parseTabel } from '../../web/src/lib/shifts-core.js';
+import { workCalendar } from './normcal.js';
 
-const tplOut = (t) => ({ ...t, days: J(t.days, ['any']), segments: J(t.segments, []), breaks: J(t.breaks, []), extra: J(t.extra, []) });
+const tplOut = (t) => ({ ...t, split_work: t.split_work == null ? (t.category === 'split' ? 1 : 0) : t.split_work, split_work_set: t.split_work != null, days: J(t.days, ['any']), segments: J(t.segments, []), breaks: J(t.breaks, []), extra: J(t.extra, []) });
 const setting = (c, key, def) => cached(c, 'set:' + key, async () => J((await c.env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first())?.value, def));
 export const templatesAll = (c) => cached(c, 'shift:tpl', async () => (await c.env.DB.prepare('SELECT * FROM shift_templates ORDER BY code, valid_from, id').all()).results.map(tplOut));
 const ymOk = (m) => /^\d{4}-\d{2}$/.test(m || '');
@@ -47,14 +49,23 @@ metroWork.put('/shifts/entry', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const b = await c.req.json();
   if (!dateOk(b.date)) return c.json({ error: 'Дата' }, 400);
-  if (b.kind === 'clear') { await c.env.DB.prepare('DELETE FROM shift_entries WHERE user_id=? AND date=?').bind(uid, b.date).run(); return c.json({ ok: true }); }
+  if (b.kind === 'clear') {
+    const next = new Date(Date.parse(b.date + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+    const st = [c.env.DB.prepare('DELETE FROM shift_entries WHERE user_id=? AND date=?').bind(uid, b.date)];
+    if (b.morning_action === 'remove') st.push(c.env.DB.prepare("DELETE FROM shift_entries WHERE user_id=? AND date=? AND json_extract(data,'$.origin.type')='transition' AND json_extract(data,'$.origin.night_date')=?").bind(uid, next, b.date));
+    await c.env.DB.batch(st); return c.json({ ok: true });
+  }
   let data = {}, tid = null;
   if (b.kind === 'shift') {
     const t = (await templatesAll(c)).find((x) => x.id === Number(b.template_id));
     if (!t || t.is_sample) return c.json({ error: 'Смена не найдена в справочнике (демонстрационные примеры в календарь не вносятся)' }, 400);
     tid = t.id;
     // копия интервалов на момент ввода: последующие редакции справочника не меняют прошлые смены
-    data = { code: t.code, name: t.name, category: t.category, version: t.version, basis: t.basis, segments: t.segments, breaks: t.breaks, extra: t.extra, norm_paid_min: t.norm_paid_min, tpl_segments: t.segments, tpl_breaks: t.breaks };
+    data = { code: t.code, name: t.name, category: t.category, version: t.version, basis: t.basis, segments: t.segments, breaks: t.breaks, extra: t.extra, norm_paid_min: t.norm_paid_min, tpl_segments: t.segments, tpl_breaks: t.breaks,
+      tabel_hours: t.tabel_hours ?? null, split_work: t.split_work ? 1 : 0, tpl_id: t.id };
+    // уточнение часов в табель на эту дату (исходное значение справочника сохраняется в tabel_hours)
+    if (b.tabel_manual !== undefined && b.tabel_manual !== null && b.tabel_manual !== '') { const p = parseTabel(b.tabel_manual); if (!p.ok) return c.json({ error: p.error }, 400); data.tabel_manual = p.value; }
+    if (b.origin && typeof b.origin === 'object') data.origin = { type: String(b.origin.type || '').slice(0, 20), night_date: dateOk(b.origin.night_date) ? b.origin.night_date : null };
     if (b.changed && typeof b.changed === 'object') { // фактически изменённое начало/окончание/перерыв — исходный шаблон сохраняется
       if (Array.isArray(b.changed.segments)) data.segments = b.changed.segments;
       if (Array.isArray(b.changed.breaks)) data.breaks = b.changed.breaks;
@@ -62,10 +73,37 @@ metroWork.put('/shifts/entry', async (c) => {
     }
   } else if (b.kind !== 'dayoff') return c.json({ error: 'kind' }, 400);
   const kind = b.kind, d = JSON.stringify(data);
-  await c.env.DB.prepare(`INSERT INTO shift_entries (user_id, date, kind, template_id, data, updated_at) VALUES (?,?,?,?,?,?)
+  const UPSERT = `INSERT INTO shift_entries (user_id, date, kind, template_id, data, updated_at) VALUES (?,?,?,?,?,?)
     ON CONFLICT(user_id, date) DO UPDATE SET kind=excluded.kind, template_id=excluded.template_id, data=excluded.data, updated_at=excluded.updated_at
-    WHERE shift_entries.kind IS NOT excluded.kind OR shift_entries.template_id IS NOT excluded.template_id OR shift_entries.data IS NOT excluded.data`).bind(uid, b.date, kind, tid, d, nowIso()).run();
+    WHERE shift_entries.kind IS NOT excluded.kind OR shift_entries.template_id IS NOT excluded.template_id OR shift_entries.data IS NOT excluded.data`;
+  const stmts = [c.env.DB.prepare(UPSERT).bind(uid, b.date, kind, tid, d, nowIso())];
+  // переход ночь → утро: утренняя смена следующего дня сохраняется в той же операции (повторная отправка не удваивает часы — одна запись на дату)
+  const nextDate = new Date(Date.parse(b.date + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+  if (b.kind === 'shift' && b.with_morning && b.with_morning.template_id) {
+    const mt = (await templatesAll(c)).find((x) => x.id === Number(b.with_morning.template_id));
+    if (!mt || mt.is_sample) return c.json({ error: 'Утренняя смена не найдена в справочнике' }, 400);
+    const busy = await c.env.DB.prepare('SELECT kind, template_id, data FROM shift_entries WHERE user_id=? AND date=?').bind(uid, nextDate).first();
+    if (busy && !b.with_morning.replace && !(busy.template_id === mt.id)) return c.json({ error: 'Следующий день уже занят. Оставьте назначенную смену или явно выберите замену.', busy_next: true }, 409);
+    const md = { code: mt.code, name: mt.name, category: mt.category, version: mt.version, basis: mt.basis, segments: mt.segments, breaks: mt.breaks, extra: mt.extra, norm_paid_min: mt.norm_paid_min, tpl_segments: mt.segments, tpl_breaks: mt.breaks,
+      tabel_hours: mt.tabel_hours ?? null, split_work: mt.split_work ? 1 : 0, tpl_id: mt.id, origin: { type: b.with_morning.manual ? 'transition_manual' : 'transition', night_date: b.date, night_code: data.code } };
+    stmts.push(c.env.DB.prepare(UPSERT).bind(uid, nextDate, 'shift', mt.id, JSON.stringify(md), nowIso()));
+  }
+  // ночная изменена или снята: автодобавленное утро — оставить / обновить / снять (ручное утро не трогаем)
+  if (b.morning_action === 'remove') stmts.push(c.env.DB.prepare("DELETE FROM shift_entries WHERE user_id=? AND date=? AND json_extract(data,'$.origin.type')='transition' AND json_extract(data,'$.origin.night_date')=?").bind(uid, nextDate, b.date));
+  await c.env.DB.batch(stmts);
   return c.json({ ok: true });
+});
+// Таблица переходов «ночная → утренняя» (утверждённые записи)
+export const transitionsAll = (c) => cached(c, 'shift:trans', async () => (await c.env.DB.prepare('SELECT * FROM shift_transitions ORDER BY night_code, id').all()).results.map((t) => ({ ...t, days: J(t.days, ['any']), next_days: J(t.next_days, ['any']) })));
+metroWork.get('/shifts/transitions', async (c) => {
+  if (!targetUser(c)) return deny(c);
+  return c.json({ items: (await transitionsAll(c)).filter((t) => t.status === 'approved') });
+});
+// Нормы рабочего времени по производственному календарю года (сервер сам получает и кэширует проверенную версию)
+metroWork.get('/calendar/:year', async (c) => {
+  const y = Number(c.req.param('year'));
+  if (!(y >= 2000 && y <= 2100)) return c.json({ error: 'Год' }, 400);
+  return c.json(await workCalendar(c, y, { refresh: c.req.query('refresh') === '1' && can(c.get('user'), 'metro.edit') }));
 });
 // Зарплата: правила (без личных данных других людей), личные исходные данные и введённый листок
 metroWork.get('/pay/month', async (c) => {
@@ -81,7 +119,8 @@ metroWork.get('/pay/month', async (c) => {
 metroWork.put('/pay/profile', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const b = await c.req.json();
-  const allowed = ['salary', 'rate_hour', 'norm_hours', 'rate_method', 'seniority_start', 'periods', 'class_pct', 'seniority_base', 'harm_pct', 'bonus_pct', 'evening_pct', 'split_pct', 'night_pct', 'note'];
+  const allowed = ['salary', 'rate_hour', 'norm_hours', 'rate_method', 'seniority_start', 'periods', 'class_pct', 'seniority_base', 'harm_pct', 'bonus_pct', 'evening_pct', 'split_pct', 'night_pct', 'note',
+    'periods_years', 'tariff', 'tariff_history', 'young_specialist', 'seniority_history', 'cls', 'class_history', 'union_member'];
   const data = JSON.stringify(Object.fromEntries(allowed.filter((k) => k in b).map((k) => [k, b[k]])));
   await c.env.DB.prepare('INSERT INTO pay_profiles (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data WHERE pay_profiles.data IS NOT excluded.data').bind(uid, data).run();
   return c.json({ ok: true });
@@ -90,7 +129,14 @@ metroWork.put('/pay/slip', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const b = await c.req.json();
   if (!ymOk(b.month)) return c.json({ error: 'Месяц' }, 400);
-  const lines = {}; for (const [k, v] of Object.entries(b.lines || {})) if (v !== '' && v != null && Number.isFinite(Number(v))) lines[k] = Number(v); // пусто — «Не введено»
+  const lines = {};
+  for (const [k, v] of Object.entries(b.lines || {})) {
+    if (/^[a-z0-9_.]{1,40}$/i.test(k) && /_note$/.test(k)) { if (v) lines[k] = String(v).slice(0, 300); continue; } // основание корректировки и т. п.
+    if (Array.isArray(v) && /^(ot|interim|extra)$/.test(k)) { lines[k] = v.slice(0, 20).map((x) => (typeof x === 'object' ? { title: String(x.title || '').slice(0, 80), code: String(x.code || '').slice(0, 12), amount: Number(String(x.amount ?? '').replace(',', '.')) || 0, district: !!x.district, union: x.union !== false } : Number(x) || 0)); continue; }
+    if (typeof v === 'boolean') { if (/^[a-z0-9_]{1,40}$/i.test(k)) lines[k] = v; continue; } // галочки месяца («Начислять премию на сверхурочные»)
+    const n = typeof v === 'string' ? Number(v.replace(',', '.').replace(/\s/g, '')) : Number(v);
+    if (v !== '' && v != null && Number.isFinite(n)) lines[k] = n; // пусто — «Не введено»
+  }
   const s = JSON.stringify(lines);
   await c.env.DB.prepare('INSERT INTO payslips (user_id, month, lines) VALUES (?,?,?) ON CONFLICT(user_id, month) DO UPDATE SET lines=excluded.lines WHERE payslips.lines IS NOT excluded.lines').bind(uid, b.month, s).run();
   return c.json({ ok: true });
@@ -135,27 +181,31 @@ metroWork.get('/changes', async (c) => {
 export const metroWorkAdmin = new Hono();
 metroWorkAdmin.use('*', requireAuth());
 const editor = requirePerm('metro.edit');
-const TPL_FIELDS = ['code', 'name', 'category', 'days', 'segments', 'breaks', 'extra', 'norm_paid_min', 'valid_from', 'valid_to', 'basis', 'status', 'note'];
-const tplNorm = (b) => Object.fromEntries(TPL_FIELDS.filter((k) => k in b).map((k) => [k, ['days', 'segments', 'breaks', 'extra'].includes(k) ? JSON.stringify(Array.isArray(b[k]) ? b[k] : []) : k === 'norm_paid_min' ? (b[k] === '' || b[k] == null ? null : Number(b[k])) : k === 'code' ? String(b[k] ?? '') : b[k] ?? null]));
+const TPL_FIELDS = ['code', 'name', 'category', 'days', 'segments', 'breaks', 'extra', 'norm_paid_min', 'valid_from', 'valid_to', 'basis', 'status', 'note', 'tabel_hours', 'split_work'];
+const tplNorm = (b) => Object.fromEntries(TPL_FIELDS.filter((k) => k in b).map((k) => [k, ['days', 'segments', 'breaks', 'extra'].includes(k) ? JSON.stringify(Array.isArray(b[k]) ? b[k] : []) : k === 'norm_paid_min' ? (b[k] === '' || b[k] == null ? null : Number(b[k])) : k === 'code' ? String(b[k] ?? '') : k === 'tabel_hours' ? parseTabel(b[k]).value : k === 'split_work' ? (b[k] === '' || b[k] == null ? null : (b[k] ? 1 : 0)) : b[k] ?? null]));
 metroWorkAdmin.get('/shifts', editor, async (c) => {
   const [tpls, used] = await Promise.all([templatesAll(c), c.env.DB.prepare('SELECT template_id, COUNT(*) n FROM shift_entries WHERE template_id IS NOT NULL GROUP BY template_id').all()]);
   const u = Object.fromEntries(used.results.map((r) => [r.template_id, r.n]));
   return c.json({ items: tpls.map((t) => ({ ...t, used: u[t.id] || 0 })) });
 });
+const tabelBad = (raw) => ('tabel_hours' in raw && !parseTabel(raw.tabel_hours).ok ? parseTabel(raw.tabel_hours).error : null);
 metroWorkAdmin.post('/shifts', editor, async (c) => {
-  const b = tplNorm(await c.req.json());
+  const raw = await c.req.json(); if (tabelBad(raw)) return c.json({ error: tabelBad(raw) }, 400);
+  const b = tplNorm(raw);
   if (!b.code || !b.code.trim()) return c.json({ error: 'Код смены' }, 400);
   const k = Object.keys(b);
   const r = await c.env.DB.prepare(`INSERT INTO shift_templates (${k.join(',')}, updated_at) VALUES (${k.map(() => '?').join(',')}, ?) RETURNING id`).bind(...k.map((x) => b[x]), nowIso()).first();
   return c.json({ id: r.id });
 });
 metroWorkAdmin.put('/shifts/:id', editor, async (c) => {
-  const id = Number(c.req.param('id')), b = tplNorm(await c.req.json());
+  const raw = await c.req.json(); if (tabelBad(raw)) return c.json({ error: tabelBad(raw) }, 400);
+  const id = Number(c.req.param('id')), b = tplNorm(raw);
   const used = (await c.env.DB.prepare('SELECT COUNT(*) n FROM shift_entries WHERE template_id=?').bind(id).first()).n;
-  const timing = ['segments', 'breaks', 'extra', 'norm_paid_min', 'days', 'code'].filter((k) => k in b);
+  const old = used ? await c.env.DB.prepare('SELECT * FROM shift_templates WHERE id=?').bind(id).first() : null;
+  // новая редакция — только если реально меняется время/дни/номер (правка «Часов в табель» и описаний — на месте; прежние записи хранят свою копию)
+  const timing = ['segments', 'breaks', 'extra', 'norm_paid_min', 'days', 'code'].filter((k) => k in b && old && String(b[k] ?? '') !== String(old[k] ?? ''));
   if (used && timing.length) {
     // использованный шаблон: прежняя редакция завершается, создаётся новая (ранее введённые смены сохраняют свои интервалы)
-    const old = await c.env.DB.prepare('SELECT * FROM shift_templates WHERE id=?').bind(id).first();
     const from = b.valid_from || new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
     const prevEnd = new Date(Date.parse(from + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
     const merged = { ...old, ...b, valid_from: from, version: (old.version || 1) + 1, prev_id: id, status: b.status || 'published' }; delete merged.id; delete merged.updated_at;
@@ -173,8 +223,8 @@ metroWorkAdmin.put('/shifts/:id', editor, async (c) => {
 metroWorkAdmin.post('/shifts/:id/copy', editor, async (c) => {
   const t = await c.env.DB.prepare('SELECT * FROM shift_templates WHERE id=?').bind(Number(c.req.param('id'))).first();
   if (!t) return c.json({ error: 'Не найден' }, 404);
-  const r = await c.env.DB.prepare("INSERT INTO shift_templates (code, name, category, days, segments, breaks, extra, norm_paid_min, valid_from, valid_to, basis, status, note, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',?,?) RETURNING id")
-    .bind(t.code + ' (копия)', t.name, t.category, t.days, t.segments, t.breaks, t.extra, t.norm_paid_min, t.valid_from, t.valid_to, t.basis, t.note, nowIso()).first();
+  const r = await c.env.DB.prepare("INSERT INTO shift_templates (code, name, category, days, segments, breaks, extra, norm_paid_min, valid_from, valid_to, basis, status, note, tabel_hours, split_work, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?) RETURNING id")
+    .bind(t.code + ' (копия)', t.name, t.category, t.days, t.segments, t.breaks, t.extra, t.norm_paid_min, t.valid_from, t.valid_to, t.basis, t.note, t.tabel_hours ?? null, t.split_work ?? null, nowIso()).first();
   return c.json({ id: r.id });
 });
 metroWorkAdmin.delete('/shifts/:id', editor, async (c) => {
@@ -182,6 +232,31 @@ metroWorkAdmin.delete('/shifts/:id', editor, async (c) => {
   const used = (await c.env.DB.prepare('SELECT COUNT(*) n FROM shift_entries WHERE template_id=?').bind(id).first()).n;
   if (used) return c.json({ error: `Шаблон использован в ${used} сменах: удалить нельзя, завершите срок действия` }, 400);
   await c.env.DB.prepare('DELETE FROM shift_templates WHERE id=?').bind(id).run();
+  return c.json({ ok: true });
+});
+// Таблица переходов «ночная → утренняя»: ведёт редактор; утверждённые записи видят машинисты
+const TR_FIELDS = ['night_code', 'morning_code', 'days', 'next_days', 'valid_from', 'valid_to', 'status', 'source', 'note'];
+const trNorm = (b) => {
+  const o = {};
+  for (const k of TR_FIELDS) if (k in b) o[k] = k === 'days' || k === 'next_days' ? JSON.stringify(Array.isArray(b[k]) && b[k].length ? b[k] : ['any']) : b[k] === '' || b[k] == null ? null : String(b[k]).slice(0, 300);
+  if ('status' in o && !['approved', 'draft', 'ended'].includes(o.status)) o.status = 'draft';
+  return o;
+};
+metroWorkAdmin.get('/transitions', editor, async (c) => c.json({ items: await transitionsAll(c) }));
+metroWorkAdmin.post('/transitions', editor, async (c) => {
+  const b = trNorm(await c.req.json());
+  if (!b.night_code || !b.morning_code) return c.json({ error: 'Укажите номер ночной и утренней смены' }, 400);
+  const k = Object.keys(b);
+  const r = await c.env.DB.prepare(`INSERT INTO shift_transitions (${k.join(',')}, updated_at) VALUES (${k.map(() => '?').join(',')}, ?) RETURNING id`).bind(...k.map((x) => b[x]), nowIso()).first();
+  return c.json({ id: r.id });
+});
+metroWorkAdmin.put('/transitions/:id', editor, async (c) => {
+  const b = trNorm(await c.req.json()), k = Object.keys(b); if (!k.length) return c.json({ ok: true });
+  await c.env.DB.prepare(`UPDATE shift_transitions SET ${k.map((x) => `${x}=?`).join(',')}, updated_at=? WHERE id=?`).bind(...k.map((x) => b[x]), nowIso(), Number(c.req.param('id'))).run();
+  return c.json({ ok: true });
+});
+metroWorkAdmin.delete('/transitions/:id', editor, async (c) => {
+  await c.env.DB.prepare('DELETE FROM shift_transitions WHERE id=?').bind(Number(c.req.param('id'))).run();
   return c.json({ ok: true });
 });
 // Сознательный пересчёт прошлого периода: сначала список изменяемых дат, затем применение

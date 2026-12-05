@@ -72,7 +72,7 @@ export function AdminDesign() {
             {S.login_bg_mode === 'image' && <ImagePicker label={SLOTS.login_bg} value={I.login_bg} onChange={(id) => setImages({ ...I, login_bg: id })} />}
             {S.login_bg_mode === 'video' && <Field label="Видео (MP4, до 24 МБ, 10–30 с, без звука)" hint="Пока видео грузится, виден сплошной цвет. У пользователя есть кнопка паузы; при «уменьшении движения» в системе видео не запускается.">
               <div class="row">{I.login_video ? <Badge tone="blue">файл #{I.login_video}</Badge> : <span class="muted">нет видео</span>}<FileUpload section="design" accept="video/mp4,video/webm" onDone={(m) => setImages({ ...I, login_video: m.id })} />{I.login_video && <Btn kind="ghost" onClick={() => setImages({ ...I, login_video: null })}>Убрать</Btn>}</div></Field>}
-            <FormFields value={S} onChange={setSite} fields={[{ key: 'author_caption', label: 'Подпись автора на экране входа', hint: 'По умолчанию: «Автор учебного центра — Никита Зиновьев»' }]} />
+            <FormFields value={S} onChange={setSite} fields={[{ key: 'author_caption', label: 'Подпись автора на экране входа', hint: 'По умолчанию: «Автор личного кабинета — Никита Зиновьев»' }]} />
           </Card>}
           {tab === 'images' && <Card>
             <p class="muted small">Рекомендуется 2560×1440 (компьютер) и 1080×1920 (телефон), JPEG/WebP. Изображение не растягивается — обрезается по краям. Если фон не выбран — используется спокойный цвет фона страниц.</p>
@@ -127,9 +127,9 @@ export function AdminDesign() {
           <div class="row"><b class="grow">Предпросмотр</b>
             <div class="seg"><button class={device === 'phone' ? 'active' : ''} onClick={() => setDevice('phone')} aria-label="Телефон"><Icon name="phone" size={16} /></button><button class={device === 'desktop' ? 'active' : ''} onClick={() => setDevice('desktop')} aria-label="Компьютер"><Icon name="monitor" size={16} /></button></div></div>
           <div class={device === 'phone' ? 'phone' : 'desktop'} style={themeVars(S)} data-tiles={S.tile_size}>
-            {tab === 'login' ? <div class="prev-login"><LoginBackdrop site={S} urls={settings.image_urls || {}} preview /><div class="prev-login-card glass"><b>{S.title || 'Учебный центр'}</b><div class="fake-input" /><div class="fake-input" /><span class="btn">Войти</span></div><div class="login-author">{S.author_caption || 'Автор учебного центра — Никита Зиновьев'}</div></div>
+            {tab === 'login' ? <div class="prev-login"><LoginBackdrop site={S} urls={settings.image_urls || {}} preview /><div class="prev-login-card glass"><b>{S.title || 'Личный кабинет'}</b><div class="fake-input" /><div class="fake-input" /><span class="btn">Войти</span></div><div class="login-author">{S.author_caption || 'Автор личного кабинета — Никита Зиновьев'}</div></div>
               : <div class="prev-page">
-                <div class="prev-head" style={{ background: 'var(--header)' }}>{S.title || 'Учебный центр'}</div>
+                <div class="prev-head" style={{ background: 'var(--header)' }}>{S.title || 'Личный кабинет'}</div>
                 <h2 class="prev-h">{tab === 'tiles' ? SECT[sect] : 'Метрополитен'}</h2>
                 <Tiles tiles={(T[tab === 'tiles' ? sect : 'metro'] || []).map((t) => ({ ...t, image_url: tileUrl(t) }))} layout={S.tile_layout} size={S.tile_size} onOpen={() => {}} />
                 {(tab === 'blocks' || tab === 'theme') && B.filter((b) => b.enabled !== false).slice(0, 2).map((b, i) => <MetroBlock key={i} b={b} />)}

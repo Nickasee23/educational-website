@@ -270,7 +270,7 @@ export async function memoJpeg(m) {
     else if (/^(\d+[.)]|[-•])\s/.test(l)) wrap(clean.replace(/^[-•]\s/, '• '), font(400, 32), 32, '#14181f', 8, 0);
     else wrap(clean, font(/^\*\*/.test(l) ? 700 : 400, 32), 32, '#14181f', 8);
   }
-  wrap('Учебный центр · сверяйте с действующей редакцией инструкции', font(400, 24), 24, '#8a94a3', 0);
+  wrap((window.__siteTitle || 'Личный кабинет') + ' · сверяйте с действующей редакцией инструкции', font(400, 24), 24, '#8a94a3', 0);
   const H = lines.reduce((h, x) => h + (x.gap ?? x.size * 1.35), 2 * P);
   cv.width = W; cv.height = Math.max(H, 600);
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, cv.height);

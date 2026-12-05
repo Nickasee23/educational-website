@@ -12,6 +12,7 @@ import { aiRoutes } from './ai.js';
 import { widgetRoutes } from './widgets.js';
 import { nodeRoutes, nodeAdminRoutes } from './nodes.js';
 import { metroWork, metroWorkAdmin } from './metrowork.js';
+import { cronWorkCalendars } from './normcal.js';
 import { metroTestsAdmin, metroTestsPublic } from './metrotests.js';
 import { homeRoutes, feedbackRoutes } from './home.js';
 import { fbx } from './fbx.js';
@@ -73,5 +74,8 @@ export default {
   // Cron: закрывает попытки футбольных тестов, у которых истекло окно
   async scheduled(event, env, ctx) {
     ctx.waitUntil(finalizeExpired(env));
+    // раз в сутки (первый запуск после 00:00 UTC) — проверка производственного календаря на обновления
+    const d = new Date(event.scheduledTime || Date.now());
+    if (d.getUTCHours() === 0 && d.getUTCMinutes() < 5) ctx.waitUntil(cronWorkCalendars(env));
   },
 };

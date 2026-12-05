@@ -274,14 +274,54 @@ export function Field({ label, hint, children }) {
   return (<label class="field"><span class="field-label">{label}</span>{children}{hint && <span class="field-hint">{hint}</span>}</label>);
 }
 
-export function Modal({ title, onClose, children, wide }) {
-  useEffect(() => { const h = (e) => e.key === 'Escape' && onClose(); addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
+// ---- Окна редактирования (ТЗ 05.12.2026, стр. 2) ----
+// • Основная кнопка закреплена у нижнего края окна, прокручивается только содержимое (CSS .modal-body + последний ряд кнопок).
+// • Клик рядом, крестик, Esc или переход по ссылке сайта: если значения полей совпадают с исходными — окно закрывается сразу,
+//   иначе вопрос «Сохранить изменения перед выходом?» [Сохранить] [Выйти]; закрытие вопроса возвращает к вводу.
+//   «Сохранить» нажимает основную кнопку окна: при ошибке окно остаётся открытым и введённое сохраняется.
+// Исходное состояние снимается перед первым действием пользователя (после загрузки данных), поэтому подгрузка значений не считается правкой.
+const modalStack = [];
+const SAVE_RE = /^\s*(Сохранить|Опубликовать|Записать|Применить|Добавить|Создать|Задать|Отправить)/i;
+const saveBtn = (root) => { const list = [...(root?.querySelectorAll('button:not([disabled])') || [])].filter((b) => !b.closest('.modal-ask') && SAVE_RE.test(b.textContent || '')); return list[list.length - 1] || null; };
+const formState = (root) => {
+  if (!root) return '';
+  return [...root.querySelectorAll('input, select, textarea')].filter((el) => !el.closest('[data-nodirty]') && el.type !== 'file' && el.type !== 'button' && el.type !== 'submit')
+    .map((el) => (el.type === 'checkbox' || el.type === 'radio' ? (el.checked ? '1' : '0') : el.multiple ? [...el.selectedOptions].map((o) => o.value).join(',') : el.value)).join('\u0001');
+};
+export function Modal({ title, onClose, children, wide, guard = true }) {
+  const body = useRef(null), snap = useRef(null), me = useRef({});
+  const [ask, setAsk] = useState(false);
+  const take = () => { if (snap.current === null) snap.current = formState(body.current); };
+  // окно считается формой редактирования, только если в нём есть кнопка записи («Сохранить», «Опубликовать», …)
+  const dirty = () => guard && snap.current !== null && !!saveBtn(body.current) && formState(body.current) !== snap.current;
+  const tryClose = () => { if (dirty()) setAsk(true); else onClose(); };
+  me.current.tryClose = tryClose; me.current.ask = ask;
+  useEffect(() => {
+    const id = me.current; modalStack.push(id);
+    const h = (e) => { if (e.key !== 'Escape' || modalStack[modalStack.length - 1] !== id) return; e.stopPropagation(); if (id.ask) setAsk(false); else id.tryClose(); };
+    // переход по ссылке сайта при несохранённых правках — сначала вопрос
+    const link = (e) => { const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || modalStack[modalStack.length - 1] !== id || !dirty()) return; e.preventDefault(); e.stopPropagation(); id.pendingHref = a.getAttribute('href'); setAsk(true); };
+    addEventListener('keydown', h); document.addEventListener('click', link, true);
+    return () => { removeEventListener('keydown', h); document.removeEventListener('click', link, true); const i = modalStack.indexOf(id); if (i >= 0) modalStack.splice(i, 1); };
+  }, []);
+  const leave = () => { setAsk(false); const href = me.current.pendingHref; me.current.pendingHref = null; onClose(); if (href) location.hash = href.slice(1); };
+  const saveAndLeave = () => {
+    setAsk(false);
+    const primary = saveBtn(body.current);
+    if (primary) primary.click(); // запись проверяет данные; при успехе окно закрывает сама форма, при ошибке — остаётся открытым
+  };
   return (
-    <div class="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class={`modal ${wide ? 'modal-wide' : ''}`} role="dialog">
-        <div class="modal-head"><h2>{title}</h2><button class="icon-btn" onClick={onClose} aria-label="Закрыть">✕</button></div>
-        <div class="modal-body">{children}</div>
+    <div class="modal-back" onMouseDown={(e) => { me.current.downOnBack = e.target === e.currentTarget; }} onClick={(e) => { if (e.target === e.currentTarget && me.current.downOnBack) tryClose(); }}>
+      <div class={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
+        <div class="modal-head"><h2>{title}</h2><button class="icon-btn" onClick={tryClose} aria-label="Закрыть">✕</button></div>
+        <div class="modal-body" ref={body} onPointerDownCapture={take} onKeyDownCapture={take} onFocusCapture={take}>{children}</div>
       </div>
+      {ask && <div class="modal-back modal-ask" onClick={(e) => e.target === e.currentTarget && setAsk(false)}>
+        <div class="modal ask-box" role="alertdialog" aria-modal="true" aria-label="Сохранить изменения перед выходом?">
+          <div class="modal-head"><h2>Сохранить изменения перед выходом?</h2><button class="icon-btn" onClick={() => setAsk(false)} aria-label="Вернуться к вводу">✕</button></div>
+          <div class="modal-body"><div class="row wrap modal-actions"><Btn onClick={saveAndLeave}>Сохранить</Btn><Btn kind="secondary" onClick={leave}>Выйти</Btn></div></div>
+        </div>
+      </div>}
     </div>
   );
 }

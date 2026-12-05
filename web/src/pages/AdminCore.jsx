@@ -10,7 +10,7 @@ export function AdminHome() {
   const items = [
     ['users', 'Пользователи и доступ', 'users', can(user, 'admin.users') || can(user, 'football.assign')],
     ['roles', 'Роли и права', 'shield', can(user, 'admin.users')],
-    ['password-requests', prN ? `Запросы на сброс пароля (${prN})` : 'Запросы на сброс пароля', 'shield', !!user.is_owner],
+    ['password-requests', prN ? `Запросы на восстановление (${prN})` : 'Запросы на восстановление', 'shield', !!user.is_owner],
     ['metro', 'Метрополитен: материалы', 'train', can(user, 'metro.edit')],
     ['football', 'Футбол: матчи для волонтёров', 'stadium', can(user, 'football.edit') || can(user, 'football.assign')],
     ['results', 'Результаты и отчёты', 'chart', can(user, 'metro.results') || can(user, 'football.results')],

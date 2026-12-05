@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, navigate, useAsync, fmtDate, SampleBadge } from '../ui.jsx';
-import { calcShift, monthTotals, variantsFor, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL } from '../lib/shifts-core.js';
+import { calcShift, monthTotals, variantsFor, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
 import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
 import { holidaySet } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
@@ -27,6 +27,7 @@ export function useMonthData(ym, uid) {
   const q = uid ? `&user_id=${uid}` : '';
   const m = useAsync(() => api(`/api/metro/work/shifts/month?m=${ym}${q}`), [ym, uid]);
   const tp = useAsync(() => api(`/api/metro/work/shifts/templates${uid ? '?user_id=' + uid : ''}`), [uid]);
+  const tr = useAsync(() => api('/api/metro/work/shifts/transitions').catch(() => ({ items: [] })), []);
   const totals = useMemo(() => {
     if (!m.data) return null;
     const y = Number(ym.slice(0, 4));
@@ -34,21 +35,21 @@ export function useMonthData(ym, uid) {
     const opts = { night: m.data.night, evening: m.data.evening, holidays: hol, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
     return { ...monthTotals(ym, m.data.entries, opts), hol, opts };
   }, [m.data, ym]);
-  return { m, tp, totals };
+  return { m, tp, tr, totals };
 }
 
 // ===================== Расчёт смен =====================
 export function ShiftsPage() {
   const { settings, query } = useApp();
   const [ym, setYm] = useState(query.m || ekbToday().slice(0, 7)), [uid, setUid] = useState(null), [pick, setPick] = useState(null), [rowOpen, setRowOpen] = useState(null);
-  const { m, tp, totals } = useMonthData(ym, uid);
+  const { m, tp, tr, totals } = useMonthData(ym, uid);
   if (m.error) return <div class="container"><Header title={tx(settings, 'shifts.title')} back="/metro" /><ErrorBox error={m.error} /></div>;
   if (!m.data || !tp.data || !totals) return <Loading />;
   const entries = Object.fromEntries(m.data.entries.map((e) => [e.date, e]));
   const n = daysInMonth(ym), first = (dow(ym + '-01') + 6) % 7, today = ekbToday();
   const cells = [...Array(first).fill(null), ...Array.from({ length: n }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`)];
   const rows = [
-    ['shifts', 'Смен', totals.shifts, null], ['work', 'Рабочие часы', fmtH(totals.work), 'work'], ['paid', 'Оплачиваемые часы', fmtH(totals.paid), 'paid'],
+    ['shifts', 'Смен', totals.shifts, null], ['tabel', 'Часы в табель', `${fmtTabel(totals.tabel)}${totals.tabelLegacy || totals.tabelMissing ? ' · есть предварительные' : ''}`, 'tabel'], ['layout', 'Продолжительность по раскладке', fmtHM(totals.layoutMin), 'paid'], ['work', 'Рабочие часы', fmtH(totals.work), 'work'], ['paid', 'Оплачиваемые часы', fmtH(totals.paid), 'paid'],
     ['evening', 'Вечерние часы', m.data.evening ? fmtH(totals.evening) : tx(settings, 'pay.evening_missing'), 'evening'], ['night', 'Ночные часы (22:00–06:00)', fmtH(totals.night), 'night'],
     ['split', 'Смен с разрывом', `${totals.split} · разрывы ${fmtH(totals.gapMin)}`, 'gap'], ['splitBase', 'База разрывной доплаты (по таблице кодов)', fmtH(totals.splitBase), 'split'],
     ['holiday', 'Часы в праздничные даты', fmtH(totals.holiday), 'holiday'], ['dayoffWork', 'Работа в собственный выходной', fmtH(totals.dayoffWork), 'dayoff'],
@@ -64,26 +65,28 @@ export function ShiftsPage() {
           const e = entries[d], hol = totals.hol.has(d), we = [0, 6].includes(dow(d));
           return (<button key={d} class={`cal-d ${e ? 'k-' + e.kind : 'k-empty'} ${hol ? 'hol' : ''} ${we ? 'we' : ''} ${d === today ? 'today' : ''}`} onClick={() => setPick(d)} aria-label={`${d}: ${e ? (e.kind === 'dayoff' ? 'выходной' : e.data.code) : 'не заполнено'}`}>
             <span class="cal-n">{Number(d.slice(8))}</span>
-            {e?.kind === 'shift' && <span class="cal-code">{e.data.code}</span>}{e?.kind === 'shift' && <span class="cal-t">{e.data.segments?.[0]?.start}</span>}
+            {e?.kind === 'shift' && (() => { const ty = typeOf(e.data.code); return <span class="cal-code" style={{ background: ty.bg, color: ty.color }} title={ty.label}>{e.data.code}</span>; })()}{e?.kind === 'shift' && <span class="cal-t">{e.data.segments?.[0]?.start}</span>}
             {e?.kind === 'dayoff' && <span class="cal-code off">вых</span>}{e?.data?.changed && <span class="cal-mark" title="Изменено фактически">✎</span>}
           </button>);
         })}
       </div>
-      <div class="cal-legend small muted"><span><i class="lg k-shift" /> смена</span><span><i class="lg k-dayoff" /> выходной по графику</span><span><i class="lg k-empty" /> не заполнено</span><span><i class="lg hol" /> праздничная дата</span></div>
+      <div class="cal-legend small muted"><span><i class="lg" style="background:#fef3c7;border-color:#d97706" /> утренняя</span><span><i class="lg" style="background:#dcfce7;border-color:#15803d" /> дневная</span><span><i class="lg" style="background:#dbeafe;border-color:#1d4ed8" /> ночная</span><span><i class="lg k-dayoff" /> выходной по графику</span><span><i class="lg k-empty" /> не заполнено</span><span><i class="lg hol" /> праздничная дата</span></div>
       <Card>
         <div class="row"><h3 style="margin:0" class="grow">Итог за {monthName(ym)}</h3>{totals.preliminary && <Badge tone="orange">Предварительный</Badge>}</div>
         {totals.preliminary && <p class="small muted">{tx(settings, 'shifts.prelim')}: заполнено {totals.filled} из {totals.days}. Пустая дата отличается от подтверждённого выходного.</p>}
         <div class="tot-list">{rows.map(([k, t, v, f]) => <div key={k}><button class="tot-row" onClick={() => setRowOpen(rowOpen === k ? null : k)} aria-expanded={rowOpen === k}><span class="grow">{t}</span><b>{v}</b></button>
-          {rowOpen === k && <div class="tot-detail">{totals.rows.filter((r) => (f === 'gap' ? r.r.gaps.length : f === 'split' ? m.data.code_map && codeMatch(m.data.code_map, entries[r.date]?.data) : f && f !== 'paid' && f !== 'work' ? r.month[f] || (f === 'dayoff' && entries[r.date]?.kind === 'dayoff') : true)).map((r) => <button key={r.date} class="tot-date" onClick={() => setPick(r.date)}><span>{fmtDate(r.date + 'T12:00:00+05:00', { day: 'numeric', month: 'short', weekday: 'short' })} · <b>{r.code}</b></span><span class="small muted">{r.r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(', ')} · в этом месяце {fmtHM(r.month.work)}{r.month.night ? ` · ночь ${fmtHM(r.month.night)}` : ''}</span></button>)}{!totals.rows.length && <span class="muted small">Нет смен</span>}</div>}
+          {rowOpen === k && <div class="tot-detail">{totals.rows.filter((r) => (f === 'tabel' ? true : f === 'gap' ? r.r.gaps.length : f === 'split' ? m.data.code_map && codeMatch(m.data.code_map, entries[r.date]?.data) : f && f !== 'paid' && f !== 'work' ? r.month[f] || (f === 'dayoff' && entries[r.date]?.kind === 'dayoff') : true)).map((r) => <button key={r.date} class="tot-date" onClick={() => setPick(r.date)}><span>{fmtDate(r.date + 'T12:00:00+05:00', { day: 'numeric', month: 'short', weekday: 'short' })} · <b>{r.code}</b></span><span class="small muted">{r.r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(', ')} · в табель {r.tabel.milli != null ? fmtTabel(r.tabel.milli / 1000) : r.tabel.legacy ? 'по прежнему расчёту' : 'предварительно'} · в этом месяце {fmtHM(r.month.work)}{r.month.night ? ` · ночь ${fmtHM(r.month.night)}` : ''}</span></button>)}{!totals.rows.length && <span class="muted small">Нет смен</span>}</div>}
         </div>)}</div>
         {totals.issues.length > 0 && <details class="small"><summary>Замечания по сменам ({totals.issues.length})</summary><ul>{totals.issues.map((x) => <li key={x}>{x}</li>)}</ul></details>}
       </Card>
-      {pick && <DayModal date={pick} entry={entries[pick]} templates={tp.data.items} totals={totals} uid={uid} onClose={() => setPick(null)} onSaved={() => { setPick(null); m.reload(); }} />}
+      {pick && <DayModal date={pick} entry={entries[pick]} entries={entries} transitions={tr.data?.items || []} templates={tp.data.items} totals={totals} uid={uid} onClose={() => setPick(null)} onSaved={() => { setPick(null); m.reload(); }} />}
     </div>
   );
 }
 
-function DayModal({ date, entry, templates, totals, uid, onClose, onSaved }) {
+const nextDay = (d) => new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+const TypeChip = ({ code }) => { const t = typeOf(code); return <span class="type-chip" style={{ background: t.bg, color: t.color, borderColor: t.color }}>{t.label}</span>; };
+function DayModal({ date, entry, entries, transitions, templates, totals, uid, onClose, onSaved }) {
   const [q, setQ] = useState(''), [sel, setSel] = useState(entry?.template_id || null), [chg, setChg] = useState(entry?.data?.changed ? { segments: entry.data.segments, breaks: entry.data.breaks, note: entry.data.change_note } : null), [busy, setBusy] = useState(false);
   const qn = q.trim().toLowerCase();
   const list = templates.filter((t) => (!qn || String(t.code).toLowerCase().includes(qn) || String(t.name || '').toLowerCase().includes(qn)));
@@ -92,28 +95,57 @@ function DayModal({ date, entry, templates, totals, uid, onClose, onSaved }) {
   const t = templates.find((x) => x.id === sel);
   const prev = t ? calcShift(date, chg ? { ...t, segments: chg.segments, breaks: chg.breaks } : t, totals.opts) : null;
   const sameCode = t ? variantsFor(templates, t.code, date, totals.hol) : [];
-  const save = async (body) => { setBusy(true); try { await api('/api/metro/work/shifts/entry' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: { date, ...body } }); toast('Сохранено'); onSaved(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
-  const Item = ({ x }) => { const r = calcShift(date, x, totals.opts); return <button class={`list-item ${sel === x.id ? 'on' : ''}`} onClick={() => { setSel(x.id); setChg(null); }}><span class="grow"><b>{x.code}</b> {x.name && <span class="muted">· {x.name}</span>}<br /><span class="small muted">{r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(' + ')} · оплач. {fmtH(r.paid)} · {(x.days || []).map((d) => DAY_LABEL[d] || d).join(', ')}{x.valid_to ? ` · до ${x.valid_to}` : ''}</span></span></button>; };
+  const [tabelMan, setTabelMan] = useState(entry?.data?.tabel_manual ?? '');
+  // переход «ночная → утренняя»: предложение по утверждённой таблице; предпочтение пользователя запоминается на устройстве
+  const nd = nextDay(date), nextE = entries?.[nd];
+  const mornings = t && typeOf(t.code).key === 'night' ? transitions.filter((x) => x.night_code === t.code && (!x.valid_from || x.valid_from <= date) && (!x.valid_to || x.valid_to >= date)).map((x) => variantsFor(templates, x.morning_code, nd, totals.hol)[0] || templates.find((y) => y.code === x.morning_code)).filter(Boolean) : [];
+  const [withM, setWithM] = useState(() => localStorage.getItem('lk.transition') !== 'off');
+  const [replaceNext, setReplaceNext] = useState(false);
+  const autoMorning = nextE?.data?.origin?.type === 'transition' && nextE.data.origin.night_date === date;
+  const save = async (body) => {
+    setBusy(true);
+    try {
+      await api('/api/metro/work/shifts/entry' + (uid ? '?user_id=' + uid : ''), { method: 'PUT', body: { date, ...body } });
+      toast(body.with_morning ? 'Сохранены ночная и утренняя смены' : 'Сохранено'); onSaved();
+    } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  const confirmShift = () => {
+    if (tabelMan !== '' && !parseTabel(tabelMan).ok) { toast(parseTabel(tabelMan).error, 'err'); return; }
+    const body = { kind: 'shift', template_id: t.id, changed: chg, ...(tabelMan !== '' ? { tabel_manual: tabelMan } : {}) };
+    const mt = mornings[0];
+    if (mt && withM && !(nextE && !replaceNext && nextE.template_id !== mt.id)) body.with_morning = { template_id: mt.id, replace: replaceNext };
+    if (autoMorning && t.id !== entry?.template_id && !body.with_morning) body.morning_action = 'remove';
+    if (mornings.length) localStorage.setItem('lk.transition', withM ? 'on' : 'off');
+    save(body);
+  };
+  const Item = ({ x }) => { const r = calcShift(date, x, totals.opts); return <button class={`list-item ${sel === x.id ? 'on' : ''}`} onClick={() => { setSel(x.id); setChg(null); }}><span class="grow"><b>{x.code}</b> <TypeChip code={x.code} /> {x.name && <span class="muted">· {x.name}</span>}<br /><span class="small muted">{r.segs.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(' + ')} · оплач. {fmtH(r.paid)} · {(x.days || []).map((d) => DAY_LABEL[d] || d).join(', ')}{x.valid_to ? ` · до ${x.valid_to}` : ''}</span></span></button>; };
   return (
     <Modal title={fmtDate(date + 'T12:00:00+05:00', { weekday: 'long', day: 'numeric', month: 'long' })} onClose={onClose} wide>
       {totals.hol.has(date) && <Badge tone="orange">Праздничная дата</Badge>}
-      <div class="row wrap" style="gap:8px;margin:6px 0"><Btn kind="secondary" disabled={busy} onClick={() => save({ kind: 'dayoff' })}>Выходной по моему графику</Btn>{entry && <Btn kind="ghost" disabled={busy} onClick={() => save({ kind: 'clear' })}>Очистить дату</Btn>}</div>
+      <div class="row wrap" style="gap:8px;margin:6px 0"><Btn kind="secondary" disabled={busy} onClick={() => save({ kind: 'dayoff' })}>Выходной по моему графику</Btn>{entry && <Btn kind="ghost" disabled={busy} onClick={() => save({ kind: 'clear', ...(autoMorning && confirm(`Снять и утреннюю смену ${nextE.data.code}, добавленную вместе с этой ночной?`) ? { morning_action: 'remove' } : {}) })}>Очистить дату</Btn>}</div>
       <input type="search" placeholder="Код или название смены" value={q} onInput={(e) => setQ(e.target.value)} style="width:100%" autoFocus />
       <div class="list" style="max-height:36vh;overflow:auto;margin-top:6px">{fits.map((x) => <Item key={x.id} x={x} />)}
         {others.length > 0 && <div class="small muted" style="padding:6px">Не подходят к этой дате по дням применения или сроку:</div>}{others.map((x) => <Item key={x.id} x={x} />)}
         {!list.length && <Empty>Смена не найдена. Справочник ведёт администратор.</Empty>}</div>
       {t && prev && <Card class="shift-prev">
         {sameCode.length > 1 && <div class="warn small">У кода {t.code} на эту дату несколько вариантов: {sameCode.map((v) => `${(v.days || []).map((d) => DAY_LABEL[d] || d).join('/')} (${v.segments.map((s) => s.start + '–' + s.end).join(' + ')})`).join('; ')}. Выберите нужный.</div>}
-        <div><b>{t.code}</b> · {CAT[t.category] || t.category}{t.basis ? <span class="small muted"> · основание: {t.basis}</span> : null}</div>
+        <div><b>{t.code}</b> <TypeChip code={t.code} />{t.basis ? <span class="small muted"> · основание: {t.basis}</span> : null}</div>
         <div class="small">Отрезки: {prev.segs.map((s) => `${clock(s.start)}–${clock(s.end)}${s.end > 1440 ? ' (след. день)' : ''}`).join(' + ')}{prev.breaks.length ? ` · перерывы: ${prev.breaks.map((b) => `${clock(b.start)}–${clock(b.end)} ${b.paid ? 'оплач.' : 'неоплач.'}`).join(', ')}` : ''}</div>
         <div class="small">Работа {fmtH(prev.work)} · оплачиваемое {fmtH(prev.paid)} · ночью {fmtH(prev.night)} · до полуночи {fmtH(prev.beforeMid)}, после — {fmtH(prev.afterMid)}</div>
+        <div class="tabel-box"><span>Продолжительность по раскладке: <b>{fmtHM(prev.paid)}</b></span><span>Часы в табель: <b>{t.tabel_hours != null ? fmtTabel(Number(t.tabel_hours)) : 'не заданы — предварительно'}</b></span></div>
+        <Field label="Уточнить часы в табель на эту дату" hint="Исходное значение справочника сохраняется"><input type="text" inputMode="decimal" placeholder={t.tabel_hours != null ? String(t.tabel_hours).replace('.', ',') : 'например 3,6'} value={tabelMan} class={tabelMan !== '' && !parseTabel(tabelMan).ok ? 'invalid' : ''} onInput={(e) => setTabelMan(e.target.value)} /></Field>
+        {mornings.length > 0 && <div class="transition-box">
+          <label class="row" style="gap:8px"><input type="checkbox" checked={withM} onChange={(e) => setWithM(e.target.checked)} /> Добавить утреннюю смену {mornings[0].code} на {fmtDate(nd + 'T12:00:00+05:00', { weekday: 'long', day: 'numeric', month: 'long' })}</label>
+          {withM && nextE && nextE.template_id !== mornings[0].id && <div class="small warn">Этот день уже занят: {nextE.kind === 'dayoff' ? 'выходной' : nextE.data.code}. <label class="row" style="gap:6px"><input type="checkbox" checked={replaceNext} onChange={(e) => setReplaceNext(e.target.checked)} /> Заменить на {mornings[0].code}</label>{!replaceNext && <span> Назначенная смена останется.</span>}</div>}
+        </div>}
+        {autoMorning && t.id !== entry?.template_id && !(mornings.length && withM) && <div class="small warn">Утренняя смена {nextE.data.code} была добавлена вместе с прежней ночной — при сохранении она будет снята.</div>}
         {prev.issues.map((x) => <div class="small warn-text" key={x}>{x}</div>)}
         <details open={!!chg}><summary>Изменилось фактически (начало, окончание, перерыв)</summary>
           {(chg || { segments: t.segments, breaks: t.breaks }).segments.map((s, i) => <div class="row" key={i} style="gap:6px">Отрезок {i + 1}: <input type="time" value={s.start} onInput={(e) => { const c = chg || { segments: t.segments, breaks: t.breaks }; setChg({ ...c, segments: c.segments.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)) }); }} />–<input type="time" value={s.end} onInput={(e) => { const c = chg || { segments: t.segments, breaks: t.breaks }; setChg({ ...c, segments: c.segments.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)) }); }} /></div>)}
           {(chg || { breaks: t.breaks }).breaks.map((b, i) => <div class="row" key={'b' + i} style="gap:6px">Перерыв: <input type="time" value={b.start} onInput={(e) => { const c = chg || { segments: t.segments, breaks: t.breaks }; setChg({ ...c, breaks: c.breaks.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)) }); }} />–<input type="time" value={b.end} onInput={(e) => { const c = chg || { segments: t.segments, breaks: t.breaks }; setChg({ ...c, breaks: c.breaks.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)) }); }} /></div>)}
           {chg && <><input placeholder="Причина изменения" value={chg.note || ''} onInput={(e) => setChg({ ...chg, note: e.target.value })} style="width:100%" /><Btn kind="ghost" onClick={() => setChg(null)}>Вернуть время шаблона</Btn></>}
         </details>
-        <div class="row wrap" style="gap:8px;margin-top:8px"><Btn disabled={busy} onClick={() => save({ kind: 'shift', template_id: t.id, changed: chg })}>Подтвердить</Btn><a class="btn btn-ghost" href={`#/metro/explain?code=${encodeURIComponent(t.code)}&date=${date}`}>Разъяснение смены</a></div>
+        <div class="row wrap" style="gap:8px;margin-top:8px"><Btn disabled={busy} onClick={confirmShift}>Подтвердить</Btn><a class="btn btn-ghost" href={`#/metro/explain?code=${encodeURIComponent(t.code)}&date=${date}`}>Разъяснение смены</a></div>
       </Card>}
     </Modal>
   );

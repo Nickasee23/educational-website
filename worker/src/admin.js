@@ -256,26 +256,37 @@ const ownerOnly = async (c, next) => {
   await next();
 };
 adminRoutes.get('/password-requests/count', ownerOnly, async (c) => {
-  const r = await c.env.DB.prepare("SELECT COUNT(*) n FROM password_reset_requests WHERE status='open'").first();
+  const r = await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM access_requests WHERE status='open') + (SELECT COUNT(*) FROM password_reset_requests WHERE status='open') n").first();
   return c.json({ open: r?.n || 0 });
 });
+// Заявки: новые (access_requests: логин или телефон, совпадение может отсутствовать) + прежние (password_reset_requests, id с префиксом «p»)
 adminRoutes.get('/password-requests', ownerOnly, async (c) => {
-  const cols = 'r.id, r.user_id, r.login, r.status, r.created_at, r.resolved_at, u.full_name, u.phone, u.active';
-  const [o, h] = await c.env.DB.batch([
-    c.env.DB.prepare(`SELECT ${cols} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status='open' ORDER BY r.created_at LIMIT 200`),
-    c.env.DB.prepare(`SELECT ${cols} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status<>'open' ORDER BY r.resolved_at DESC LIMIT 20`),
+  const a = "'a' || r.id id, r.identifier, r.kind, r.user_id, r.status, r.created_at, r.resolved_at, u.login, u.full_name, u.phone, u.active, u.is_owner";
+  const p = "'p' || r.id id, r.login identifier, 'login' kind, r.user_id, r.status, r.created_at, r.resolved_at, u.login, u.full_name, u.phone, u.active, u.is_owner";
+  const [o1, o2, h1, h2] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${a} FROM access_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.status='open' ORDER BY r.created_at LIMIT 200`),
+    c.env.DB.prepare(`SELECT ${p} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status='open' ORDER BY r.created_at LIMIT 200`),
+    c.env.DB.prepare(`SELECT ${a} FROM access_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.status<>'open' ORDER BY r.resolved_at DESC LIMIT 20`),
+    c.env.DB.prepare(`SELECT ${p} FROM password_reset_requests r JOIN users u ON u.id=r.user_id WHERE r.status<>'open' ORDER BY r.resolved_at DESC LIMIT 20`),
   ]);
-  return c.json({ open: o.results, recent: h.results });
+  const byCreated = (x, y) => String(x.created_at).localeCompare(String(y.created_at));
+  const byResolved = (x, y) => String(y.resolved_at).localeCompare(String(x.resolved_at));
+  return c.json({ open: [...o1.results, ...o2.results].sort(byCreated), recent: [...h1.results, ...h2.results].sort(byResolved).slice(0, 20) });
 });
+const reqRef = (raw) => { const m = /^([ap]?)(\d+)$/.exec(String(raw)); if (!m) return null; return { table: m[1] === 'p' ? 'password_reset_requests' : 'access_requests', id: Number(m[2]) }; };
 // Предложить надёжный временный пароль (ничего не сохраняет)
 adminRoutes.post('/password-requests/generate', ownerOnly, (c) => c.json({ password: generateStrongPassword() }));
+// Запуск восстановления после проверки личности: временный пароль совпавшей (или выбранной вручную) учётной записи, заявка закрывается
 adminRoutes.post('/password-requests/:id/resolve', ownerOnly, async (c) => {
   const me = c.get('user');
-  const id = Number(c.req.param('id'));
+  const ref = reqRef(c.req.param('id'));
+  if (!ref) return c.json({ error: 'Неверный номер заявки' }, 400);
   const b = await c.req.json().catch(() => ({}));
-  const req = await c.env.DB.prepare("SELECT id, user_id FROM password_reset_requests WHERE id=? AND status='open'").bind(id).first();
+  const req = await c.env.DB.prepare(`SELECT id, user_id FROM ${ref.table} WHERE id=? AND status='open'`).bind(ref.id).first();
   if (!req) return c.json({ error: 'Запрос не найден или уже обработан' }, 404);
-  const target = await c.env.DB.prepare('SELECT id, login, full_name, is_owner FROM users WHERE id=?').bind(req.user_id).first();
+  const uid = req.user_id || (ref.table === 'access_requests' && Number(b.user_id)) || null;
+  if (!uid) return c.json({ error: 'Учётная запись не найдена. Выберите пользователя или закройте заявку.' }, 400);
+  const target = await c.env.DB.prepare('SELECT id, login, full_name, is_owner FROM users WHERE id=?').bind(uid).first();
   if (!target || target.is_owner) return c.json({ error: 'Для этой учётной записи пароль так не задаётся' }, 400);
   if (b.password) { const pe = passwordProblem(b.password); if (pe) return c.json({ error: pe }, 400); }
   const password = b.password || generateStrongPassword();
@@ -283,14 +294,16 @@ adminRoutes.post('/password-requests/:id/resolve', ownerOnly, async (c) => {
   // Пароль временный: пользователь обязан сменить его при входе (must_change_password). Старые сессии аннулируются (sessions_valid_after).
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE users SET password_hash=?, must_change_password=1, sessions_valid_after=?, updated_at=? WHERE id=?').bind(await hashPassword(password), now, now, target.id),
-    c.env.DB.prepare("UPDATE password_reset_requests SET status='done', resolved_at=?, resolved_by=? WHERE id=? AND status='open'").bind(now, me.id, id),
-    c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(me.id, 'user.reset_password_request', JSON.stringify({ id: target.id, request: id, at: now })),
+    c.env.DB.prepare(`UPDATE ${ref.table} SET status='done', resolved_at=?, resolved_by=?${ref.table === 'access_requests' ? ', user_id=?' : ''} WHERE id=? AND status='open'`).bind(...(ref.table === 'access_requests' ? [now, me.id, target.id, ref.id] : [now, me.id, ref.id])),
+    c.env.DB.prepare('INSERT INTO audit_log (user_id, action, details) VALUES (?,?,?)').bind(me.id, 'user.reset_password_request', JSON.stringify({ id: target.id, request: String(c.req.param('id')), at: now })),
   ]);
   forgetUser(target.id);
   return c.json({ initial_password: password, login: target.login, full_name: target.full_name, note: 'Передайте пароль человеку лично. Он больше не будет показан; при входе потребуется сменить пароль.' });
 });
 adminRoutes.post('/password-requests/:id/dismiss', ownerOnly, async (c) => {
-  const r = await c.env.DB.prepare("UPDATE password_reset_requests SET status='dismissed', resolved_at=?, resolved_by=? WHERE id=? AND status='open'").bind(nowIso(), c.get('user').id, Number(c.req.param('id'))).run();
+  const ref = reqRef(c.req.param('id'));
+  if (!ref) return c.json({ error: 'Неверный номер заявки' }, 400);
+  const r = await c.env.DB.prepare(`UPDATE ${ref.table} SET status='dismissed', resolved_at=?, resolved_by=? WHERE id=? AND status='open'`).bind(nowIso(), c.get('user').id, ref.id).run();
   if (!r.meta?.changes) return c.json({ error: 'Запрос не найден или уже обработан' }, 404);
   return c.json({ ok: true });
 });

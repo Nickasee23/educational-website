@@ -8,7 +8,7 @@ const PLACEHOLDER_FROM = /@example\.(com|org|net)\b/i;
 
 export async function sendEmail(env, { to, subject, text }) {
   const provider = (env.EMAIL_PROVIDER || 'console').toLowerCase();
-  const from = env.EMAIL_FROM || 'Учебный центр <no-reply@example.com>';
+  const from = env.EMAIL_FROM || 'Личный кабинет <no-reply@example.com>';
   const key = provider === 'resend' ? (env.RESEND_API_KEY || env.EMAIL_API_KEY) : env.EMAIL_API_KEY;
   if (provider === 'console' || !key) {
     console.log(`[email:console] to=${to} subject=${subject}\n${text}`);
@@ -33,7 +33,7 @@ export async function sendEmail(env, { to, subject, text }) {
       res = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sender: { name: m ? m[1].trim() : 'Учебный центр', email: m ? m[2] : from }, to: [{ email: to }], subject, textContent: text }),
+        body: JSON.stringify({ sender: { name: m ? m[1].trim() : 'Личный кабинет', email: m ? m[2] : from }, to: [{ email: to }], subject, textContent: text }),
         signal: AbortSignal.timeout(10000),
       });
     }

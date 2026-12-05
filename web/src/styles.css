@@ -666,3 +666,23 @@ html[data-hol-large="1"] body { font-size: 17px; } html[data-hol-large="1"] .til
 /* t25: цветные значки по умолчанию (белый значок на насыщенном фоне, белая обводка — не сливается ни с каким фоном) */
 .tile-icon.toned, .home-card-icon.toned, .na-icon.toned { color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 3px 10px rgba(0,0,0,.18); }
 .tile-icon.toned.is-train { box-shadow: 0 0 0 2px rgba(255,255,255,.9); }
+input.invalid, select.invalid, textarea.invalid { border-color: #d93025 !important; box-shadow: 0 0 0 2px rgba(217,48,37,.18); }
+
+/* ---- Окна: прокручивается только содержимое, основная кнопка закреплена снизу (ТЗ 05.12.2026, стр. 2) ---- */
+.modal { display: flex; flex-direction: column; max-height: calc(var(--vvh, 100dvh) - 6vh); }
+.modal-head { flex-shrink: 0; }
+.modal-body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; flex: 1 1 auto; min-height: 0; padding-bottom: 0; }
+.modal-body > :last-child { margin-bottom: 0; }
+.modal-body::after { content: ''; display: block; height: 14px; }
+.modal-body > .row:last-child, .modal-body > form > .row:last-child, .modal-body > .btn:last-child, .modal-body > form > .btn:last-child, .modal-body .modal-actions {
+  position: sticky; bottom: 0; z-index: 2; background: #fff; margin-top: 14px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.modal-body > .btn:last-child, .modal-body > form > .btn:last-child { padding: 10px 16px; margin-bottom: max(6px, env(safe-area-inset-bottom)); border-top: 0; box-shadow: 0 -6px 14px rgba(15,23,42,.18); }
+.modal-ask { z-index: 60; align-items: center; }
+.ask-box { max-width: 420px; }
+@media (max-width: 700px) { .modal-back { padding: 2vh 6px; } .modal { max-height: calc(var(--vvh, 100dvh) - 4vh); } }
+/* ЛК: типы смен, табель, переход ночь → утро */
+.type-chip { display: inline-block; font-size: 12px; line-height: 1.4; padding: 0 8px; border-radius: 999px; border: 1px solid; vertical-align: middle; }
+.cal-code { border-radius: 6px; padding: 0 3px; }
+.tabel-box { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
+.transition-box { margin: 8px 0; padding: 8px 10px; border: 1px dashed #1d4ed8; border-radius: 10px; }
+.hist-edit { margin: 8px 0; }

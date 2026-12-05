@@ -9,6 +9,8 @@ import { Home } from './pages/Home.jsx';
 import { SearchButton } from './lib/search.jsx';
 
 export const Ctx = createContext(null);
+// Название сайта — одна настройка (Админка → Сайт → Название и иконка: «Название сайта», settings.site.title). Здесь только запасное значение.
+export const SITE_TITLE_DEFAULT = 'Личный кабинет';
 export const useApp = () => useContext(Ctx);
 export const can = (user, perm) => !!user && (user.perms.includes('*') || user.perms.includes(perm));
 
@@ -40,6 +42,7 @@ const asite = () => import('./pages/AdminSite.jsx');
 const astr = () => import('./pages/AdminStructure.jsx');
 const nodes = () => import('./pages/Nodes.jsx');
 const mw = () => import('./pages/MetroWork.jsx');
+const mpay = () => import('./pages/Payroll.jsx');
 const amw = () => import('./pages/AdminMetroWork.jsx');
 const mt = () => import('./pages/MetroTests.jsx');
 const fbm = () => import('./pages/FootballMore.jsx');
@@ -52,7 +55,7 @@ const ROUTES = [
   ['/metro', L(metro, 'MetroHome')], ['/metro/repeat', L(rep, 'RepeatPage')], ['/metro/library', L(metro, 'Library')], ['/metro/doc/:id', L(metro, 'DocPage')], ['/metro/testing', L(metro, 'Testing')],
   ['/metro/tickets', L(metro2, 'Tickets')], ['/metro/ticket/:id', L(metro2, 'TicketPage')], ['/metro/ticket/:id/:mode', L(metro2, 'TicketPage')],
   ['/metro/videos', L(metro2, 'MetroVideos')], ['/metro/video/:id', L(metro2, 'VideoPage')], ['/metro/memos', L(metro2, 'Memos')], ['/metro/memo/:id', L(metro2, 'MemoPage')],
-  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
+  ['/metro/shifts', L(mw, 'ShiftsPage')], ['/metro/pay', L(mpay, 'PayPage')], ['/metro/pay-legacy', L(mw, 'PayPage')], ['/metro/explain', L(mw, 'ExplainList')], ['/metro/explain/:id', L(mw, 'ExplainPage')], ['/metro/changes', L(mw, 'ChangesPage')], ['/metro/changes/:id', L(mw, 'ChangesPage')],
   ['/metro/test/:id', L(mt, 'TestStart')], ['/admin/metro/tests', L(mt, 'AdminTests')], ['/admin/metro/test/:id', L(mt, 'AdminTestEditor')], ['/admin/feedback', L(mt, 'AdminFeedback')], ['/admin/help', L(ahelp, 'AdminHelp')],
   ['/attempt/:id', L(att, 'AttemptPage')],
   ['/football', L(fb, 'FootballHome')], ['/football/loyalty', L(fbm, 'LoyaltyPage')], ['/football/matches', L(fbm, 'MatchesPage')], ['/football/leads', L(fbm, 'LeadsPage')], ['/football/match/:id', L(fb, 'MatchPage')], ['/football/match/:id/:tab', L(fb, 'MatchPage')],
@@ -90,7 +93,7 @@ export function App() {
   if (rawSettings && route.query.draft && user && can(user, 'admin.design')) { try { settings = { ...rawSettings, ...JSON.parse(localStorage.getItem('uc_draft') || '{}') }; } catch {} }
   if (typeof window !== 'undefined') window.__ucSettings = settings; // надписи владельца для модулей без контекста
 
-  const loadSettings = () => api('/api/settings').then(setSettings).catch(() => setSettings({ site: { title: 'Учебный центр' }, images: {}, image_urls: {}, tiles: {} }));
+  const loadSettings = () => api('/api/settings').then(setSettings).catch(() => setSettings({ site: { title: SITE_TITLE_DEFAULT }, images: {}, image_urls: {}, tiles: {} }));
   useEffect(() => {
     let lastPath = parseHash().path;
     const on = () => { const r = parseHash(); setRoute(r); if (r.path !== lastPath && !location.hash.includes('#h-')) window.scrollTo(0, 0); lastPath = r.path; };
@@ -104,6 +107,8 @@ export function App() {
 
   useEffect(() => { if (settings) applyLook(user?.prefs || {}, settings.site || {}); }, [user?.prefs, settings]);
   useEffect(() => { if (settings) applyFavicon(settings); }, [settings?.favicon]);
+  // Заголовок вкладки браузера — из той же настройки названия
+  useEffect(() => { const t = settings?.site?.title || SITE_TITLE_DEFAULT; document.title = t; window.__siteTitle = t; }, [settings?.site?.title]);
   if (user === undefined || !rawSettings) return <Loading />;
   const ctx = { user, setUser, settings, setSettings, reloadSettings: loadSettings, query: route.query, logout: async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch {} setToken(null); setUser(null); navigate('/login'); } };
 
@@ -131,7 +136,7 @@ export function ResetBadge() {
   const r = useAsync(() => api('/api/admin/password-requests/count'), []);
   const n = r.data?.open || 0;
   if (!n) return null;
-  return <a class="top-link" href="#/admin/password-requests" title="Запросы на сброс пароля"><Icon name="shield" size={22} /><span>Запросы: {n}</span></a>;
+  return <a class="top-link" href="#/admin/password-requests" title="Запросы на восстановление"><Icon name="shield" size={22} /><span>Запросы: {n}</span></a>;
 }
 
 function TopBar() {
@@ -139,7 +144,7 @@ function TopBar() {
   const reviewer = can(user, 'metro.review') || can(user, 'football.review') || can(user, 'football.scoped_review');
   return (
     <header class="topbar">
-      <a class="brand" href="#/">{settings.image_urls?.logo && <img src={settings.image_urls.logo} alt="" />}{settings.site?.title || 'Учебный центр'}</a>
+      <a class="brand" href="#/">{settings.image_urls?.logo && <img src={settings.image_urls.logo} alt="" />}{settings.site?.title || SITE_TITLE_DEFAULT}</a>
       <div class="grow" />
       <SearchButton />
       {user.is_owner && <ResetBadge />}

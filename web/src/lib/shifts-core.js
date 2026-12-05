@@ -132,22 +132,34 @@ export const DAY_LABEL = { any: 'любой день', weekday: 'будни', we
 
 /** Месячный итог по записям календаря. entries: [{date, kind, data:{segments,breaks,extra,norm_paid_min,code,category}}] */
 export function monthTotals(ym, entries, opts = {}) {
-  const t = { shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [] };
+  const t = { shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
   const own = new Set(entries.filter((e) => e.kind === 'dayoff').map((e) => e.date));
   for (const e of entries) {
     if (e.kind === 'dayoff') { if (monthOf(e.date) === ym) { t.dayoffs++; t.filled++; } continue; }
     const r = calcShift(e.date, e.data || {}, opts);
     const m = r.months[ym];
-    if (monthOf(e.date) === ym) { t.shifts++; t.filled++; if (r.gaps.length) { t.split++; t.gapMin += r.gapMin; } }
+    const tb = tabelOfEntry(e.data);
+    if (monthOf(e.date) === ym) {
+      t.shifts++; t.filled++; if (r.gaps.length) { t.split++; t.gapMin += r.gapMin; }
+      t.layoutMin += r.paid;
+      // «Часы в табель»: ручное значение смены; старые записи без значения — «По прежнему расчёту» (оплачиваемые минуты), новые — предварительно
+      if (tb.milli != null) t.tabelMilli += tb.milli; else { t.tabelMilli += Math.round((r.paid / 60) * 1000); if (tb.legacy) t.tabelLegacy++; else t.tabelMissing++; }
+    }
+    // часы по фактическим датам для расчёта зарплаты (табель — на дату начала смены; интервальные — по датам частей)
+    const split = !!(opts.splitWork ? opts.splitWork(e.data) : false);
+    for (const p of r.pieces) { if (monthOf(p.date) !== ym) continue; const o = (t.payDays[p.date] ||= { date: p.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.night += p.night / 60; o.evening += p.evening / 60; o.holiday += p.holiday / 60; if (split) o.split += p.min / 60; }
+    if (monthOf(e.date) === ym) { const o = (t.payDays[e.date] ||= { date: e.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.tabel += (tb.milli != null ? tb.milli : Math.round((r.paid / 60) * 1000)) / 1000; }
     if (!m) continue;
     const share = r.work ? m.work / r.work : 0;
     t.work += m.work; t.paid += Math.round(r.paid * share); t.night += m.night; t.evening += m.evening; t.holiday += m.holiday;
     if (own.has(e.date)) t.dayoffWork += m.work;
     if (opts.splitMatch && opts.splitMatch(e.data)) t.splitBase += Math.round(r.paid * share);
-    t.rows.push({ date: e.date, code: e.data?.code, r, month: m });
+    t.rows.push({ date: e.date, code: e.data?.code, r, month: m, tabel: tb });
     for (const i of r.issues) t.issues.push(`${e.date} (${e.data?.code || '—'}): ${i}`);
   }
   t.preliminary = t.filled < t.days;
+  t.tabel = t.tabelMilli / 1000;
+  t.days_list = Object.values(t.payDays).sort((a, b) => (a.date < b.date ? -1 : 1));
   return t;
 }
 
@@ -172,3 +184,32 @@ export function checkOps(ops, total) {
   if (total != null && first != null && last - first !== total) out.push({ i: null, msg: `Сумма по строкам ${fmtH(last - first)} отличается от общего времени смены ${fmtH(total)}` });
   return { rows, issues: out, first, last, span: first != null ? last - first : 0, sum };
 }
+
+// ---- ТЗ «Личный кабинет» (стр. 4): три типа смен по первой цифре номера ----
+export const SHIFT_TYPES = {
+  1: { key: 'morning', label: 'Утренняя', color: '#d97706', bg: '#fef3c7' },   // янтарная
+  2: { key: 'day', label: 'Дневная', color: '#15803d', bg: '#dcfce7' },        // зелёная
+  3: { key: 'night', label: 'Ночная', color: '#1d4ed8', bg: '#dbeafe' },       // синяя
+};
+/** Тип смены по первой цифре номера (номер не меняется; ведущие нули сохраняются). Иная первая цифра — конфликт для проверки. */
+export function typeOf(code) {
+  const c = String(code ?? '').trim();
+  const t = SHIFT_TYPES[c[0]];
+  return t ? { ...t, digit: c[0], conflict: false } : { key: 'unknown', label: 'Тип не определён', color: '#6b7280', bg: '#f3f4f6', digit: c[0] || '', conflict: true };
+}
+/** «Часы в табель»: запятая или точка; пусто — не задано (null), «0» — ноль. До 3 знаков после запятой, 0…24. */
+export function parseTabel(v) {
+  const s = String(v ?? '').trim().replace(',', '.');
+  if (!s) return { ok: true, value: null };
+  if (!/^\d{1,2}(\.\d{1,3})?$/.test(s) || Number(s) > 24) return { ok: false, error: 'Часы в табель — число от 0 до 24, например 3,6' };
+  return { ok: true, value: String(Number(s)) };
+}
+/** Точная сумма десятичных значений (в тысячных долях часа) */
+export const tabelMilli = (v) => (v == null || v === '' ? null : Math.round(Number(String(v).replace(',', '.')) * 1000));
+export const sumTabel = (list) => list.reduce((s, v) => s + (tabelMilli(v) || 0), 0) / 1000;
+/** Табельные часы записи календаря: ручная правка на дату → значение справочника на момент ввода. legacy — запись создана до обновления. */
+export function tabelOfEntry(d = {}) {
+  const v = d.tabel_manual != null && d.tabel_manual !== '' ? d.tabel_manual : d.tabel_hours;
+  return { milli: tabelMilli(v), legacy: !('tabel_hours' in d), manual: d.tabel_manual != null && d.tabel_manual !== '', source: d.tabel_hours ?? null };
+}
+export const fmtTabel = (h) => (h == null ? '—' : `${String(Math.round(h * 1000) / 1000).replace('.', ',')} ч`);

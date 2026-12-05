@@ -155,10 +155,10 @@ authRoutes.post('/change-password', requireAuth(), async (c) => {
 // Частота ограничена через D1 (без записей в KV): не больше 5 запросов в час с одного адреса (хранится только хэш адреса).
 const RESET_PER_HOUR = 5;
 authRoutes.post('/forgot', async (c) => {
-  const { login } = await c.req.json().catch(() => ({}));
-  const generic = { ok: true, message: 'Запрос отправлен главному администратору. Он задаст вам временный пароль и передаст его лично. Письма на почту не отправляются.' };
-  const l = String(login || '').trim().slice(0, 200);
-  if (!l) return c.json({ error: 'Укажите логин или телефон' }, 400);
+  const b = await c.req.json().catch(() => ({}));
+  const generic = { ok: true, message: 'Запрос принят' };
+  const l = String(b.identifier ?? b.login ?? '').trim().slice(0, 200);
+  if (!l) return c.json({ error: 'Укажите логин или номер телефона' }, 400);
   const ipHash = await sha256('reset:' + (c.req.header('CF-Connecting-IP') || 'local'));
   const now = nowIso();
   const n = (await c.env.DB.prepare('SELECT COUNT(*) n FROM reset_attempts WHERE ip_hash=? AND at>?').bind(ipHash, new Date(Date.now() - 3600e3).toISOString()).first())?.n || 0;
@@ -167,11 +167,15 @@ authRoutes.post('/forgot', async (c) => {
     c.env.DB.prepare('INSERT INTO reset_attempts (ip_hash, at) VALUES (?,?)').bind(ipHash, now),
     c.env.DB.prepare('DELETE FROM reset_attempts WHERE at<?').bind(new Date(Date.now() - 86400e3).toISOString()),
   ]);
-  // Поиск учётной записи и заявка — в фоне: время ответа не зависит от того, есть ли такой пользователь
+  // Заявка создаётся всегда (и без совпадения — главный администратор видит, что ввели). Ответ одинаковый в любом случае.
+  // Подача заявки пароль не меняет. Повтор с тем же идентификатором, пока заявка открыта, отсекается уникальным индексом.
   const work = (async () => {
+    const phone = normPhone(l);
+    const kind = phone && /^[\d\s()+-]+$/.test(l) ? 'phone' : 'login';
+    const norm = kind === 'phone' ? phone : l.toLowerCase();
     const row = await findByLogin(c.env, l);
-    if (!row || !row.active || row.is_owner) return; // главному администратору просить некого — пароль меняется через seed (см. docs/SETUP.md)
-    await c.env.DB.prepare('INSERT OR IGNORE INTO password_reset_requests (user_id, login, created_at) VALUES (?,?,?)').bind(row.id, row.login, now).run(); // вторая открытая заявка отсекается индексом
+    const uid = row && row.active ? row.id : null;
+    await c.env.DB.prepare('INSERT OR IGNORE INTO access_requests (identifier, ident_norm, kind, user_id, created_at) VALUES (?,?,?,?,?)').bind(l, norm, kind, uid, now).run();
   })().catch((e) => console.error('forgot', String(e?.message || e)));
   try { c.executionCtx.waitUntil(work); } catch { await work; }
   return c.json(generic);

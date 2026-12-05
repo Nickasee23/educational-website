@@ -52,7 +52,7 @@ export function AdminSite() {
       <div class="tabs scroll">{TABS.map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
 
       {tab === 'login' && <Card>
-        <p class="muted small">До входа показываются только название «Учебный центр», форма входа, восстановление пароля и кнопка «Что это за сайт?». Надписей «Арена» и «Метрополитен» нет.</p>
+        <p class="muted small">До входа показываются только название сайта, форма входа, восстановление пароля и кнопка «Что это за сайт?». Надписей «Арена» и «Метрополитен» нет.</p>
         <label class="row"><input type="checkbox" checked={about.enabled !== false} onChange={(e) => setH({ about: { ...about, enabled: e.target.checked } })} /> Показывать кнопку «Что это за сайт?»</label>
         <Field label="Подпись кнопки"><input value={about.button} onInput={(e) => setH({ about: { ...about, button: e.target.value } })} /></Field>
         <Field label="Заголовок окна"><input value={about.title} onInput={(e) => setH({ about: { ...about, title: e.target.value } })} /></Field>

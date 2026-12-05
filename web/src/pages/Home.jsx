@@ -7,12 +7,12 @@ import { navigate, Card, Empty, Icon, iconTone, callName, fmtDate, useAsync } fr
 function OwnerResetNotice() {
   const r = useAsync(() => api('/api/admin/password-requests/count'), []);
   const n = r.data?.open || 0;
-  return n ? <Card class="warn">Запросов на сброс пароля: <b>{n}</b>. <a href="#/admin/password-requests">Открыть и задать временный пароль</a>.</Card> : null;
+  return n ? <Card class="warn">Запросов на восстановление: <b>{n}</b>. <a href="#/admin/password-requests">Открыть заявки</a>.</Card> : null;
 }
 import { wallFor, VideoWall } from '../lib/look.jsx';
 
 export const HOME_DEFAULT = {
-  title: 'Учебный центр', creator: 'Создатель — Никита Зиновьев', city: 'Екатеринбург',
+  title: 'Личный кабинет', creator: 'Автор личного кабинета — Никита Зиновьев', city: 'Екатеринбург',
   links: [{ id: 'tg', label: 'Telegram', url: '', visible: true }, { id: 'vk', label: 'ВКонтакте', url: '', visible: true }],
   widgets: { pos: 'top', items: [{ id: 'clock', on: true }, { id: 'weather', on: true }, { id: 'news', on: false, url: '' }, { id: 'video', on: false, title: 'Екатеринбург' }] },
 };
@@ -99,7 +99,7 @@ export function Home() {
       {wall && <VideoWall wall={wall} />}
       <div class={`container home-wrap pos-${cfg.widgets.pos || 'top'}`}>
         <div class="home-head">
-          <div class="home-brand">{cfg.title}</div>
+          <div class="home-brand">{settings.site?.title || cfg.title}</div>
           <div class="home-creator">{cfg.creator}</div>
           {links.length > 0 && <div class="home-links">{links.map((l) => <a key={l.id} class="soc" href={l.url} target="_blank" rel="noopener"><Icon name={l.id === 'vk' ? 'vk' : l.id === 'tg' ? 'telegram' : 'link'} size={18} /><span>{l.label}</span></a>)}</div>}
         </div>

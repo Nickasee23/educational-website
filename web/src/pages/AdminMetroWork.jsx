@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, useAsync, ImagePicker, SampleBadge } from '../ui.jsx';
-import { calcShift, checkOps, fmtH, clock, DAY_LABEL } from '../lib/shifts-core.js';
+import { calcShift, checkOps, fmtH, fmtHM, clock, DAY_LABEL, typeOf, parseTabel, fmtTabel } from '../lib/shifts-core.js';
 import { computePay, DEFAULT_PAY, VARS, parse, refs } from '../lib/pay-core.js';
 import { WORKCAL_DEFAULT, holidaysOf } from '../lib/workcal.js';
 
@@ -16,8 +16,8 @@ export function AdminShifts() {
   const { query } = useApp();
   const [tab, setTab] = useState(query.tab || 'tpl');
   return (<div class="container wide"><Header title="Метрополитен: смены" back="/admin" />
-    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['expl', 'Разъяснения смен'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
-    {tab === 'tpl' && <Templates />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
+    <div class="tabs scroll">{[['tpl', 'Справочник смен'], ['trans', 'Переходы ночь → утро'], ['expl', 'Разъяснения смен'], ['types', 'Типы операций'], ['cal', 'Производственный календарь']].map(([k, t]) => <button key={k} class={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+    {tab === 'tpl' && <Templates />}{tab === 'trans' && <Transitions />}{tab === 'expl' && <Explanations />}{tab === 'types' && <OpTypes />}{tab === 'cal' && <WorkCal />}
   </div>);
 }
 
@@ -27,10 +27,16 @@ function Templates() {
   if (r.loading) return <Loading />;
   if (r.error) return <ErrorBox error={r.error} />;
   const list = r.data.items.filter((t) => !q || (t.code + ' ' + (t.name || '')).toLowerCase().includes(q.toLowerCase()));
+  // проверка: первая цифра номера не 1/2/3 или категория противоречит типу по номеру
+  const CAT_OF = { morning: ['split', 'day', 'cross'], day: ['day', 'evening', 'cross'], night: ['night', 'cross', 'split'] };
+  const conflicts = r.data.items.filter((t) => t.status !== 'ended' && (typeOf(t.code).conflict || !(CAT_OF[typeOf(t.code).key] || []).includes(t.category)));
+  const noTabel = r.data.items.filter((t) => t.status === 'published' && !t.is_sample && t.tabel_hours == null).length;
   return (<>
+    {conflicts.length > 0 && <div class="warn small"><b>Проверка типов смен ({conflicts.length}):</b> {conflicts.map((t) => <button key={t.id} class="chip" onClick={() => setEd(t)}>{t.code} — {typeOf(t.code).conflict ? 'первая цифра не 1/2/3' : `категория «${(CATS.find((c) => c[0] === t.category) || [])[1] || t.category}» при типе «${typeOf(t.code).label}»`}</button>)}</div>}
+    {noTabel > 0 && <p class="small muted">Без «Часов в табель»: {noTabel} действующих смен — в расчёте они предварительные.</p>}
     <div class="row wrap" style="gap:8px"><input type="search" placeholder="Код или название" value={q} onInput={(e) => setQ(e.target.value)} style="flex:1" /><Btn onClick={() => setEd({ code: '', category: 'day', days: ['any'], segments: [{ start: '08:00', end: '16:00' }], breaks: [], extra: [], status: 'published' })}>+ Создать смену</Btn></div>
-    <div class="list" style="margin-top:8px">{list.map((t) => <div key={t.id} class="list-item"><span class="grow"><b class="mono">{t.code}</b> {t.name} <SampleBadge show={t.is_sample} />{t.status !== 'published' && <Badge tone="gray">{t.status === 'ended' ? 'завершён' : 'черновик'}</Badge>}<br />
-      <span class="small muted">{t.segments.map((s) => `${s.start}–${s.end}`).join(' + ')} · {(t.days || []).map((d) => DAY_LABEL[d] || d).join(', ')} · ред. {t.version}{t.valid_from ? ` · с ${t.valid_from}` : ''}{t.valid_to ? ` по ${t.valid_to}` : ''} · использован: {t.used}</span></span>
+    <div class="list" style="margin-top:8px">{list.map((t) => <div key={t.id} class="list-item"><span class="grow"><b class="mono">{t.code}</b> <span class="type-chip" style={{ background: typeOf(t.code).bg, color: typeOf(t.code).color, borderColor: typeOf(t.code).color }}>{typeOf(t.code).label}</span> {t.name} <SampleBadge show={t.is_sample} />{t.status !== 'published' && <Badge tone="gray">{t.status === 'ended' ? 'завершён' : 'черновик'}</Badge>}<br />
+      <span class="small muted">{t.segments.map((s) => `${s.start}–${s.end}`).join(' + ')} · {(t.days || []).map((d) => DAY_LABEL[d] || d).join(', ')} · в табель {t.tabel_hours != null ? fmtTabel(Number(t.tabel_hours)) : '—'} · ред. {t.version}{t.valid_from ? ` · с ${t.valid_from}` : ''}{t.valid_to ? ` по ${t.valid_to}` : ''} · использован: {t.used}</span></span>
       <span class="row" style="gap:4px"><Btn kind="secondary" onClick={() => setEd(t)}>Изменить</Btn><Btn kind="ghost" onClick={async () => { await api(`/api/metro/admin/work/shifts/${t.id}/copy`, { method: 'POST' }); toast('Копия создана (черновик)'); r.reload(); }}>Копировать</Btn>
         {!t.used && <Btn kind="ghost" onClick={async () => { if (!confirm('Удалить неиспользованный шаблон?')) return; try { await api('/api/metro/admin/work/shifts/' + t.id, { method: 'DELETE' }); r.reload(); } catch (e) { toast(e.message, 'err'); } }}>Удалить</Btn>}</span></div>)}
       {!list.length && <Empty>Справочник пуст. Нажмите «Создать смену».</Empty>}</div>
@@ -43,7 +49,8 @@ function TplEditor({ t: t0, onClose, onSaved }) {
   const prev = calcShift(date, t, {});
   const save = async () => {
     try {
-      const body = { code: t.code, name: t.name, category: t.category, days: t.days, segments: t.segments, breaks: t.breaks, extra: t.extra, norm_paid_min: t.norm_paid_min, valid_from: t.valid_from, valid_to: t.valid_to, basis: t.basis, status: t.status, note: t.note };
+      if (!parseTabel(t.tabel_hours).ok) { toast(parseTabel(t.tabel_hours).error, 'err'); return; }
+      const body = { code: t.code, name: t.name, category: t.category, days: t.days, segments: t.segments, breaks: t.breaks, extra: t.extra, norm_paid_min: t.norm_paid_min, valid_from: t.valid_from, valid_to: t.valid_to, basis: t.basis, status: t.status, note: t.note, tabel_hours: t.tabel_hours ?? '', split_work: t.split_work_set || t.split_work_touched ? t.split_work : null };
       const r = t.id ? await api('/api/metro/admin/work/shifts/' + t.id, { method: 'PUT', body }) : await api('/api/metro/admin/work/shifts', { method: 'POST', body });
       toast(r.message || 'Сохранено'); onSaved();
     } catch (e) { toast(e.message, 'err'); }
@@ -62,6 +69,9 @@ function TplEditor({ t: t0, onClose, onSaved }) {
       <Field label="Документированные поправки (мин)" hint="Например, оплачиваемые 30 минут на приёмку/сдачу, если они не внесены интервалом">{(t.extra || []).map((x, i) => <div class="row" key={i} style="gap:6px"><input type="number" value={x.min} onInput={(e) => set({ extra: t.extra.map((y, j) => (j === i ? { ...y, min: Number(e.target.value) } : y)) })} style="width:90px" /><input placeholder="основание" value={x.reason || ''} onInput={(e) => set({ extra: t.extra.map((y, j) => (j === i ? { ...y, reason: e.target.value } : y)) })} style="flex:1" /><button class="icon-btn" aria-label="Удалить" onClick={() => set({ extra: t.extra.filter((_, j) => j !== i) })}>✕</button></div>)}<Btn kind="ghost" onClick={() => set({ extra: [...(t.extra || []), { min: 30, reason: '' }] })}>+ Поправка</Btn></Field>
       <div class="row wrap" style="gap:8px"><Field label="Нормативная оплачиваемая длительность, мин"><input type="number" value={t.norm_paid_min ?? ''} onInput={(e) => set({ norm_paid_min: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
         <Field label="Действует с"><input type="date" value={t.valid_from || ''} onInput={(e) => set({ valid_from: e.target.value })} /></Field><Field label="по"><input type="date" value={t.valid_to || ''} onInput={(e) => set({ valid_to: e.target.value })} /></Field></div>
+      <div class="row wrap" style="gap:8px"><Field label="Часы в табель" hint="Вводится вручную, например 3,6. Пусто — не задано (предварительно), 0 — ноль. Прежние записи календаря не меняются."><input inputMode="decimal" class={parseTabel(t.tabel_hours).ok ? '' : 'invalid'} value={t.tabel_hours == null ? '' : String(t.tabel_hours).replace('.', ',')} onInput={(e) => set({ tabel_hours: e.target.value })} /></Field>
+        <Field label="Разрывная работа (161/162)"><select value={t.split_work_set || t.split_work_touched ? String(t.split_work ? 1 : 0) : ''} onChange={(e) => set({ split_work: e.target.value === '' ? null : Number(e.target.value), split_work_touched: e.target.value !== '', split_work_set: false })}><option value="">По категории ({t.category === 'split' ? 'да' : 'нет'})</option><option value="1">Да — подтверждено</option><option value="0">Нет</option></select></Field></div>
+      <div class="small">Тип по номеру: <b style={{ color: typeOf(t.code).color }}>{typeOf(t.code).label}</b>{typeOf(t.code).conflict ? ' — проверьте номер' : ''}</div>
       <Field label="Основание (документ)"><input value={t.basis || ''} onInput={(e) => set({ basis: e.target.value })} /></Field>
       <Field label="Статус"><select value={t.status} onChange={(e) => set({ status: e.target.value })}><option value="published">Действует</option><option value="draft">Черновик</option><option value="ended">Завершён</option></select></Field>
       {t.used > 0 && <p class="small warn-text">Шаблон использован в {t.used} сменах: изменение времени создаст новую редакцию с даты «Действует с»; прежние смены сохранят свои интервалы.</p>}
@@ -69,7 +79,7 @@ function TplEditor({ t: t0, onClose, onSaved }) {
     <div class="node-prev"><Card><b>Предпросмотр на дате</b> <input type="date" value={date} onInput={(e) => setDate(e.target.value)} />
       <div class="small">Отрезки: {prev.segs.map((s) => `${clock(s.start)}–${clock(s.end)}${s.end > 1440 ? ' (след.)' : ''}`).join(' + ') || '—'}</div>
       <div class="small">Перерывы: {prev.breaks.map((b) => `${clock(b.start)}–${clock(b.end)} ${b.paid ? 'оплач.' : 'неоплач.'}`).join(', ') || 'нет'}</div>
-      <div class="small">Работа: <b>{fmtH(prev.work)}</b> · оплачиваемое: <b>{fmtH(prev.paid)}</b></div>
+      <div class="small">Работа: <b>{fmtH(prev.work)}</b> · оплачиваемое: <b>{fmtH(prev.paid)}</b> · продолжительность по раскладке: <b>{fmtHM(prev.paid)}</b></div>
       <div class="small">До полуночи {fmtH(prev.beforeMid)} · после {fmtH(prev.afterMid)} · ночью (22–06) {fmtH(prev.night)}</div>
       {prev.gaps.length > 0 && <div class="small">Разрыв: {prev.gaps.map((g) => `${clock(g.start)}–${clock(g.end)} (${fmtH(g.min)})`).join(', ')}</div>}
       {t.basis && <div class="small">Основание: {t.basis}</div>}
@@ -85,6 +95,29 @@ function TplEditor({ t: t0, onClose, onSaved }) {
   </Modal>);
 }
 
+function Transitions() {
+  const r = useAsync(() => api('/api/metro/admin/work/transitions'), []);
+  const [ed, setEd] = useState(null);
+  if (r.loading) return <Loading />;
+  if (r.error) return <ErrorBox error={r.error} />;
+  const save = async () => { try { if (ed.id) await api('/api/metro/admin/work/transitions/' + ed.id, { method: 'PUT', body: ed }); else await api('/api/metro/admin/work/transitions', { method: 'POST', body: ed }); toast('Сохранено'); setEd(null); r.reload(); } catch (e) { toast(e.message, 'err'); } };
+  const ST = { approved: ['green', 'утверждено'], draft: ['gray', 'черновик'], ended: ['gray', 'завершено'] };
+  return (<>
+    <p class="small muted">Какая утренняя смена следует за ночной. Машинистам предлагаются только утверждённые записи; при вводе ночной смены утренняя добавляется на следующий день одной операцией (занятый день не перезаписывается без явного выбора).</p>
+    <Btn onClick={() => setEd({ night_code: '', morning_code: '', status: 'approved', source: '' })}>+ Добавить переход</Btn>
+    <div class="list" style="margin-top:8px">{r.data.items.map((x) => <div key={x.id} class="list-item"><span class="grow"><b class="mono">{x.night_code}</b> → <b class="mono">{x.morning_code}</b> <Badge tone={ST[x.status]?.[0]}>{ST[x.status]?.[1]}</Badge><br /><span class="small muted">{x.valid_from ? `с ${x.valid_from} ` : ''}{x.valid_to ? `по ${x.valid_to} ` : ''}{x.source ? `· источник: ${x.source}` : ''}{x.note ? ` · ${x.note}` : ''}</span></span>
+      <span class="row" style="gap:4px"><Btn kind="secondary" onClick={() => setEd(x)}>Изменить</Btn><Btn kind="ghost" onClick={async () => { if (!confirm('Удалить переход?')) return; await api('/api/metro/admin/work/transitions/' + x.id, { method: 'DELETE' }); r.reload(); }}>Удалить</Btn></span></div>)}
+      {!r.data.items.length && <Empty>Таблица переходов пуста. Исходные таблицы переходов в присланных материалах не найдены — добавьте записи вручную или пришлите фото таблиц.</Empty>}</div>
+    {ed && <Modal title={ed.id ? 'Переход' : 'Новый переход'} onClose={() => setEd(null)}>
+      <div class="row wrap" style="gap:8px"><Field label="Ночная смена (номер)"><input class="mono" value={ed.night_code} onInput={(e) => setEd({ ...ed, night_code: e.target.value })} /></Field><Field label="Утренняя смена (номер)"><input class="mono" value={ed.morning_code} onInput={(e) => setEd({ ...ed, morning_code: e.target.value })} /></Field></div>
+      <div class="row wrap" style="gap:8px"><Field label="Действует с"><input type="date" value={ed.valid_from || ''} onInput={(e) => setEd({ ...ed, valid_from: e.target.value })} /></Field><Field label="по"><input type="date" value={ed.valid_to || ''} onInput={(e) => setEd({ ...ed, valid_to: e.target.value })} /></Field></div>
+      <Field label="Статус"><select value={ed.status} onChange={(e) => setEd({ ...ed, status: e.target.value })}><option value="approved">Утверждено</option><option value="draft">Черновик (на проверке)</option><option value="ended">Завершено</option></select></Field>
+      <Field label="Источник (документ, фото)"><input value={ed.source || ''} onInput={(e) => setEd({ ...ed, source: e.target.value })} /></Field>
+      <Field label="Примечание"><input value={ed.note || ''} onInput={(e) => setEd({ ...ed, note: e.target.value })} /></Field>
+      <div class="row modal-actions" style="justify-content:flex-end;gap:8px"><Btn kind="secondary" onClick={() => setEd(null)}>Отмена</Btn><Btn onClick={save}>Сохранить</Btn></div>
+    </Modal>}
+  </>);
+}
 function Explanations() {
   const r = useAsync(() => api('/api/metro/admin/work/explanations'), []);
   const tp = useAsync(() => api('/api/metro/admin/work/shifts'), []);
