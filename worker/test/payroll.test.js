@@ -38,7 +38,7 @@ describe('октябрь 2026 по квитку (стр. 12–15)', () => {
 });
 describe('сентябрь 2026: премия и галочка (стр. 14)', () => {
   const S = { month: '2026-09', tariff: 60501, quarterNorm: 528, monthNorm: 176, override: { tabel: 115.6, night: 12.6, evening: 36, split: 71.2 }, profile: { seniority_start: '2024-05-01' },
-    confirmed: { overtime_hours: 6.5, overtime: [2502.54, 2502.54], seniority: 5941.42 } };
+    confirmed: { overtime_hours: 6.5 } };
   it('галочка снята: база 57 200,41 → 22 880,16', () => { const r = computeMonth(S); expect(r.bonus.base).toBe(57200.41); expect(r.bonus.amount).toBe(22880.16); });
   it('галочка установлена: (57 200,41 + 2 502,54 × 2) × 40% = 24 882,20; РК 13 954,37; начислено 106 983,48; остаток 51 971,88', () => {
     const r = computeMonth({ ...S, bonus_overtime: true, confirmed: { ...S.confirmed, ndfl: 13907 }, paid: { advance: 40034.77 } });
@@ -49,9 +49,36 @@ describe('сентябрь 2026: премия и галочка (стр. 14)', (
     expect(r.withholding.total).toBe(14976.83);
     expect(r.remainder).toBe(51971.88);
   });
-  it('выслуга по формуле 5 340,81 против 5 941,42 в квитке — помечается для сверки', () => {
+  it('выслуга считается сама: 5 340,81 + 12% × (2 502,54 × 2) = 5 941,42 (без ручного ввода)', () => {
     const l = computeMonth(S).lines.find((x) => x.code === '49');
-    expect(l.calc).toBe(5340.81); expect(l.amount).toBe(5941.42); expect(l.note).toMatch(/сверки/);
+    expect(l.amount).toBe(5941.42); expect(l.hours_part).toBe(5340.81); expect(l.overtime_part).toBe(600.61);
+    expect(l.confirmed).toBeFalsy(); expect(l.note).toBeFalsy();
+    // авто-суммы сверхурочных С × ч × 1,12 совпадают с квитком
+    expect(computeMonth(S).lines.filter((x) => x.code === '72.74' || x.code === '73.76').map((x) => x.amount)).toEqual([2502.54, 2502.54]);
+  });
+  it('полная сверка сентября: начислено 106 983,48; профвзнос 1 069,83; остаток при фактическом НДФЛ и авансе — 51 971,88', () => {
+    const auto = computeMonth({ ...S, bonus_overtime: true, paid: { advance: 40034.77 } });
+    const L = Object.fromEntries(auto.lines.map((l) => [l.code, l.amount]));
+    expect(L['7']).toBe(39738.16);
+    expect(L['26']).toBe(1697.88);
+    expect(L['57']).toBe(4768.58);
+    expect(L['90']).toBe(2772.05);
+    expect(L['161/162']).toBe(8223.74);
+    expect(L['72.74']).toBe(2502.54); expect(L['73.76']).toBe(2502.54);
+    expect(L['49']).toBe(5941.42);
+    expect(L['11']).toBe(24882.20);
+    expect(auto.bonus.base).toBe(62205.49);
+    expect(auto.district.amount).toBe(13954.37);
+    expect(auto.accrued).toBe(106983.48);
+    expect(auto.withholding.union).toBe(1069.83);
+    // НДФЛ: 13% от 106 983,48 = 13 907,8524 → 13 908 ₽; в квитке 13 907 (1 ₽) — необязательное уточнение
+    expect(auto.withholding.ndfl_calc).toBe(13908);
+    expect(auto.withholding.ndfl).toBe(13908);
+    expect(auto.remainder).toBe(51970.88);
+    const slip = computeMonth({ ...S, bonus_overtime: true, confirmed: { overtime_hours: 6.5, ndfl: 13907 }, paid: { advance: 40034.77 } });
+    expect(slip.withholding.ndfl).toBe(13907);
+    expect(slip.withholding.total).toBe(14976.83);
+    expect(slip.remainder).toBe(51971.88);
   });
 });
 describe('выслуга (стр. 13)', () => {

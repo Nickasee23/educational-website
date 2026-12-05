@@ -150,13 +150,13 @@ export function PayPage() {
             </td></tr>]; })}</tbody>
           <tfoot><tr><td colSpan={3}><b>Начислено</b></td><td><b>{fmtRub(R.accrued)}</b></td><td colSpan={2} /></tr></tfoot>
         </table></div>
-        <details class="small" open={!!(S.ot1 || S.seniority || S.bonus_adjust || (S.extra || []).length)}><summary>Дополнить по квитку (необязательно): сверхурочные, выслуга, корректировки, прочие</summary>
-          <p class="small muted">Всё основное считается само по сменам и профилю. Здесь — только то, чего нет в календаре (отпуск, больничный) или уточнение по квитку.</p>
+        <details class="small" open={!!(S.ot1 || S.seniority || S.bonus_adjust || (S.extra || []).length)}><summary>Необязательные уточнения и прочие начисления</summary>
+          <p class="small muted">Оклад, доплаты, выслуга, сверхурочные, премия, РК, НДФЛ и профвзнос считаются сами. Здесь — только отпуск и больничный (формулы среднего нет) или замена суммы, если она в квитке другая.</p>
           <div class="pay-prof">
             <Field label="Сверхурочные, часы" hint={otAuto ? `Автоматически: ${h3(otAuto.hours)} ч` : 'Пусто — считается автоматически в последнем месяце квартала'}><NumIn value={S.ot_hours} label="Сверхурочные часы" ph={otAuto ? h3(otAuto.hours) : 'Авто'} onInput={(v) => setS('ot_hours', v)} /></Field>
-            <Field label="Вид 72.74 — оплата сверхурочных, ₽"><NumIn value={S.ot1} label="72.74" onInput={(v) => setS('ot1', v)} /></Field>
-            <Field label="Вид 73.76 — доплата за сверхурочные, ₽"><NumIn value={S.ot2} label="73.76" onInput={(v) => setS('ot2', v)} /></Field>
-            <Field label="Выслуга (вид 49) по квитку, ₽" hint="Если указана — используется вместо расчётной, расчётная показывается рядом"><NumIn value={S.seniority} label="Выслуга по квитку" onInput={(v) => setS('seniority', v)} /></Field>
+            <Field label="Вид 72.74 — оплата сверхурочных, ₽" hint="Пусто — С × ч × 1,12"><NumIn value={S.ot1} label="72.74" onInput={(v) => setS('ot1', v)} /></Field>
+            <Field label="Вид 73.76 — доплата за сверхурочные, ₽" hint="Пусто — С × ч × 1,12"><NumIn value={S.ot2} label="73.76" onInput={(v) => setS('ot2', v)} /></Field>
+            <Field label="Заменить выслугу вручную, ₽" hint="Необязательно. По умолчанию: % выслуги × (оклад × 1,12 + обе строки сверхурочных)"><NumIn value={S.seniority} label="Замена выслуги" ph="Считается сама" onInput={(v) => setS('seniority', v)} /></Field>
             <Field label="Корректировка премии, ₽"><NumIn value={S.bonus_adjust} label="Корректировка премии" onInput={(v) => setS('bonus_adjust', v)} /></Field>
             <Field label="Основание корректировки"><input value={S.bonus_adjust_note || ''} onInput={(e) => setS('bonus_adjust_note', e.target.value)} /></Field>
             <HistoryEdit title="Прочие начисления (отпуск, больничный и т. п.)" rows={S.extra || []} cols={[['code', 'Вид', 'text'], ['title', 'Название', 'text'], ['amount', 'Сумма, ₽', 'num'], ['district', 'РК', 'bool'], ['union', 'В базу профвзноса', 'bool']]} onChange={(v) => setS('extra', v)} />

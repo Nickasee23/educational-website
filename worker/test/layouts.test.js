@@ -54,11 +54,11 @@ describe('Выслуга по формуле', () => {
 
 describe('Сверхурочные автоматически', () => {
   const base = { month: '2026-09', tariff: 60501, quarterNorm: 528, monthNorm: 176, days: [{ date: '2026-09-10', tabel: 100, night: 0, evening: 0, split: 0, holiday: 0 }], profile: {} };
-  it('часы квартала → оплата и доплата С × ч каждая', () => {
+  it('часы квартала → оплата и доплата С × ч × 1,12 каждая (как в квитке 2 502,54)', () => {
     const r = computeMonth({ ...base, overtime_auto: { hours: 6.5 } });
     const C = 60501 * 3 / 528;
     const l1 = r.lines.find((l) => l.code === '72.74'), l2 = r.lines.find((l) => l.code === '73.76');
-    expect(l1.auto).toBe(true); expect(l1.amount).toBeCloseTo(Math.round(C * 6.5 * 100) / 100, 2); expect(l2.amount).toBe(l1.amount);
+    expect(l1.auto).toBe(true); expect(l1.amount).toBe(Math.round(C * 6.5 * 1.12 * 100) / 100); expect(l1.amount).toBe(2502.54); expect(l2.amount).toBe(l1.amount);
   });
   it('строка 7, вредность и выслуга — все табельные часы; сверхурочные отдельными строками (квиток сентября)', () => {
     const C = 60501 * 3 / 528;
@@ -71,14 +71,14 @@ describe('Сверхурочные автоматически', () => {
     expect(r.lines.find((l) => l.code === '72.74').hours).toBe(6.5);
     // сентябрьский квиток: вид 7 = 115,60 ч → 39 738,16; вредность тоже по 115,60 (база премии 57 200,41);
     // вычесть 6,50 из вида 7 дало бы 37 503,74 — квитку не соответствует
-    const S = { month: '2026-09', tariff: 60501, quarterNorm: 528, monthNorm: 176, override: { tabel: 115.6, night: 12.6, evening: 36, split: 71.2 }, profile: { seniority_start: '2024-05-01' }, confirmed: { overtime_hours: 6.5, overtime: [2502.54, 2502.54], seniority: 5941.42 } };
+    const S = { month: '2026-09', tariff: 60501, quarterNorm: 528, monthNorm: 176, override: { tabel: 115.6, night: 12.6, evening: 36, split: 71.2 }, profile: { seniority_start: '2024-05-01' }, confirmed: { overtime_hours: 6.5 } };
     const s = computeMonth(S);
     expect(s.lines.find((l) => l.code === '7').hours).toBe(115.6);
     expect(s.lines.find((l) => l.code === '7').amount).toBe(39738.16);
     expect(s.lines.find((l) => l.code === '57').hours).toBe(115.6);
     expect(s.lines.find((l) => l.code === '49').hours).toBe(115.6);
-    expect(s.lines.find((l) => l.code === '49').calc).toBe(5340.81);
     expect(s.lines.find((l) => l.code === '49').amount).toBe(5941.42);
+    expect(s.lines.find((l) => l.code === '49').hours_part).toBe(5340.81);
     expect(s.bonus.base).toBe(57200.41);
     expect(s.lines.filter((l) => l.code === '72.74' || l.code === '73.76').map((l) => l.amount)).toEqual([2502.54, 2502.54]);
   });
