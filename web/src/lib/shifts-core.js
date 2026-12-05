@@ -6,6 +6,8 @@
 export const toMin = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 export const fmtHM = (min) => { const s = min < 0 ? '−' : ''; min = Math.abs(Math.round(min)); return `${s}${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`; };
 export const fmtH = (min) => { const h = Math.floor(Math.abs(min) / 60), m = Math.round(Math.abs(min) % 60); return `${min < 0 ? '−' : ''}${h} ч${m ? ` ${m} мин` : ''}`; };
+/** «0 ч 00 мин» — всегда с минутами (вечерние часы: ноль показывается явно, а не сообщением об ошибке) */
+export const fmtHM0 = (min) => { const a = Math.round(Math.abs(min || 0)); return `${min < 0 ? '−' : ''}${Math.floor(a / 60)} ч ${String(a % 60).padStart(2, '0')} мин`; };
 export const clock = (abs) => { const d = ((abs % 1440) + 1440) % 1440; return `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`; };
 
 // даты как дни от эпохи (UTC-полдень, без часовых поясов)
@@ -154,7 +156,7 @@ export const DAY_LABEL = { any: 'любой день', weekday: 'будни', we
 
 /** Месячный итог по записям календаря. entries: [{date, kind, data:{segments,breaks,extra,norm_paid_min,code,category}}] */
 export function monthTotals(ym, entries, opts = {}) {
-  const t = { shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
+  const t = { tabelParts: [], shifts: 0, work: 0, paid: 0, night: 0, evening: 0, holiday: 0, dayoffWork: 0, split: 0, gapMin: 0, splitBase: 0, dayoffs: 0, filled: 0, days: daysInMonth(ym), rows: [], issues: [], tabelMilli: 0, tabelLegacy: 0, tabelMissing: 0, layoutMin: 0, payDays: {} };
   const own = new Set(entries.filter((e) => e.kind === 'dayoff').map((e) => e.date));
   const pairs = opts.splitAuto ? splitPairs(entries) : null;
   t.pairs = 0; t.nightNoNight = 0;
@@ -174,7 +176,13 @@ export function monthTotals(ym, entries, opts = {}) {
     const split = pairs ? !!pr : !!(opts.splitWork ? opts.splitWork(e.data) : false);
     if (pairs && monthOf(e.date) === ym) { if (pr?.role === 'night') t.pairs++; else if (!pr && isNightCode(e.data?.code)) t.nightNoNight++; }
     for (const p of r.pieces) { if (monthOf(p.date) !== ym) continue; const o = (t.payDays[p.date] ||= { date: p.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.night += p.night / 60; o.evening += p.evening / 60; o.holiday += p.holiday / 60; if (split) o.split += p.min / 60; }
-    if (monthOf(e.date) === ym) { const o = (t.payDays[e.date] ||= { date: e.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.tabel += (tb.milli != null ? tb.milli : Math.round((r.paid / 60) * 1000)) / 1000; }
+    if (monthOf(e.date) === ym) {
+      const th = (tb.milli != null ? tb.milli : Math.round((r.paid / 60) * 1000)) / 1000;
+      const o = (t.payDays[e.date] ||= { date: e.date, tabel: 0, night: 0, evening: 0, split: 0, holiday: 0 }); o.tabel += th;
+      // табельные часы смены по местным датам частей (переход через полночь, в т. ч. 31.12 → 01.01): нужны для надбавок с датой начала (старший машинист)
+      const tot = r.pieces.reduce((s, p) => s + p.min, 0);
+      if (tot > 0) for (const p of r.pieces) t.tabelParts.push({ date: p.date, hours: th * p.min / tot }); else t.tabelParts.push({ date: e.date, hours: th });
+    }
     if (!m) continue;
     const share = r.work ? m.work / r.work : 0;
     t.work += m.work; t.paid += Math.round(r.paid * share); t.night += m.night; t.evening += m.evening; t.holiday += m.holiday;

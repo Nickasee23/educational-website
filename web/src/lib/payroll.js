@@ -16,6 +16,11 @@ export const SENIORITY_SCALE = [
 export const rub = (x) => (x == null || !Number.isFinite(x) ? null : Math.round((x + Math.sign(x) * 1e-9) * 100) / 100);
 export const fmtRub = (x) => (x == null ? '—' : x.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽');
 
+// Старший машинист (ТЗ-2, стр. 2): 5% от оплаты по виду 7 за часы, попавшие в период назначения, но не раньше 01.01.2027.
+export const SENIOR_FROM = '2027-01-01', SENIOR_PCT = 5;
+/** Назначения старшего машиниста: profile.senior_history [{from, to?, basis?}] (дата окончания входит в период) */
+export const seniorPeriods = (profile = {}) => (Array.isArray(profile.senior_history) ? profile.senior_history : []).filter((x) => x && x.from);
+export const seniorOn = (profile, date) => date >= SENIOR_FROM && seniorPeriods(profile).some((x) => x.from <= date && (!x.to || date <= x.to));
 /** Квартал месяца 'YYYY-MM' → номер 1..4 и месяцы квартала */
 export const quarterOf = (ym) => { const m = Number(ym.slice(5, 7)); const q = Math.ceil(m / 3); return { q, months: [0, 1, 2].map((i) => `${ym.slice(0, 4)}-${String((q - 1) * 3 + 1 + i).padStart(2, '0')}`) }; };
 /** Часовая ставка = тариф × 3 / норма квартала (= тариф / средняя месячная норма квартала) */
@@ -76,6 +81,25 @@ export function computeMonth(input) {
   // Ч — все табельные часы месяца (ответ владельца): из них считаются оклад (вид 7), класс, вредность и остальные надбавки «за все часы».
   // Сверхурочные — отдельные строки 72.74 и 73.76, из табеля не вычитаются (сентябрь: вид 7 = 115,60 ч → 39 738,16; база премии 57 200,41).
   const base7 = add('7', 'Оплата по окладу', C * H.tabel, { hours: H.tabel, formula: 'С × Ч', bonus: true, district: true });
+  // старший машинист · 5%: база — оплата вида 7 за часы в период назначения (по местным датам частей смены), округление строки один раз
+  const prof0 = input.profile || {};
+  let senior = 0;
+  if (seniorPeriods(prof0).length) {
+    const tabelTyped = ov.tabel != null && ov.tabel !== '';
+    let parts = Array.isArray(input.parts) && input.parts.length ? input.parts : days.map((d) => ({ date: d.date, hours: Number(d.tabel) || 0 }));
+    let sNote = null;
+    if (tabelTyped) {
+      // часы введены вручную: распределяем их по датам пропорционально табелю смен (если смен нет — по середине месяца)
+      const tot = parts.reduce((s, x) => s + x.hours, 0);
+      parts = tot > 0 ? parts.map((x) => ({ ...x, hours: (x.hours / tot) * H.tabel })) : [{ date: `${input.month}-15`, hours: H.tabel }];
+      if (!(tot > 0)) sNote = 'Часы введены вручную без смен — дата для периода назначения взята по середине месяца';
+    }
+    const inP = parts.filter((x) => seniorOn(prof0, x.date) && x.hours > 0);
+    const hrs = inP.reduce((s, x) => s + x.hours, 0);
+    const base = rub(C * hrs);
+    const dates = inP.map((x) => x.date).sort();
+    senior = add('senior', `Старший машинист · ${SENIOR_PCT}%`, base * SENIOR_PCT / 100, { hours: Math.round(hrs * 1000) / 1000, base, pct: SENIOR_PCT, dates: dates.length ? [dates[0], dates[dates.length - 1]] : [], formula: `вид 7 за часы в период назначения × ${SENIOR_PCT}%`, bonus: false, district: true, note: sNote || 'Входимость в базу премии и РК — по подтверждению работодателя (сейчас: премия — нет, РК — да)' });
+  }
   const night = add('26', 'Доплата за работу в ночное время (35%)', C * H.night * pct(P.night_pct) * K, { hours: H.night, formula: `С × ночные ч × ${P.night_pct}% × ${K}`, bonus: true, district: true });
   const evening = add('90', 'Доплата за работу в вечернее время машиниста на линии', C * H.evening * pct(P.evening_pct) * K, { hours: H.evening, formula: `С × вечерние ч × ${P.evening_pct}% × ${K}`, bonus: true, district: true });
   const split = add('161/162', 'Доплата за работу с разделённым рабочим временем', C * H.split * pct(P.split_pct) * K, { hours: H.split, formula: `С × разрывные ч × ${P.split_pct}% × ${K}`, bonus: true, district: true });
@@ -140,7 +164,7 @@ export function computeAdvance(input) {
   const days = (input.days || []).filter((d) => Number(d.date.slice(8, 10)) <= 15);
   const r = computeMonth({ ...input, days, override: {}, confirmed: { overtime: [] }, overtime_auto: null, bonus_overtime: false });
   if (r.error) return r;
-  const lines = r.lines.filter((l) => !['11', '49', '44'].includes(l.code));
+  const lines = r.lines.filter((l) => !['11', '49', '44', 'senior'].includes(l.code));
   const base = rub(lines.reduce((s, l) => s + l.amount, 0));
   const P = { ...PAY_DEFAULTS, ...(input.params || {}) };
   const district = rub(base * P.district_pct / 100);

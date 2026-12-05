@@ -5,8 +5,9 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Badge, toast, useAsync, Icon } from '../ui.jsx';
-import { monthTotals, fmtH, fmtTabel } from '../lib/shifts-core.js';
+import { monthTotals, fmtH, fmtTabel, fmtHM0, clock } from '../lib/shifts-core.js';
 import { holidaySet } from '../lib/workcal.js';
+import { EVENING_RULE } from '../lib/pay-core.js';
 import { computeMonth, computeAdvance, fmtRub, quarterOf, hourlyRate, seniorityOn, classOn, PAY_DEFAULTS, SENIORITY_SCALE } from '../lib/payroll.js';
 
 const ekbToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
@@ -15,7 +16,7 @@ const MONTHS = ['январь', 'февраль', 'март', 'апрель', '�
 const monthName = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 const h3 = (x) => (x == null ? '—' : String(Math.round(x * 1000) / 1000).replace('.', ','));
-const EVENING = { start: '16:00', end: '22:00' }; // стр. 12: вечерние часы 16:00–22:00
+const EVENING = EVENING_RULE; // единое правило вида 90 (16:00–22:00) — то же, что в «Расчёте смен»
 // Все категории часов — по полному интервалу смены (с подменами и отдыхами); разрывные — автоматически по парам «3хх + 1хх на следующий день»
 const PAY_OPTS = (hol) => ({ night: { start: '22:00', end: '06:00' }, evening: EVENING, holidays: hol, fullSpan: true, splitAuto: true });
 const tariffOn = (P, ym) => { const h = (P.tariff_history || []).filter((x) => x.from && x.from <= ym + '-31').sort((a, b) => (a.from < b.from ? 1 : -1))[0]; return Number(h?.tariff) || Number(P.tariff) || PAY_DEFAULTS.tariff; };
@@ -63,7 +64,7 @@ export function PayPage() {
   const otAuto = qEnd && quarterNorm && qTabs.every((x) => x != null) ? (() => { const tot = qTabs[0] + qTabs[1] + totals.tabel; return { hours: Math.max(0, Math.round((tot - quarterNorm) * 1000) / 1000), quarter_tabel: Math.round(tot * 1000) / 1000 }; })() : null;
   const ov = { tabel: num(S.h_tabel), night: num(S.h_night), evening: num(S.h_evening), split: num(S.h_split), holiday: num(S.h_holiday) };
   const input = {
-    month: ym, tariff, quarterNorm, monthNorm, days: totals.days_list, override: ov, profile: P,
+    month: ym, tariff, quarterNorm, monthNorm, days: totals.days_list, parts: totals.tabelParts, override: ov, profile: P,
     confirmed: { overtime_hours: num(S.ot_hours), overtime: [num(S.ot1), num(S.ot2)].filter((x) => x), seniority: num(S.seniority), bonus_adjust: num(S.bonus_adjust), bonus_adjust_note: S.bonus_adjust_note, ndfl: num(S.ndfl), extra: (S.extra || []).map((x) => ({ ...x, amount: num(x.amount) })) },
     overtime_auto: otAuto, bonus_overtime: !!S.bonus_ot, paid: { advance: num(S.advance), interim: (S.interim || []).map((x) => ({ ...x, amount: num(x.amount) })) },
   };
@@ -77,6 +78,11 @@ export function PayPage() {
     } catch (e) { toast(e.message, 'err'); }
   };
   const QK = (code) => 'q_' + code.replace(/[^0-9a-z]/gi, '_');
+  const C_rate = hourlyRate(tariff, quarterNorm);
+  const fmtD = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+  // интервалы вечерних часов по сменам месяца (начало, конец, часы) — для расшифровки вида 90
+  const evS = 16 * 60, evE = 22 * 60;
+  const evIv = totals.rows.flatMap((row) => row.r.pieces.filter((p) => p.date.slice(0, 7) === ym && p.evening > 0).map((p) => { const d0 = Math.floor(p.start / 1440) * 1440; return { date: p.date, a: Math.max(p.start, d0 + evS), b: Math.min(p.end, d0 + evE) }; })).filter((x) => x.b > x.a);
   const hoursFor = { '7': 'tabel', '26': 'night', '90': 'evening', '161/162': 'split', '13': 'holiday' };
   const detailDays = (code) => { const k = hoursFor[code] || 'tabel'; return totals.days_list.filter((d) => d[k] > 0); };
   return (
@@ -101,13 +107,14 @@ export function PayPage() {
 
       <Card>
         <div class="row wrap"><h3 class="grow" style="margin:0">Мои данные</h3><Btn kind="secondary" onClick={() => setEdit(!edit)}>{edit ? 'Свернуть' : 'Изменить'}</Btn></div>
-        <div class="kv small"><span>Стаж: <b>{sen.years != null ? `${sen.years} полн. лет` : 'не указан'}</b></span><span>Выслуга: <b>{sen.pct} %</b> <span class="muted">({sen.basis})</span></span><span>Класс: <b>{cls.cls ? `${cls.cls}-й (${cls.pct} %)` : 'не указан'}</b></span><span>Профсоюз: <b>{P.union_member === false ? 'нет' : 'да'}</b></span></div>
+        <div class="kv small"><span>Стаж: <b>{sen.years != null ? `${sen.years} полн. лет` : 'не указан'}</b></span><span>Выслуга: <b>{sen.pct} %</b> <span class="muted">({sen.basis})</span></span><span>Класс: <b>{cls.cls ? `${cls.cls}-й (${cls.pct} %)` : 'не указан'}</b></span><span>Профсоюз: <b>{P.union_member === false ? 'нет' : 'да'}</b></span><span>Старший машинист: <b>{(P.senior_history || []).filter((x) => x.from).length ? (P.senior_history || []).filter((x) => x.from).map((x) => `с ${fmtD(x.from)}${x.to ? ' по ' + fmtD(x.to) : ''}`).join('; ') : 'нет'}</b></span></div>
         {edit && <div class="pay-prof">
           <Field label="Тариф (оклад), ₽" hint="По ТЗ — 60 501"><NumIn value={P.tariff ?? ''} label="Тариф" onInput={(v) => setProf({ ...P, tariff: num(v) })} /></Field>
           <Field label="Дата начала непрерывного стажа"><input type="date" value={P.seniority_start || ''} onInput={(e) => setProf({ ...P, seniority_start: e.target.value || null })} /></Field>
           <label class="row" style="gap:8px"><input type="checkbox" checked={!!P.young_specialist} onChange={(e) => setProf({ ...P, young_specialist: e.target.checked })} /> Молодой специалист (отмечается вручную по кадровому решению)</label>
           <Field label="Класс квалификации"><select value={P.cls || ''} onChange={(e) => setProf({ ...P, cls: Number(e.target.value) || null })}><option value="">Нет</option><option value="3">3-й класс — 5 %</option><option value="2">2-й класс — 10 %</option><option value="1">1-й класс — 15 %</option></select></Field>
           <label class="row" style="gap:8px"><input type="checkbox" checked={P.union_member !== false} onChange={(e) => setProf({ ...P, union_member: e.target.checked })} /> Член профсоюза (удержание 1 %)</label>
+          <HistoryEdit title="Старший машинист (назначения; 5 % от вида 7 — с 01.01.2027)" rows={P.senior_history || []} cols={[['from', 'Дата начала', 'date'], ['to', 'Дата окончания (включительно, необяз.)', 'date'], ['basis', 'Основание (приказ)', 'text']]} onChange={(v) => setProf({ ...P, senior_history: v })} />
           <HistoryEdit title="История тарифа" rows={P.tariff_history || []} cols={[['from', 'С даты', 'date'], ['tariff', 'Тариф, ₽', 'num']]} onChange={(v) => setProf({ ...P, tariff_history: v })} />
           <HistoryEdit title="История класса" rows={P.class_history || []} cols={[['from', 'С даты', 'date'], ['cls', 'Класс (1–3)', 'num']]} onChange={(v) => setProf({ ...P, class_history: v })} />
           <HistoryEdit title="История выслуги (кадровые решения — приоритет над расчётом)" rows={P.seniority_history || []} cols={[['from', 'С даты', 'date'], ['pct', '%', 'num'], ['basis', 'Основание', 'text']]} onChange={(v) => setProf({ ...P, seniority_history: v })} />
@@ -146,6 +153,8 @@ export function PayPage() {
               {l.code === '44' && <div><b>База РК:</b> {fmtRub(l.base)} × 15 %</div>}
               {l.pcts && <div><b>Процент:</b> {l.pcts.map((x) => `${x.pct} %${x.from ? ' с ' + x.from : ''}${x.basis ? ' (' + x.basis + ')' : ''}`).join('; ')}</div>}
               {l.calc != null && l.code === '49' && <div><b>По формуле:</b> {fmtRub(l.calc)}</div>}
+              {l.code === 'senior' && <div><b>Период:</b> {l.dates.length ? `${fmtD(l.dates[0])} – ${fmtD(l.dates[1])}` : 'в этом месяце дат назначения нет (действует с 01.01.2027)'} · часы {h3(l.hours)} · сумма вида 7 за эти часы {fmtRub(l.base)} × {l.pct} % = <b>{fmtRub(l.amount)}</b></div>}
+              {l.code === '90' && <div><b>Вечерние часы — {fmtHM0(Math.round((l.hours || 0) * 60))}</b> · ставка {fmtRub(C_rate)} × {EVENING.pct} % × {EVENING.k} = {fmtRub(l.amount)}{evIv.length ? <div>{evIv.map((x) => <span key={x.date + x.a} class="chip">{fmtD(x.date)} {clock(x.a)}–{x.b % 1440 === 0 ? '22:00' : clock(x.b)} · {fmtHM0(x.b - x.a)} · {fmtRub(C_rate * (x.b - x.a) / 60 * EVENING.pct / 100 * EVENING.k)}</span>)}</div> : <div class="muted">Интервалов 16:00–22:00 в сменах месяца нет</div>}</div>}
               {hoursFor[l.code] && <div><b>По датам:</b> {detailDays(l.code).map((d) => <span key={d.date} class="chip">{d.date.slice(8)}.{d.date.slice(5, 7)} · {h3(d[hoursFor[l.code]])} ч</span>)}</div>}
             </td></tr>]; })}</tbody>
           <tfoot><tr><td colSpan={3}><b>Начислено</b></td><td><b>{fmtRub(R.accrued)}</b></td><td colSpan={2} /></tr></tfoot>

@@ -8,7 +8,7 @@ import { J, nowIso } from './util.js';
 import { saveSetting } from './admin.js';
 import { mediaHref } from './media.js';
 import { documentsBase, docAccessibleFor } from './content.js';
-import { DEFAULT_PAY } from '../../web/src/lib/pay-core.js';
+import { DEFAULT_PAY, eveningRule } from '../../web/src/lib/pay-core.js';
 import { WORKCAL_DEFAULT } from '../../web/src/lib/workcal.js';
 import { parseTabel } from '../../web/src/lib/shifts-core.js';
 import { workCalendar } from './normcal.js';
@@ -43,7 +43,7 @@ metroWork.get('/shifts/month', async (c) => {
     c.env.DB.prepare('SELECT date, kind, template_id, data, updated_at FROM shift_entries WHERE user_id=? AND date BETWEEN ? AND ? ORDER BY date').bind(uid, prev, last).all(),
     setting(c, 'work_calendar', WORKCAL_DEFAULT), setting(c, 'pay', DEFAULT_PAY),
   ]);
-  return c.json({ month: m, user_id: uid, entries: rows.results.map((r) => ({ ...r, data: J(r.data, {}) })), calendar: cal, night: pay.night || DEFAULT_PAY.night, evening: pay.evening || null, code_map: pay.code_map || [] });
+  return c.json({ month: m, user_id: uid, entries: rows.results.map((r) => ({ ...r, data: J(r.data, {}) })), calendar: cal, night: pay.night || DEFAULT_PAY.night, evening: eveningRule(pay), code_map: pay.code_map || [] });
 });
 metroWork.put('/shifts/entry', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
@@ -120,14 +120,27 @@ metroWork.get('/pay/month', async (c) => {
     c.env.DB.prepare('SELECT data FROM pay_profiles WHERE user_id=?').bind(uid).first(),
     c.env.DB.prepare('SELECT lines FROM payslips WHERE user_id=? AND month=?').bind(uid, m).first(),
   ]);
-  return c.json({ rules: { ...DEFAULT_PAY, ...rules }, profile: J(prof?.data, {}), slip: J(slip?.lines, {}) });
+  return c.json({ rules: { ...DEFAULT_PAY, ...rules, evening: eveningRule(rules) }, profile: J(prof?.data, {}), slip: J(slip?.lines, {}) });
 });
 metroWork.put('/pay/profile', async (c) => {
   const uid = targetUser(c); if (!uid) return deny(c);
   const b = await c.req.json();
   const allowed = ['salary', 'rate_hour', 'norm_hours', 'rate_method', 'seniority_start', 'periods', 'class_pct', 'seniority_base', 'harm_pct', 'bonus_pct', 'evening_pct', 'split_pct', 'night_pct', 'note',
-    'periods_years', 'tariff', 'tariff_history', 'young_specialist', 'seniority_history', 'cls', 'class_history', 'union_member'];
-  const data = JSON.stringify(Object.fromEntries(allowed.filter((k) => k in b).map((k) => [k, b[k]])));
+    'periods_years', 'tariff', 'tariff_history', 'young_specialist', 'seniority_history', 'cls', 'class_history', 'union_member', 'senior_history'];
+  const obj = Object.fromEntries(allowed.filter((k) => k in b).map((k) => [k, b[k]]));
+  // старший машинист: назначения [{from, to?, basis?}] — проверка дат; журнал прежних значений хранится в профиле (история не теряется)
+  if ('senior_history' in obj) {
+    if (!Array.isArray(obj.senior_history)) return c.json({ error: 'senior_history' }, 400);
+    obj.senior_history = obj.senior_history.filter((x) => x && (x.from || x.to)).slice(0, 50).map((x) => ({ from: dateOk(x.from) ? x.from : null, to: x.to && dateOk(x.to) ? x.to : null, basis: String(x.basis || '').slice(0, 200) }));
+    if (obj.senior_history.some((x) => !x.from)) return c.json({ error: 'Старший машинист: укажите дату начала назначения' }, 400);
+    if (obj.senior_history.some((x) => x.to && x.to < x.from)) return c.json({ error: 'Старший машинист: дата окончания раньше даты начала' }, 400);
+  }
+  const old = J((await c.env.DB.prepare('SELECT data FROM pay_profiles WHERE user_id=?').bind(uid).first())?.data, {});
+  const log = Array.isArray(old.senior_log) ? old.senior_log : [];
+  if (JSON.stringify(old.senior_history || []) !== JSON.stringify(obj.senior_history || old.senior_history || [])) log.push({ at: nowIso(), by: c.get('user').id, prev: old.senior_history || [] });
+  if (!('senior_history' in obj) && old.senior_history) obj.senior_history = old.senior_history;
+  if (log.length) obj.senior_log = log.slice(-50);
+  const data = JSON.stringify(obj);
   await c.env.DB.prepare('INSERT INTO pay_profiles (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data WHERE pay_profiles.data IS NOT excluded.data').bind(uid, data).run();
   return c.json({ ok: true });
 });

@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useApp, can } from '../app.jsx';
 import { Header, Card, Btn, Field, Loading, ErrorBox, Empty, Icon, Badge, Modal, toast, navigate, useAsync, fmtDate, SampleBadge } from '../ui.jsx';
-import { calcShift, monthTotals, variantsFor, tplMatches, fmtH, fmtHM, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
-import { computePay, codeMatch, VARS } from '../lib/pay-core.js';
+import { calcShift, monthTotals, variantsFor, tplMatches, fmtH, fmtHM, fmtHM0, clock, daysInMonth, dow, checkOps, toMin, DAY_LABEL, typeOf, fmtTabel, tabelOfEntry, parseTabel } from '../lib/shifts-core.js';
+import { computePay, codeMatch, VARS, EVENING_RULE } from '../lib/pay-core.js';
 import { holidaySet, withHolidayModes } from '../lib/workcal.js';
 import { FeedbackButton } from '../lib/feedback.jsx';
 import { tx } from '../lib/texts.js';
@@ -38,7 +38,7 @@ export function useMonthData(ym, uid) {
     if (!m.data) return null;
     const y = Number(ym.slice(0, 4));
     const hol = withHolidayModes(holidaySet(m.data.calendar, [y - 1, y, y + 1]), layoutsOf(appSettings).holidays);
-    const opts = { night: m.data.night, evening: m.data.evening, holidays: hol, fullSpan: true, splitAuto: true, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
+    const opts = { night: m.data.night, evening: m.data.evening || EVENING_RULE, holidays: hol, fullSpan: true, splitAuto: true, splitMatch: (d) => { const x = codeMatch(m.data.code_map, d); return x && x.metric === 'paid_all'; } };
     return { ...monthTotals(ym, m.data.entries, opts), hol, opts };
   }, [m.data, ym, appSettings?.layouts]);
   return { m, tp, tr, totals };
@@ -57,7 +57,7 @@ export function ShiftsPage() {
   const cells = [...Array(first).fill(null), ...Array.from({ length: n }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`)];
   const rows = [
     ['shifts', 'Смен', totals.shifts, null], ['tabel', 'Часы в табель', `${fmtTabel(totals.tabel)}${totals.tabelLegacy || totals.tabelMissing ? ' · есть предварительные' : ''}`, 'tabel'], ['layout', 'Продолжительность по раскладке', fmtHM(totals.layoutMin), 'paid'], ['work', 'Рабочие часы', fmtH(totals.work), 'work'], ['paid', 'Оплачиваемые часы', fmtH(totals.paid), 'paid'],
-    ['evening', 'Вечерние часы', m.data.evening ? fmtH(totals.evening) : tx(settings, 'pay.evening_missing'), 'evening'], ['night', 'Ночные часы (22:00–06:00)', fmtH(totals.night), 'night'],
+    ['evening', `Вечерние часы (${(m.data.evening || EVENING_RULE).start}–${(m.data.evening || EVENING_RULE).end})`, fmtHM0(totals.evening), 'evening'], ['night', 'Ночные часы (22:00–06:00)', fmtH(totals.night), 'night'],
     ['pairs', 'Разрывные пары (3хх + 1хх) / «ночь без ночи»', `${totals.pairs} / ${totals.nightNoNight}`, 'pairs'],
     ['split', 'Смен с разрывом', `${totals.split} · разрывы ${fmtH(totals.gapMin)}`, 'gap'], ['splitBase', 'База разрывной доплаты (по таблице кодов)', fmtH(totals.splitBase), 'split'],
     ['holiday', 'Часы в праздничные даты', fmtH(totals.holiday), 'holiday'], ['dayoffWork', 'Работа в собственный выходной', fmtH(totals.dayoffWork), 'dayoff'],
@@ -140,7 +140,7 @@ function DayModal({ date, entry, entries, transitions, templates, totals, uid, o
         {sameCode.length > 1 && <div class="warn small">У кода {t.code} на эту дату несколько вариантов: {sameCode.map((v) => `${(v.days || []).map((d) => DAY_LABEL[d] || d).join('/')} (${v.segments.map((s) => s.start + '–' + s.end).join(' + ')})`).join('; ')}. Выберите нужный.</div>}
         <div><b>{t.code}</b> <TypeChip code={t.code} />{t.basis ? <span class="small muted"> · основание: {t.basis}</span> : null}</div>
         <div class="small">Отрезки: {prev.segs.map((s) => `${clock(s.start)}–${clock(s.end)}${s.end > 1440 ? ' (след. день)' : ''}`).join(' + ')}{prev.breaks.length ? ` · перерывы: ${prev.breaks.map((b) => `${clock(b.start)}–${clock(b.end)} ${b.paid ? 'оплач.' : 'неоплач.'}`).join(', ')}` : ''}</div>
-        <div class="small">Работа {fmtH(prev.work)} · оплачиваемое {fmtH(prev.paid)} · ночью {fmtH(prev.night)} · до полуночи {fmtH(prev.beforeMid)}, после — {fmtH(prev.afterMid)}</div>
+        <div class="small">Работа {fmtH(prev.work)} · оплачиваемое {fmtH(prev.paid)} · вечерние {fmtHM0(prev.evening)} · ночью {fmtH(prev.night)} · до полуночи {fmtH(prev.beforeMid)}, после — {fmtH(prev.afterMid)}</div>
         <div class="tabel-box"><span>Продолжительность по раскладке: <b>{fmtHM(prev.paid)}</b></span><span>Часы в табель: <b>{t.tabel_hours != null ? fmtTabel(Number(t.tabel_hours)) : 'не заданы — предварительно'}</b></span></div>
         <Field label="Уточнить часы в табель на эту дату" hint="Исходное значение справочника сохраняется"><input type="text" inputMode="decimal" placeholder={t.tabel_hours != null ? String(t.tabel_hours).replace('.', ',') : 'например 3,6'} value={tabelMan} class={tabelMan !== '' && !parseTabel(tabelMan).ok ? 'invalid' : ''} onInput={(e) => setTabelMan(e.target.value)} /></Field>
         {mornings.length > 0 && <div class="transition-box">
@@ -175,7 +175,7 @@ export function PayPage() {
   const rate = P.rate_method === 'salary_norm' && P.salary && P.norm_hours ? P.salary / P.norm_hours : P.rate_hour;
   const vars = { salary: P.salary ?? null, rate_hour: rate ?? null, norm_hours: P.norm_hours ?? null, hours_work: h2(totals.work), hours_paid: h2(totals.paid), hours_night: h2(totals.night), hours_evening: h2(totals.evening), hours_holiday: h2(totals.holiday), hours_dayoff: h2(totals.dayoffWork),
     shifts: totals.shifts, split_shifts: totals.split, gap_hours: h2(totals.gapMin), split_base_hours: h2(totals.splitBase), seniority_years: years != null ? Math.floor(years * 100) / 100 : null,
-    night_pct: P.night_pct ?? rules.night?.pct ?? 20, evening_pct: P.evening_pct ?? null, split_pct: P.split_pct ?? null, harm_pct: P.harm_pct ?? null, bonus_pct: P.bonus_pct ?? null, class_pct: P.class_pct ?? null, seniority_base: P.seniority_base ?? null };
+    night_pct: P.night_pct ?? rules.night?.pct ?? 20, evening_pct: P.evening_pct ?? rules.evening?.pct ?? EVENING_RULE.pct, split_pct: P.split_pct ?? null, harm_pct: P.harm_pct ?? null, bonus_pct: P.bonus_pct ?? null, class_pct: P.class_pct ?? null, seniority_base: P.seniority_base ?? null };
   const lines = (rules.lines || []).map((l) => (l.key === 'evening' && rules.evening ? { ...l, status: 'confirmed' } : l));
   const res = computePay(lines, vars, ym);
   const money = (x) => (x == null ? '—' : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(x) + ' ₽');

@@ -74,9 +74,10 @@ describe('зарплата: контрольные расчёты ТЗ (стр. 
     expect(r.rows.find((x) => x.key === 'd').error).toMatch(/Не задано/);
     expect(r.incomplete).toBe(true);
   });
-  it('вечерняя доплата без правила — «Правило вечерней доплаты не настроено»', () => {
-    const r = computePay(DEFAULT_PAY.lines, { rate_hour: 400, hours_paid: 160, hours_night: 7.5, night_pct: 20, hours_evening: 10, hours_holiday: 0 }, '2026-12');
-    expect(r.rows.find((x) => x.key === 'evening').error).toBe('Правило вечерней доплаты не настроено');
+  it('вечерняя доплата — единое правило ТЗ-2: С × вечерние ч × 20 % × 1,12 (сообщения «не настроено» больше нет)', () => {
+    const r = computePay(DEFAULT_PAY.lines, { rate_hour: 400, hours_paid: 160, hours_night: 7.5, night_pct: 20, hours_evening: 10, evening_pct: 20, hours_holiday: 0 }, '2026-12');
+    expect(r.rows.find((x) => x.key === 'evening').error).toBeNull();
+    expect(r.rows.find((x) => x.key === 'evening').amount).toBe(896);
     expect(r.rows.find((x) => x.key === 'night').amount).toBe(600);
   });
 });

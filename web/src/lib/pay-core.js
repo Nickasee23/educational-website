@@ -107,10 +107,15 @@ export function computePay(lines, vars, month) {
   return { rows, total: Math.round(total * 100) / 100, incomplete: rows.some((r) => r.error && r.in_total !== false) };
 }
 
+/** Единое правило вечерних часов (раньше настройка была пустой → «Правило вечерней доплаты не настроено») */
+export const EVENING_RULE = { start: '16:00', end: '22:00', pct: 20, k: 1.12, types: [], base: 'rate_hour', source: 'ТЗ: вид 90 — 20 % × 1,12 за часы на линии 16:00–22:00' };
+/** Правило вечерних из настройки; пустое значение (старые сохранения с evening: null) → единое правило */
+export const eveningRule = (pay) => (pay && pay.evening && pay.evening.start ? pay.evening : EVENING_RULE);
 /** Правила по умолчанию: подтверждённые нормы ТК РФ отдельно от ожидающих локальных документов */
 export const DEFAULT_PAY = {
   night: { start: '22:00', end: '06:00', pct: 20, source: 'ТК РФ ст. 96, 154; постановление Правительства РФ № 436 от 04.04.2025 (не менее 20 % часовой ставки за каждый ночной час)' },
-  evening: null, // «Правило вечерней доплаты не настроено» — пока владелец не введёт начало, конец, типы смен, базу, ставку и источник
+  // ТЗ-2, стр. 3: вид 90 = С × часы на линии 16:00–22:00 × 20 % × 1,12; 22:00 уже ночь. Одно правило для месяца, смены и расшифровки.
+  evening: EVENING_RULE,
   code_map: [
     { match: 'prefix', value: '3', kind: 'split_part1', metric: 'paid_all', status: 'draft', note: 'Из диктовки: «3…» — первая часть разделённого дня (ждёт подтверждения локальным документом)' },
     { match: 'prefix', value: '1', kind: 'split_part2', metric: 'paid_all', status: 'draft', note: 'Из диктовки: «1…» — вторая часть разделённого дня (ждёт подтверждения)' },
@@ -118,7 +123,7 @@ export const DEFAULT_PAY = {
   lines: [
     { key: 'base', title: 'Основная оплата', formula: 'rate_hour * hours_paid', unit: '₽', order: 1, source: 'Тариф × оплачиваемые часы (часовая ставка — из личных данных)', status: 'confirmed' },
     { key: 'night', title: 'Ночные', formula: 'rate_hour * hours_night * night_pct / 100', unit: '₽', order: 2, source: 'ТК РФ ст. 96, 154; ПП РФ № 436 от 04.04.2025', status: 'confirmed' },
-    { key: 'evening', title: 'Вечерние', formula: 'rate_hour * hours_evening * evening_pct / 100', unit: '₽', order: 3, status: 'needs_rule', missing_text: 'Правило вечерней доплаты не настроено', source: 'Локальный документ работодателя (не введён)' },
+    { key: 'evening', title: 'Вечерние', formula: 'rate_hour * hours_evening * evening_pct / 100 * 1.12', unit: '₽', order: 3, status: 'confirmed', source: 'Локальный документ работодателя (не введён)' },
     { key: 'split', title: 'Разрывные', formula: 'rate_hour * split_base_hours * split_pct / 100', unit: '₽', order: 4, status: 'needs_rule', missing_text: 'Нужен локальный документ: ставка и база разрывной доплаты (ТК РФ ст. 105, приказ Минтранса № 190)', source: 'ТК РФ ст. 105; приказ Минтранса России № 190 от 04.05.2026 (ред. 20.08.2026); локальные документы' },
     { key: 'holiday', title: 'Праздничные', formula: 'rate_hour * hours_holiday', unit: '₽', order: 5, source: 'ТК РФ ст. 153: не менее двойной оплаты — сверх основной ещё одна ставка за час', status: 'confirmed' },
     { key: 'class', title: 'Старшинство (класс)', formula: 'seniority_base * class_pct / 100', unit: '₽', order: 6, status: 'draft', source: 'Пример редактора: база 50 000 ₽ × 5 % = 2 500 ₽. Для конкретного машиниста — подтверждённые параметры.' },
