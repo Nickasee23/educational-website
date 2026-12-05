@@ -102,7 +102,7 @@ export function expandTerms(q, syn, vocab = null) {
     return [...alts];
   });
 }
-const searchIndex = (c) => cached(c, 'search:index', async () => {
+const searchIndex = (c) => cached(c, 'search:index:v2', async () => {
   const q = (sql) => c.env.DB.prepare(sql);
   const [d, m, v, t, e, mt, p] = await c.env.DB.batch([
     q("SELECT id, code, title FROM documents WHERE status='published'"),
@@ -135,8 +135,8 @@ homeRoutes.get('/search', async (c) => {
     searchIndex(c), docRoleMap(c), allNodes(c), setting(c, 'search', {}),
     wantInstr ? searchInstr(c, raw, { limit: 5 }).catch((e) => { console.warn('home_search instr', e?.message); return { items: [], terms: [] }; }) : Promise.resolve(null),
   ]);
-  const idx = pack.items;
-  const terms = expandTerms(raw, [...DEFAULT_SYN, ...(Array.isArray(syn.synonyms) ? syn.synonyms : [])], pack.vocab);
+  const idx = Array.isArray(pack) ? pack : pack.items; const typoVocab = Array.isArray(pack) ? null : pack.vocab;
+  const terms = expandTerms(raw, [...DEFAULT_SYN, ...(Array.isArray(syn.synonyms) ? syn.synonyms : [])], typoVocab);
   if (!terms.length && !(instr?.items || []).length) return c.json({ items: [], groups: [] });
   const pool = [...idx];
   for (const n of nodes) if (n.status === 'published') pool.push({ s: 'node', k: 'node', id: n.id, t: n.title, n: normQ(`${n.title} ${n.description || ''} ${J(n.labels, []).join(' ')}`), h: `#/s/${n.id}`, g: 'Разделы' });
